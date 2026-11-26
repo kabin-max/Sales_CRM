@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <rect width="1200" height="630" fill="#000000"/>
+  <rect x="64" y="64" width="1072" height="502" rx="24" fill="#181818" stroke="#313131" stroke-width="2"/>
+  <text x="128" y="250" fill="#FFFFFF" font-family="Geist, system-ui, sans-serif" font-size="60" font-weight="600">Digo Sales CRM</text>
+  <text x="128" y="330" fill="#9B9B9B" font-family="Geist, system-ui, sans-serif" font-size="30" font-weight="500">Every client contact and deal stays owned by your company.</text>
+  <rect x="128" y="400" width="280" height="56" rx="12" fill="#2563EB"/>
+  <text x="166" y="436" fill="#FFFFFF" font-family="Geist, system-ui, sans-serif" font-size="20" font-weight="600">crm.digosolution.com</text>
+</svg>

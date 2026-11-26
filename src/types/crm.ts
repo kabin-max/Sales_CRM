@@ -1,0 +1,627 @@
+export type UserRole = 'admin' | 'sales' | 'ops' | 'accounts';
+export const UserRole = {
+  ADMIN: 'admin' as const,
+  SALES_REP: 'sales' as const,
+  SALES: 'sales' as const,
+  OPS: 'ops' as const,
+  ACCOUNTS: 'accounts' as const,
+};
+
+export type UserStatus = 'active' | 'deactivated' | 'pending';
+export const UserStatus = {
+  ACTIVE: 'active' as const,
+  DEACTIVATED: 'deactivated' as const,
+  PENDING: 'pending' as const,
+};
+
+export type InviteStatus = 'pending' | 'accepted' | 'revoked';
+export const InviteStatus = {
+  PENDING: 'pending' as const,
+  ACCEPTED: 'accepted' as const,
+  REVOKED: 'revoked' as const,
+};
+
+export type DealStage = 'new' | 'contacted' | 'negotiation' | 'won' | 'lost';
+export const DealStage = {
+  NEW: 'new' as const,
+  CONTACTED: 'contacted' as const,
+  NEGOTIATION: 'negotiation' as const,
+  WON: 'won' as const,
+  LOST: 'lost' as const,
+};
+
+export type CurrencyCode = 'NPR' | 'USD';
+export const CurrencyCode = {
+  NPR: 'NPR' as const,
+  USD: 'USD' as const,
+};
+
+export type ActivityType = 'call' | 'meeting' | 'email' | 'follow_up' | 'note';
+export const ActivityType = {
+  CALL: 'call' as const,
+  MEETING: 'meeting' as const,
+  EMAIL: 'email' as const,
+  FOLLOW_UP: 'follow_up' as const,
+  NOTE: 'note' as const,
+};
+
+export type AuditAction =
+  | 'INSERT'
+  | 'UPDATE'
+  | 'DELETE'
+  | 'SOFT_DELETE'
+  | 'RESTORE'
+  | 'REASSIGN'
+  | 'TRANSFER'
+  | 'EXPORT';
+
+export type LeadSource =
+  | 'website'
+  | 'whatsapp'
+  | 'phone_call'
+  | 'referral'
+  | 'aws_event'
+  | 'event'
+  | 'linkedin'
+  | 'college'
+  | 'walk_in'
+  | 'cold_call'
+  | 'partner'
+  | 'other';
+
+export const LEAD_SOURCE_LABELS: Record<LeadSource, string> = {
+  website: 'Website form',
+  whatsapp: 'WhatsApp',
+  phone_call: 'Phone call',
+  referral: 'Referral',
+  aws_event: 'AWS user group / event',
+  event: 'Conference or event',
+  linkedin: 'LinkedIn outreach',
+  college: 'College / University',
+  walk_in: 'Walk-in / Office visit',
+  cold_call: 'Cold call',
+  partner: 'Channel partner',
+  other: 'Other source',
+};
+
+export type LeadInterest =
+  | 'AWS resale/billing'
+  | 'DevOps/migration'
+  | 'Training'
+  | 'HulakZen';
+
+export const LEAD_INTERESTS: LeadInterest[] = [
+  'AWS resale/billing',
+  'DevOps/migration',
+  'Training',
+  'HulakZen',
+];
+
+export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'converted' | 'disqualified';
+
+export interface Lead {
+  id: string;
+  name: string;
+  company_name: string;
+  phone: string;
+  phone_normalized: string | null;
+  email: string;
+  email_normalized: string | null;
+  city: string;
+  pan?: string | null;
+  source: LeadSource;
+  interests: LeadInterest[];
+  marketing_consent?: boolean;
+  notes: string;
+  status: LeadStatus;
+  owner_id: string;
+  ownerId?: string;
+  first_contacted_at?: string | null;
+  converted_client_id?: string | null;
+  converted_deal_id?: string | null;
+  converted_at?: string | null;
+  is_deleted: boolean;
+  deleted_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type HandoffDepartment = 'ops' | 'accounts';
+
+export type HandoffTaskType =
+  | 'aws_account_setup'
+  | 'project_kickoff'
+  | 'cohort_enrollment'
+  | 'invoice_issuance'
+  | 'tds_verification'
+  | 'payment_collection';
+
+export type HandoffStatus = 'pending' | 'in_progress' | 'completed' | 'blocked';
+
+export interface HandoffTask {
+  id: string;
+  deal_id: string;
+  deal_title: string;
+  client_id: string;
+  client_name: string;
+  company_name: string;
+  deal_value_npr: number;
+  business_line: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
+  department: HandoffDepartment;
+  task_type: HandoffTaskType;
+  title: string;
+  description: string;
+  status: HandoffStatus;
+  assigned_to?: string | null;
+  assigned_name?: string | null;
+  due_date: string;
+  completed_at?: string | null;
+  completed_by?: string | null;
+  notes?: string;
+  aws_account_id?: string | null;
+  cohort_name?: string | null;
+  seats_count?: number | null;
+  invoice_number?: string | null;
+  invoice_amount_npr?: number | null;
+  tds_amount_npr?: number | null;
+  payment_status?: 'unbilled' | 'invoiced' | 'partially_paid' | 'paid' | 'overdue';
+  payment_due_date?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CrmSettings {
+  id: number;
+  company_name: string;
+  default_usd_to_npr: number;
+  usd_to_npr_rate?: number;
+  usdToNprRate?: number;
+  timezone: string;
+  updated_by?: string | null;
+  updated_at: string;
+}
+
+export interface Profile {
+  id: string;
+  email: string;
+  full_name: string;
+  fullName?: string;
+  avatar_url?: string | null;
+  role: UserRole;
+  status: UserStatus;
+  deactivated_at?: string | null;
+  deactivated_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserInvitation {
+  id: string;
+  email: string;
+  role: UserRole;
+  status: InviteStatus;
+  invited_by: string;
+  expires_at: string;
+  accepted_at?: string | null;
+  created_at: string;
+}
+
+export interface Client {
+  id: string;
+  owner_id: string;
+  ownerId?: string;
+  contact_name: string;
+  name?: string;
+  company_name: string;
+  company?: string;
+  phone: string;
+  phone_normalized: string | null;
+  email: string;
+  email_normalized: string | null;
+  address: string;
+  source: LeadSource;
+  leadSource?: string;
+  tags: string[];
+  notes: string;
+  last_contacted_at?: string | null;
+  lastContactedAt?: string | null;
+  is_deleted: boolean;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  created_by: string;
+  created_at: string;
+  createdAt?: string;
+  updated_at: string;
+}
+
+export interface Deal {
+  id: string;
+  client_id: string;
+  clientId?: string;
+  owner_id: string;
+  ownerId?: string;
+  title: string;
+  stage: DealStage;
+  position: number;
+  currency: CurrencyCode;
+  deal_value: number;
+  value?: number;
+  exchange_rate_to_npr: number;
+  deal_value_npr: number;
+  expected_close_date?: string | null;
+  expectedCloseDate?: string | null;
+  next_followup_date?: string | null;
+  stageEnteredAt?: string;
+  closed_at?: string | null;
+  lost_reason?: string | null;
+  lostReason?: string | null;
+  notes: string;
+  is_deleted: boolean;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DealStageHistory {
+  id: string;
+  deal_id: string;
+  from_stage: DealStage | null;
+  to_stage: DealStage;
+  stage?: DealStage;
+  changed_by: string;
+  duration_seconds: number | null;
+  daysInStage?: number;
+  days_in_stage?: number;
+  enteredAt?: string;
+  entered_at?: string;
+  note?: string | null;
+  changed_at: string;
+}
+
+export interface Activity {
+  id: string;
+  client_id: string;
+  clientId?: string;
+  deal_id?: string | null;
+  dealId?: string | null;
+  user_id: string;
+  performedBy?: string;
+  type: ActivityType;
+  outcome?: string | null;
+  summary: string;
+  title?: string;
+  description?: string;
+  occurred_at: string;
+  activityDate?: string;
+  is_task: boolean;
+  due_at?: string | null;
+  completed_at?: string | null;
+  isCompleted?: boolean;
+  is_deleted: boolean;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DailyProgressLog {
+  id: string;
+  user_id: string;
+  userId?: string;
+  log_date: string;
+  logDate?: string;
+  period_date?: string;
+  calls_count: number;
+  callsCount?: number;
+  meetings_count: number;
+  meetingsCount?: number;
+  followups_completed: number;
+  deals_updated: number;
+  dealsMovedCount?: number;
+  summary_note: string;
+  highlights?: string | null;
+  blockers?: string | null;
+  tomorrowPriorities?: string | null;
+  priorities?: string | null;
+  submitted_at?: string | null;
+  created_at?: string;
+  createdAt?: string;
+  updated_at?: string;
+  updatedAt?: string;
+}
+
+export interface SalesTarget {
+  id: string;
+  user_id: string;
+  userId?: string;
+  period_month: string;
+  revenue_target_npr: number;
+  target_npr?: number;
+  targetAmountNpr?: number;
+  deals_won_target: number;
+  daily_calls_target: number;
+  daily_meetings_target: number;
+  set_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OwnershipTransfer {
+  id: string;
+  from_user_id: string;
+  to_user_id: string;
+  transferred_by: string;
+  clients_count: number;
+  deals_count: number;
+  tasks_count: number;
+  affected_record_ids: {
+    clients: string[];
+    deals: string[];
+    tasks: string[];
+  };
+  reason: string;
+  created_at: string;
+}
+
+export interface AuditLog {
+  id: string | number;
+  table_name: string;
+  entityType?: string;
+  record_id: string | number;
+  action: AuditAction;
+  actor_id: string | null;
+  actor_name?: string | null;
+  userName?: string | null;
+  performedBy?: string | null;
+  old_data?: Record<string, unknown> | null;
+  new_data?: Record<string, unknown> | null;
+  details?: Record<string, unknown> | string[] | null;
+  changed_fields?: string[] | null;
+  created_at: string;
+  createdAt?: string;
+}
+
+export interface DuplicateCheckResult {
+  is_duplicate: boolean;
+  isDuplicate?: boolean;
+  match_field?: 'phone' | 'email' | 'pan';
+  matchField?: 'phone' | 'email' | 'pan';
+  owner_name?: string;
+  ownerName?: string;
+  is_mine?: boolean;
+  client_id?: string | null;
+  clientId?: string | null;
+  matched_name?: string;
+}
+
+export interface StageMetadata {
+  key: DealStage;
+  id: DealStage;
+  label: string;
+  weight: number;
+  pillBg: string;
+  pillText: string;
+  dotColor: string;
+  headerBg: string;
+  color: string;
+}
+
+export const DEAL_STAGES: StageMetadata[] = [
+  {
+    key: 'new',
+    id: 'new',
+    label: 'New',
+    weight: 0.1,
+    pillBg: 'bg-slate-800',
+    pillText: 'text-white',
+    dotColor: 'bg-slate-600',
+    headerBg: 'bg-slate-100',
+    color: 'bg-slate-500',
+  },
+  {
+    key: 'contacted',
+    id: 'contacted',
+    label: 'Contacted',
+    weight: 0.25,
+    pillBg: 'bg-blue-600',
+    pillText: 'text-white',
+    dotColor: 'bg-blue-600',
+    headerBg: 'bg-blue-50',
+    color: 'bg-blue-500',
+  },
+  {
+    key: 'negotiation',
+    id: 'negotiation',
+    label: 'Negotiation',
+    weight: 0.6,
+    pillBg: 'bg-amber-500',
+    pillText: 'text-slate-950',
+    dotColor: 'bg-amber-500',
+    headerBg: 'bg-amber-50',
+    color: 'bg-amber-500',
+  },
+  {
+    key: 'won',
+    id: 'won',
+    label: 'Won',
+    weight: 1.0,
+    pillBg: 'bg-emerald-600',
+    pillText: 'text-white',
+    dotColor: 'bg-emerald-600',
+    headerBg: 'bg-emerald-50',
+    color: 'bg-emerald-500',
+  },
+  {
+    key: 'lost',
+    id: 'lost',
+    label: 'Lost',
+    weight: 0.0,
+    pillBg: 'bg-rose-600',
+    pillText: 'text-white',
+    dotColor: 'bg-rose-600',
+    headerBg: 'bg-rose-50',
+    color: 'bg-rose-500',
+  },
+];
+
+export const STAGE_MAP: Record<DealStage, StageMetadata> = DEAL_STAGES.reduce(
+  (acc, item) => {
+    acc[item.key] = item;
+    return acc;
+  },
+  {} as Record<DealStage, StageMetadata>
+);
+
+export const LEAD_SOURCES: string[] = [
+  'Referral',
+  'Website inquiry',
+  'LinkedIn outreach',
+  'Direct call',
+  'Conference or event',
+  'Channel partner',
+  'Office visit',
+  'Other source',
+];
+
+export type BusinessLine = 'digo_solution' | 'digo_academy' | 'hulakzen';
+export const BusinessLine = {
+  DIGO_SOLUTION: 'digo_solution' as const,
+  DIGO_ACADEMY: 'digo_academy' as const,
+  HULAKZEN: 'hulakzen' as const,
+};
+
+export const BUSINESS_LINE_LABELS: Record<BusinessLine, string> = {
+  digo_solution: 'Digo Solution (AWS & DevOps)',
+  digo_academy: 'Digo Academy (AWS Training)',
+  hulakzen: 'HulakZen (SaaS & WhatsApp)',
+};
+
+export type QuotationStatus =
+  | 'draft'
+  | 'awaiting_approval'
+  | 'sent'
+  | 'accepted'
+  | 'rejected'
+  | 'expired'
+  | 'superseded';
+
+export type QuotationApprovalStatus =
+  | 'not_required'
+  | 'pending'
+  | 'approved'
+  | 'rejected';
+
+export interface ProductItem {
+  id: string;
+  name: string;
+  business_line: BusinessLine;
+  unit: string;
+  standard_price: number;
+  minimum_price: number;
+  currency: CurrencyCode;
+  vat_flag: boolean;
+  active: boolean;
+  is_aws_line?: boolean;
+  description?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PriceSettings {
+  id: number;
+  distributor_discount_pct: number; // d = 8%
+  remittance_fx_pct: number; // r = 15%
+  minimum_margin_pct: number; // m = 10%
+  discount_limit_pct: number; // max discount before MD approval (10%)
+  auto_send_ceiling_npr: number; // ceiling NPR 5,00,000
+  validity_days_default: number; // 15 days
+  validity_days_aws: number; // 7 days
+  nrb_selling_rate: number; // e.g. 136.50
+  quote_terms_text: string;
+  effective_from: string;
+  updated_at: string;
+  updated_by?: string | null;
+}
+
+export interface QuotationItem {
+  id: string;
+  quotation_id: string;
+  product_id?: string | null;
+  product_name: string;
+  description: string;
+  business_line: BusinessLine;
+  unit: string;
+  qty: number;
+  unit_price: number;
+  unit_cost: number;
+  discount_pct: number;
+  vat_applicable: boolean;
+  subtotal: number;
+  is_aws_line?: boolean;
+  aws_specs?: {
+    service?: string;
+    instance_type?: string;
+    region?: string;
+    monthly_usage_usd?: number;
+  };
+}
+
+export interface QuoteEvent {
+  id: string;
+  quotation_id: string;
+  event: 'created' | 'sent' | 'viewed' | 'accepted' | 'change_requested' | 'expired' | 'approved' | 'rejected';
+  actor_name?: string | null;
+  actor_ip?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface Quotation {
+  id: string;
+  deal_id?: string | null;
+  deal_title?: string | null;
+  client_id: string;
+  client_name?: string;
+  company_name?: string;
+  client_email?: string;
+  client_phone?: string;
+  client_pan?: string;
+  number: string; // e.g. 'DS-QT-2083-001'
+  version: number;
+  status: QuotationStatus;
+  valid_until: string;
+  business_line: BusinessLine;
+  currency: CurrencyCode;
+  fx_rate: number;
+  subtotal: number;
+  discount_amount: number;
+  discount_pct: number;
+  vat_amount: number;
+  total: number;
+  total_usd?: number;
+  cost: number;
+  margin: number;
+  margin_pct: number;
+  is_below_floor: boolean;
+  requires_approval: boolean;
+  approval_reasons: string[];
+  approval_status: QuotationApprovalStatus;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  approval_notes?: string | null;
+  public_link_token: string;
+  pdf_link?: string | null;
+  notes?: string | null;
+  terms_text?: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  sent_at?: string | null;
+  accepted_at?: string | null;
+  accepted_by_name?: string | null;
+  signatory_title?: string | null;
+  items?: QuotationItem[];
+}
+

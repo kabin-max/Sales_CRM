@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /pipeline
+Disallow: /clients
+Disallow: /tasks
+Disallow: /daily-progress
+Disallow: /admin
+
+Sitemap: https://crm.digosolution.com/sitemap.xml
