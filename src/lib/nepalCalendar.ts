@@ -13,14 +13,39 @@ export interface BikramSambatDate {
   year: number;
   month: number; // 1-12 (Baishakh to Chaitra)
   day: number;
+  weekdayEn: string;
+  weekdayNp: string;
   monthNameEn: string;
   monthNameNp: string;
   formattedEn: string; // e.g., "2083 Mangsir 11 BS"
   formattedNp: string; // e.g., "२०८३ मंसिर ११"
+  topBarDateEn: string; // e.g., "2083 Mangsir 11 BS, Friday"
+  fullDateEn: string;  // e.g., "Friday, Mangsir 11, 2083 BS"
+  fullDateNp: string;  // e.g., "२०८३ मंसिर ११ गते, शुक्रबार"
   fiscalYear: string;  // e.g., "FY 2083/84"
   isWorkingDay: boolean;
   holidayName?: string;
 }
+
+export const BS_WEEKDAYS_EN = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+
+export const BS_WEEKDAYS_NP = [
+  'आइतबार',
+  'सोमबार',
+  'मंगलबार',
+  'बुधबार',
+  'बिहिबार',
+  'शुक्रबार',
+  'शनिबार',
+] as const;
 
 export const BS_MONTHS_EN = [
   'Baishakh',
@@ -119,8 +144,8 @@ export function toBikramSambat(inputDate: Date | string = new Date()): BikramSam
     remainingDays -= Math.round(yearsForward * 365.25);
   }
 
-  // Month day approximations (standard Nepali calendar month lengths: 31, 31, 32, 31, 31, 30, 30, 30, 29, 30, 29, 30)
-  const bsMonthDays = [31, 31, 32, 31, 31, 30, 30, 30, 29, 30, 29, 30];
+  // Month day lengths for BS 2083 (Baishakh to Chaitra: 31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30)
+  const bsMonthDays = [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30];
   let bsMonthIndex = 0;
 
   while (bsMonthIndex < 12 && remainingDays >= bsMonthDays[bsMonthIndex]) {
@@ -147,25 +172,86 @@ export function toBikramSambat(inputDate: Date | string = new Date()): BikramSam
 
   // Working day: Sunday (0) to Friday (5). Saturday (6) is mandatory off in Nepal.
   const dayOfWeek = validDate.getDay();
+  const weekdayEn = BS_WEEKDAYS_EN[dayOfWeek];
+  const weekdayNp = BS_WEEKDAYS_NP[dayOfWeek];
   const monthKey = `${String(adMonth + 1).padStart(2, '0')}-${String(adDay).padStart(2, '0')}`;
   const holidayName = NEPAL_HOLIDAYS_MAP[monthKey];
   const isWorkingDay = dayOfWeek !== 6 && !holidayName;
 
   const formattedEn = `${bsYear} ${monthNameEn} ${bsDay} BS`;
   const formattedNp = `${toNepaliNumerals(bsYear)} ${monthNameNp} ${toNepaliNumerals(bsDay)}`;
+  const topBarDateEn = `${bsYear} ${monthNameEn} ${bsDay} BS, ${weekdayEn}`;
+  const fullDateEn = `${weekdayEn}, ${monthNameEn} ${bsDay}, ${bsYear} BS`;
+  const fullDateNp = `${toNepaliNumerals(bsYear)} ${monthNameNp} ${toNepaliNumerals(bsDay)} गते, ${weekdayNp}`;
 
   return {
     year: bsYear,
     month: bsMonth,
     day: bsDay,
+    weekdayEn,
+    weekdayNp,
     monthNameEn,
     monthNameNp,
     formattedEn,
     formattedNp,
+    topBarDateEn,
+    fullDateEn,
+    fullDateNp,
     fiscalYear,
     isWorkingDay,
     holidayName,
   };
+}
+
+/**
+ * Returns today's Bikram Sambat date anchored accurately to Asia/Kathmandu timezone.
+ */
+export function getKathmanduTodayBs(now: Date = new Date()): BikramSambatDate {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kathmandu',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+
+  const year = Number(parts.find((p) => p.type === 'year')?.value || now.getFullYear());
+  const month = Number(parts.find((p) => p.type === 'month')?.value || now.getMonth() + 1);
+  const day = Number(parts.find((p) => p.type === 'day')?.value || now.getDate());
+
+  // Use noon UTC for that exact Kathmandu calendar date so getDay() and UTC day-diff never drift across timezones
+  return toBikramSambat(new Date(Date.UTC(year, month - 1, day, 12, 0, 0)));
+}
+
+/**
+ * Returns whether a given date is a working day in Nepal:
+ * Sunday through Friday, excluding Saturday and major national holidays.
+ */
+export function isNepalWorkingDay(date: Date = new Date()): boolean {
+  return toBikramSambat(date).isWorkingDay;
+}
+
+/**
+ * Returns the next official Nepal business working day.
+ * Skips Saturdays and holidays. Sunday is a normal working day in Nepal.
+ */
+export function getNextNepalWorkingDay(startDate: Date = new Date()): Date {
+  const next = new Date(startDate);
+  do {
+    next.setDate(next.getDate() + 1);
+  } while (!isNepalWorkingDay(next));
+  return next;
+}
+
+/**
+ * Formats Nepal Fiscal Year string from BS Year and Month.
+ * Starts in Shrawan (Month 4) through Ashadh (Month 3) of the next year.
+ */
+export function formatFiscalYear(bsYear: number, bsMonth: number): string {
+  const fy =
+    bsMonth >= 4
+      ? `FY ${bsYear}/${String(bsYear + 1).slice(-2)}`
+      : `FY ${bsYear - 1}/${String(bsYear).slice(-2)}`;
+  return `${fy} (Shrawan–Ashad)`;
 }
 
 /**

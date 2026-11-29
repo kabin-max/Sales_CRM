@@ -3,8 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { RoleGuard } from './components/auth/RoleGuard';
 import { AppLayout } from './components/layout/AppLayout';
-import { LandingPage } from './pages/LandingPage';
-import { LoginPage } from './pages/LoginPage';
+import { DashboardPage } from './pages/DashboardPage';
 import { LeadsPage } from './pages/LeadsPage';
 import { HandoffTasksPage } from './pages/HandoffTasksPage';
 import { PipelinePage } from './pages/PipelinePage';
@@ -21,8 +20,8 @@ export const App: React.FC = () => {
   return (
     <Routes>
       {/* Public Routes */}
-      <Route path="/" element={<LandingPage />} />
-      <Route path="/login" element={<LoginPage />} />
+      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/login" element={<Navigate to="/dashboard" replace />} />
       <Route path="/quote/:token" element={<PublicQuoteAcceptancePage />} />
 
       {/* Authenticated Workspace */}
@@ -33,6 +32,7 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         }
       >
+        <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/leads" element={<LeadsPage />} />
         <Route path="/pipeline" element={<PipelinePage />} />
         <Route path="/clients" element={<ClientsPage />} />
@@ -41,15 +41,8 @@ export const App: React.FC = () => {
         <Route path="/handoff" element={<HandoffTasksPage />} />
         <Route path="/daily-progress" element={<DailyProgressPage />} />
 
-        {/* Protected Admin Routes */}
-        <Route
-          path="/admin/team"
-          element={
-            <RoleGuard requiredRole={UserRole.ADMIN}>
-              <TeamPage />
-            </RoleGuard>
-          }
-        />
+        {/* Sales Team & Targets (viewable by team, management actions restricted to Admin) */}
+        <Route path="/admin/team" element={<TeamPage />} />
         <Route
           path="/admin/audit-security"
           element={
@@ -61,7 +54,7 @@ export const App: React.FC = () => {
       </Route>
 
       {/* 404 Catch-All */}
-      <Route path="*" element={<Navigate to="/pipeline" replace />} />
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );
 };

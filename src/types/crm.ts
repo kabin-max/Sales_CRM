@@ -21,10 +21,12 @@ export const InviteStatus = {
   REVOKED: 'revoked' as const,
 };
 
-export type DealStage = 'new' | 'contacted' | 'negotiation' | 'won' | 'lost';
+export type DealStage = 'new' | 'contacted' | 'discovery' | 'quoted' | 'negotiation' | 'won' | 'lost';
 export const DealStage = {
   NEW: 'new' as const,
   CONTACTED: 'contacted' as const,
+  DISCOVERY: 'discovery' as const,
+  QUOTED: 'quoted' as const,
   NEGOTIATION: 'negotiation' as const,
   WON: 'won' as const,
   LOST: 'lost' as const,
@@ -113,6 +115,13 @@ export interface Lead {
   interests: LeadInterest[];
   marketing_consent?: boolean;
   notes: string;
+  estimated_value_npr?: number;
+  is_contact_hidden?: boolean;
+  followup_date?: string | null;
+  calendar_status?: CalendarEventStatus;
+  calendar_lead_text?: string | null;
+  calendar_other_status?: string | null;
+  calendar_description?: string | null;
   status: LeadStatus;
   owner_id: string;
   ownerId?: string;
@@ -218,6 +227,7 @@ export interface Client {
   phone_normalized: string | null;
   email: string;
   email_normalized: string | null;
+  is_contact_hidden?: boolean;
   address: string;
   source: LeadSource;
   leadSource?: string;
@@ -251,11 +261,25 @@ export interface Deal {
   expected_close_date?: string | null;
   expectedCloseDate?: string | null;
   next_followup_date?: string | null;
+  next_step?: string | null;
+  nextStep?: string | null;
+  next_step_date?: string | null;
+  nextStepDate?: string | null;
+  business_line?: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
+  businessLine?: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
+  deal_type?: 'one_time' | 'monthly_recurring' | 'per_seat';
+  dealType?: 'one_time' | 'monthly_recurring' | 'per_seat';
+  monthly_value_npr?: number | null;
+  monthlyValueNpr?: number | null;
   stageEnteredAt?: string;
   closed_at?: string | null;
   lost_reason?: string | null;
   lostReason?: string | null;
   notes: string;
+  calendar_status?: CalendarEventStatus;
+  calendar_lead_text?: string | null;
+  calendar_other_status?: string | null;
+  calendar_description?: string | null;
   is_deleted: boolean;
   deleted_at?: string | null;
   deleted_by?: string | null;
@@ -299,6 +323,10 @@ export interface Activity {
   due_at?: string | null;
   completed_at?: string | null;
   isCompleted?: boolean;
+  calendar_status?: CalendarEventStatus;
+  calendar_lead_text?: string | null;
+  calendar_other_status?: string | null;
+  calendar_description?: string | null;
   is_deleted: boolean;
   deleted_at?: string | null;
   deleted_by?: string | null;
@@ -340,12 +368,55 @@ export interface SalesTarget {
   revenue_target_npr: number;
   target_npr?: number;
   targetAmountNpr?: number;
+  clients_target?: number;
+  clientsTarget?: number;
   deals_won_target: number;
   daily_calls_target: number;
   daily_meetings_target: number;
   set_by?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface SalesPersonPerformance {
+  userId: string;
+  fullName: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  clientTarget: number;
+  earningTargetNpr: number;
+  onboardedClientsCount: number;
+  activeLeadsCount: number;
+  confirmedEarningNpr: number;
+  openClientDealsSimulatedNpr: number;
+  leadsSimulatedNpr: number;
+  totalSimulatedEarningNpr: number;
+}
+
+export type CalendarEventStatus =
+  | 'scheduled'
+  | 'done'
+  | 'postponed'
+  | 'lead'
+  | 'waiting_client'
+  | 'cancelled'
+  | 'other';
+
+export interface CalendarScheduleEvent {
+  id: string;
+  sourceType: 'task' | 'deal' | 'followup';
+  recordId: string;
+  date: string; // YYYY-MM-DD
+  title: string;
+  clientOrCompany: string;
+  ownerId: string;
+  ownerName: string;
+  status: CalendarEventStatus;
+  leadText?: string;
+  otherStatusLabel?: string;
+  description: string;
+  dealValueNpr?: number;
 }
 
 export interface OwnershipTransfer {
@@ -412,7 +483,7 @@ export const DEAL_STAGES: StageMetadata[] = [
   {
     key: 'new',
     id: 'new',
-    label: 'New',
+    label: 'New Inquiry',
     weight: 0.1,
     pillBg: 'bg-slate-800',
     pillText: 'text-white',
@@ -423,8 +494,8 @@ export const DEAL_STAGES: StageMetadata[] = [
   {
     key: 'contacted',
     id: 'contacted',
-    label: 'Contacted',
-    weight: 0.25,
+    label: 'Spoken To',
+    weight: 0.2,
     pillBg: 'bg-blue-600',
     pillText: 'text-white',
     dotColor: 'bg-blue-600',
@@ -432,10 +503,32 @@ export const DEAL_STAGES: StageMetadata[] = [
     color: 'bg-blue-500',
   },
   {
+    key: 'discovery',
+    id: 'discovery',
+    label: 'Needs Checked',
+    weight: 0.4,
+    pillBg: 'bg-indigo-600',
+    pillText: 'text-white',
+    dotColor: 'bg-indigo-600',
+    headerBg: 'bg-indigo-50',
+    color: 'bg-indigo-500',
+  },
+  {
+    key: 'quoted',
+    id: 'quoted',
+    label: 'Price Sent',
+    weight: 0.6,
+    pillBg: 'bg-purple-600',
+    pillText: 'text-white',
+    dotColor: 'bg-purple-600',
+    headerBg: 'bg-purple-50',
+    color: 'bg-purple-500',
+  },
+  {
     key: 'negotiation',
     id: 'negotiation',
-    label: 'Negotiation',
-    weight: 0.6,
+    label: 'Final Discussion',
+    weight: 0.8,
     pillBg: 'bg-amber-500',
     pillText: 'text-slate-950',
     dotColor: 'bg-amber-500',
@@ -445,7 +538,7 @@ export const DEAL_STAGES: StageMetadata[] = [
   {
     key: 'won',
     id: 'won',
-    label: 'Won',
+    label: 'Confirmed (Won)',
     weight: 1.0,
     pillBg: 'bg-emerald-600',
     pillText: 'text-white',
@@ -456,7 +549,7 @@ export const DEAL_STAGES: StageMetadata[] = [
   {
     key: 'lost',
     id: 'lost',
-    label: 'Lost',
+    label: 'Closed (Not Won)',
     weight: 0.0,
     pillBg: 'bg-rose-600',
     pillText: 'text-white',

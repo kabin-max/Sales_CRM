@@ -23,6 +23,7 @@ import {
   ActivityType,
 } from '../types/crm';
 import { getKathmanduDateString } from '../lib/formatters';
+import { SalesPerformanceStrip } from '../components/dashboard/SalesPerformanceStrip';
 
 export const DailyProgressPage: React.FC = () => {
   const { user, profile } = useAuth();
@@ -156,25 +157,21 @@ export const DailyProgressPage: React.FC = () => {
       {/* Header Banner */}
       <div className="border-b border-slate-200 bg-white px-6 py-4 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="heading-3 text-slate-900 flex items-center gap-2">
-              <CalendarCheck weight="bold" className="text-purple-600" />
-              <span>Daily Sales Check-in & Activity Rollup</span>
-            </h1>
-            <p className="caption-5 text-slate-700 mt-0.5">
-              Automated daily metric calculation — no manual spreadsheet consolidation required
-            </p>
-          </div>
+          <p className="caption-5 text-slate-600">
+            Your daily calls, meetings, targets, and simulated earnings in one place
+          </p>
 
           <div className="flex items-center gap-3">
             <span className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs font-semibold text-slate-700">
-              Date: {todayKathmandu} (NPT)
+              Date: {todayKathmandu}
             </span>
           </div>
         </div>
       </div>
 
       <div className="p-6 space-y-8 max-w-6xl mx-auto w-full">
+        {/* Per-Salesperson Targets & Simulated Earnings */}
+        <SalesPerformanceStrip />
         {/* Metric Cards Today */}
         <div>
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">

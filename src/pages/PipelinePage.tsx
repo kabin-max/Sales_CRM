@@ -19,7 +19,6 @@ import {
   Clock,
   ArrowRight,
   CurrencyCircleDollar,
-  TrendUp,
   BuildingOffice,
   User,
   CheckCircle,
@@ -41,6 +40,7 @@ import { formatCurrency, formatDurationDays } from '../lib/formatters';
 import { CreateDealModal } from '../components/deals/CreateDealModal';
 import { DealDrawer } from '../components/deals/DealDrawer';
 import { LostReasonModal } from '../components/deals/LostReasonModal';
+import { SalesPerformanceStrip } from '../components/dashboard/SalesPerformanceStrip';
 
 export const PipelinePage: React.FC = () => {
   const { user, profile } = useAuth();
@@ -146,9 +146,11 @@ export const PipelinePage: React.FC = () => {
     let activeCount = 0;
 
     const weights: Record<DealStage, number> = {
-      [DealStage.NEW]: 0.2,
-      [DealStage.CONTACTED]: 0.4,
-      [DealStage.NEGOTIATION]: 0.75,
+      [DealStage.NEW]: 0.1,
+      [DealStage.CONTACTED]: 0.2,
+      [DealStage.DISCOVERY]: 0.4,
+      [DealStage.QUOTED]: 0.6,
+      [DealStage.NEGOTIATION]: 0.8,
       [DealStage.WON]: 1.0,
       [DealStage.LOST]: 0.0,
     };
@@ -214,32 +216,26 @@ export const PipelinePage: React.FC = () => {
       {/* Top Banner: Metrics Summary */}
       <div className="border-b border-slate-200 bg-white px-6 py-4 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="heading-3 text-slate-900 flex items-center gap-2">
-              <Handshake weight="bold" className="text-blue-600" />
-              <span>Sales Pipeline Workspace</span>
-            </h1>
-            <p className="caption-5 text-slate-700 mt-0.5">
-              Monday.com-style velocity with enterprise revenue safeguards
-            </p>
-          </div>
+          <p className="caption-5 text-slate-600">
+            Track all ongoing sales, monthly targets, and expected earnings
+          </p>
 
           {/* Quick Metrics */}
-          <div className="flex items-center gap-6 divide-x divide-slate-100">
-            <div className="text-right">
-              <span className="caption-5 text-slate-700 uppercase tracking-wider">Total Active Pipeline</span>
+          <div className="flex flex-wrap items-center gap-4 sm:gap-6 sm:divide-x sm:divide-slate-100">
+            <div className="text-left sm:text-right">
+              <span className="caption-5 text-slate-700 uppercase tracking-wider">Total Open Deals</span>
               <div className="font-mono text-base font-bold text-slate-900">
                 {formatCurrency(metrics.totalNpr, CurrencyCode.NPR)}
               </div>
             </div>
-            <div className="pl-6 text-right">
-              <span className="caption-5 text-slate-700 uppercase tracking-wider">Weighted Forecast</span>
+            <div className="sm:pl-6 text-left sm:text-right">
+              <span className="caption-5 text-slate-700 uppercase tracking-wider">Expected Earnings</span>
               <div className="font-mono text-base font-bold text-blue-600">
                 {formatCurrency(metrics.weightedNpr, CurrencyCode.NPR)}
               </div>
             </div>
-            <div className="pl-6 text-right">
-              <span className="caption-5 text-slate-700 uppercase tracking-wider">Won Revenue</span>
+            <div className="sm:pl-6 text-left sm:text-right">
+              <span className="caption-5 text-slate-700 uppercase tracking-wider">Confirmed Sales (Won)</span>
               <div className="font-mono text-base font-bold text-emerald-600">
                 {formatCurrency(metrics.wonNpr, CurrencyCode.NPR)}
               </div>
@@ -300,7 +296,7 @@ export const PipelinePage: React.FC = () => {
                 }`}
               >
                 <KanbanIcon weight="bold" size={14} />
-                <span>Kanban</span>
+                <span>Board View</span>
               </button>
               <button
                 onClick={() => setViewMode('monday-table')}
@@ -311,7 +307,7 @@ export const PipelinePage: React.FC = () => {
                 }`}
               >
                 <TableIcon weight="bold" size={14} />
-                <span>Monday Table</span>
+                <span>List View</span>
               </button>
             </div>
 
@@ -327,6 +323,11 @@ export const PipelinePage: React.FC = () => {
         </div>
       </div>
 
+      {/* Per-Salesperson Targets & Simulated Earnings */}
+      <div className="px-6 pt-4 shrink-0">
+        <SalesPerformanceStrip compact />
+      </div>
+
       {/* Main Content View */}
       <div className="flex-1 overflow-x-auto overflow-y-hidden p-6">
         {loading ? (
@@ -336,7 +337,7 @@ export const PipelinePage: React.FC = () => {
         ) : viewMode === 'kanban' ? (
           /* Kanban Drag-and-Drop Board */
           <DndContext sensors={sensors} collisionDetection={closestCorners} onDragEnd={handleDragEnd}>
-            <div className="flex h-full gap-4 items-start pb-4">
+            <div className="flex h-full gap-4 items-stretch pb-4">
               {DEAL_STAGES.map((stage) => {
                 const stageDeals = filteredDeals.filter((d) => d.stage === stage.id);
                 const stageSumNpr = stageDeals.reduce((sum, d) => {
@@ -579,6 +580,20 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
                 {(client?.company || client?.company_name) && <span>• {client?.company || client?.company_name}</span>}
               </div>
 
+              {(deal.next_step || deal.nextStep) && (
+                <div className="mt-2 flex items-center gap-1.5 rounded-md bg-amber-50/90 px-2 py-1 text-[11px] font-medium text-amber-900 border border-amber-200/60">
+                  <Clock weight="bold" className="h-3 w-3 shrink-0 text-amber-600" />
+                  <span className="truncate flex-1">
+                    {deal.next_step || deal.nextStep}
+                  </span>
+                  {(deal.next_step_date || deal.nextStepDate) && (
+                    <span className="font-mono text-[10px] text-amber-700 shrink-0 font-semibold">
+                      {new Date(deal.next_step_date || deal.nextStepDate || '').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
                 <span className="font-mono text-xs font-bold text-slate-900">
                   {formatCurrency(deal.value !== undefined ? deal.value : deal.deal_value, deal.currency)}
@@ -601,7 +616,7 @@ const KanbanColumn: React.FC<KanbanColumnProps> = ({
         })}
 
         {deals.length === 0 && (
-          <div className="flex h-32 items-center justify-center rounded-xl border border-dashed border-slate-200 text-xs text-slate-700">
+          <div className="flex flex-1 min-h-[140px] items-center justify-center rounded-xl border border-dashed border-slate-300/80 bg-slate-50/50 text-xs font-medium text-slate-400">
             Drop deal here
           </div>
         )}

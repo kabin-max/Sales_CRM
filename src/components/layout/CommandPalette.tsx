@@ -81,12 +81,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     : clients.slice(0, 3);
 
   const navigationShortcuts = [
-    { title: 'Go to Pipeline Board', path: '/pipeline', icon: Handshake },
-    { title: 'Go to Clients Directory', path: '/clients', icon: Users },
-    { title: 'Go to Tasks & Follow-ups', path: '/tasks', icon: CheckSquare },
-    { title: 'Go to Daily Sales Check-in', path: '/daily-progress', icon: ChartBar },
-    { title: 'Go to Team & Quota Management', path: '/admin/team', icon: ShieldCheck },
-    { title: 'Go to Security & Audit Center', path: '/admin/audit-security', icon: LockKey },
+    { title: 'Go to Dashboard', path: '/dashboard', icon: ChartBar },
+    { title: 'Go to Deals & Sales Board', path: '/pipeline', icon: Handshake },
+    { title: 'Go to Clients List', path: '/clients', icon: Users },
+    { title: 'Go to Follow-ups & Tasks', path: '/tasks', icon: CheckSquare },
+    { title: 'Go to Daily Report & Targets', path: '/daily-progress', icon: ChartBar },
+    { title: 'Go to Sales Team & Targets', path: '/admin/team', icon: ShieldCheck },
+    { title: 'Go to Activity History & Backup', path: '/admin/audit-security', icon: LockKey },
   ].filter((item) => item.title.toLowerCase().includes(query.toLowerCase()));
 
   return (
@@ -176,7 +177,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         <div className="font-semibold text-slate-900 truncate">{client.name}</div>
                         <div className="text-[11px] text-slate-700">
                           {client.company ? `${client.company} • ` : ''}
-                          {client.phone}
+                          {client.is_contact_hidden ? 'Private contact' : client.phone}
                         </div>
                       </div>
                     </div>

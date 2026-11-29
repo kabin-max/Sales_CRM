@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Target, CircleNotch, Check } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
@@ -8,6 +8,8 @@ import { Profile, CurrencyCode } from '../../types/crm';
 interface SetTargetModalProps {
   isOpen: boolean;
   profile: Profile | null;
+  initialClientsTarget?: number;
+  initialEarningTargetNpr?: number;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -15,6 +17,8 @@ interface SetTargetModalProps {
 export const SetTargetModal: React.FC<SetTargetModalProps> = ({
   isOpen,
   profile,
+  initialClientsTarget = 5,
+  initialEarningTargetNpr = 1000000,
   onClose,
   onSaved,
 }) => {
@@ -24,18 +28,31 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
   const currentYear = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
 
-  const [targetAmount, setTargetAmount] = useState<number | ''>(1000000);
+  const [clientsTarget, setClientsTarget] = useState<number | ''>(initialClientsTarget);
+  const [targetAmount, setTargetAmount] = useState<number | ''>(initialEarningTargetNpr);
   const [currency, setCurrency] = useState<CurrencyCode>(CurrencyCode.NPR);
   const [periodYear, setPeriodYear] = useState(currentYear);
   const [periodMonth, setPeriodMonth] = useState(currentMonth);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (isOpen && profile) {
+      setClientsTarget(initialClientsTarget || 5);
+      setTargetAmount(initialEarningTargetNpr || 1000000);
+      setCurrency(CurrencyCode.NPR);
+    }
+  }, [isOpen, profile, initialClientsTarget, initialEarningTargetNpr]);
 
   if (!isOpen || !profile) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (targetAmount === '' || Number(targetAmount) <= 0) {
-      showToast('Please enter a valid quota amount', 'error');
+      showToast('Please enter a valid monthly earning target', 'error');
+      return;
+    }
+    if (clientsTarget === '' || Number(clientsTarget) <= 0) {
+      showToast('Please enter a valid client target count', 'error');
       return;
     }
 
@@ -45,15 +62,18 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
         userId: profile.id,
         periodYear,
         periodMonth,
-        targetAmountNpr: currency === CurrencyCode.USD ? Number(targetAmount) * 136.5 : Number(targetAmount),
+        clientsTarget: Number(clientsTarget),
+        targetAmountNpr:
+          currency === CurrencyCode.USD ? Number(targetAmount) * 136.5 : Number(targetAmount),
         currency,
         setBy: user?.id || '',
       });
 
-      showToast(`Monthly sales quota updated for ${profile.fullName}`, 'success');
+      window.dispatchEvent(new CustomEvent('crm-data-updated'));
+      showToast(`Monthly client & earning targets updated for ${profile.fullName}`, 'success');
       onSaved();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to set target';
+      const message = err instanceof Error ? err.message : 'Failed to save target';
       showToast(message, 'error');
     } finally {
       setLoading(false);
@@ -72,8 +92,10 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
               <Target weight="bold" size={20} />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Set Monthly Target</h3>
-              <p className="caption-5 text-slate-700">Quota for {profile.fullName}</p>
+              <h3 className="text-base font-bold text-slate-900">Set Monthly Targets</h3>
+              <p className="caption-5 text-slate-700">
+                Client &amp; earning goals for {profile.fullName || profile.full_name}
+              </p>
             </div>
           </div>
           <button
@@ -87,7 +109,7 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Target Year</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Year</label>
               <input
                 type="number"
                 value={periodYear}
@@ -96,7 +118,7 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Target Month</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Month</label>
               <select
                 value={periodMonth}
                 onChange={(e) => setPeriodMonth(Number(e.target.value))}
@@ -111,10 +133,25 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
             </div>
           </div>
 
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Target Number of Clients to Onboard <span className="text-rose-500">*</span>
+            </label>
+            <input
+              type="number"
+              min="1"
+              required
+              value={clientsTarget}
+              onChange={(e) => setClientsTarget(e.target.value === '' ? '' : Number(e.target.value))}
+              placeholder="5"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Target Quota Amount <span className="text-rose-500">*</span>
+                Target Monthly Earning <span className="text-rose-500">*</span>
               </label>
               <input
                 type="number"
@@ -122,7 +159,7 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
                 required
                 value={targetAmount}
                 onChange={(e) => setTargetAmount(e.target.value === '' ? '' : Number(e.target.value))}
-                placeholder="1500000"
+                placeholder="1200000"
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
               />
             </div>
@@ -151,7 +188,7 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
             <button
               type="submit"
               disabled={loading}
-              className="flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-amber-700"
+              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
             >
               {loading ? (
                 <>
@@ -161,7 +198,7 @@ export const SetTargetModal: React.FC<SetTargetModalProps> = ({
               ) : (
                 <>
                   <Check weight="bold" size={14} />
-                  <span>Set Target</span>
+                  <span>Save Targets</span>
                 </>
               )}
             </button>

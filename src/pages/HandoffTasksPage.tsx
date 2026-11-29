@@ -208,20 +208,15 @@ export const HandoffTasksPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Top Header */}
+    <div className="p-6 space-y-6">
+      {/* Top Action Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
-              Won Deals Handoff: Ops &amp; Accounts
-            </h1>
-            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 border border-blue-200">
-              {tasks.length} Tasks
-            </span>
-          </div>
-          <p className="text-xs text-slate-700 mt-0.5">
-            Automatic post-sale workflow: Ops provisions AWS accounts &amp; courses; Accounts manages 13% VAT invoices &amp; 1.5% TDS.
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 border border-blue-200">
+            {tasks.length} Tasks
+          </span>
+          <p className="text-xs text-slate-600">
+            After a sale is confirmed: Delivery sets up the service, and Accounts sends the bill and tracks payment.
           </p>
         </div>
 
@@ -231,7 +226,7 @@ export const HandoffTasksPage: React.FC = () => {
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
           >
             <FileArrowDown weight="bold" className="h-4 w-4 text-emerald-600" />
-            <span>Export CA Accounting Pack</span>
+            <span>Download Billing Summary</span>
           </button>
         )}
       </div>

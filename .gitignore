@@ -1,11 +1,59 @@
-node_modules
-dist
-dist-ssr
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Production & Build Outputs
+dist/
+dist-ssr/
+build/
 *.local
+
+# Environment & Secrets
 .env
 .env.*
 !.env.example
-coverage
+*.pem
+
+# Logs & Debugging
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+*.log
+
+# Testing & Coverage
+coverage/
+*.lcov
+.nyc_output/
+
+# Editor & OS Artifacts
 .DS_Store
+Thumbs.db
+ehthumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Temporary, Caches & Build Info
+*.tsbuildinfo
+.eslintcache
+.vite/
+.turbo/
+
+# Local Design Plans & Working Documents
+design-plans/
+DESIGN.md
+IMPLEMENTATION_PLAN.md
+assest/
 .assest
 
+assest/
+.assest

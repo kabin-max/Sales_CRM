@@ -1,59 +1,68 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  ShieldCheck,
   UserPlus,
   ArrowsLeftRight,
   Target,
-  UserCheck,
-  UserMinus,
   EnvelopeSimple,
-  CurrencyCircleDollar,
-  Handshake,
+  TrendUp,
   Users,
+  CurrencyCircleDollar,
 } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { Profile, Client, Deal, SalesTarget, UserRole, UserStatus } from '../../types/crm';
+import {
+  Profile,
+  SalesPersonPerformance,
+  UserRole,
+  UserStatus,
+  CurrencyCode,
+} from '../../types/crm';
 import { formatCurrency } from '../../lib/formatters';
 import { InviteUserModal } from '../../components/admin/InviteUserModal';
 import { SetTargetModal } from '../../components/admin/SetTargetModal';
 import { PortfolioTransferModal } from '../../components/admin/PortfolioTransferModal';
+
+const ROLE_DISPLAY_NAMES: Record<UserRole, string> = {
+  admin: 'Manager (Admin)',
+  sales: 'Sales Person',
+  ops: 'Delivery Team',
+  accounts: 'Accounts & Billing',
+};
 
 export const TeamPage: React.FC = () => {
   const { profile: currentUserProfile } = useAuth();
   const { showToast } = useToast();
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [clients, setClients] = useState<Client[]>([]);
-  const [deals, setDeals] = useState<Deal[]>([]);
-  const [targets, setTargets] = useState<SalesTarget[]>([]);
+  const [performanceList, setPerformanceList] = useState<SalesPersonPerformance[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Modals
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
-  const [targetModalProfile, setTargetModalProfile] = useState<Profile | null>(null);
+  const [targetModalState, setTargetModalState] = useState<{
+    profile: Profile;
+    clientsTarget: number;
+    earningTargetNpr: number;
+  } | null>(null);
   const [transferDefaultUser, setTransferDefaultUser] = useState<string | undefined>();
 
+  const isAdmin = currentUserProfile?.role === UserRole.ADMIN;
   const currentYear = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
 
   const loadData = async () => {
     try {
       setLoading(true);
-      const [allProfiles, allClients, allDeals, allTargets] = await Promise.all([
+      const [allProfiles, perf] = await Promise.all([
         crmStore.getProfiles(),
-        crmStore.getClients(),
-        crmStore.getDeals(),
-        crmStore.getSalesTargets(currentYear, currentMonth),
+        crmStore.getSalesPerformanceSummary(currentYear, currentMonth),
       ]);
       setProfiles(allProfiles);
-      setClients(allClients);
-      setDeals(allDeals);
-      setTargets(allTargets);
+      setPerformanceList(perf);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to load team data';
+      const message = err instanceof Error ? err.message : 'Failed to load team details';
       showToast(message, 'error');
     } finally {
       setLoading(false);
@@ -62,74 +71,44 @@ export const TeamPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
-
     const handleUpdate = () => loadData();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
   }, []);
 
-  // Compute team metrics per profile
-  const repStats = useMemo(() => {
-    return profiles.map((p) => {
-      const userClients = clients.filter((c) => (c.ownerId || c.owner_id) === p.id);
-      const userDeals = deals.filter((d) => (d.ownerId || d.owner_id) === p.id);
-      const wonDeals = userDeals.filter((d) => d.stage === 'won');
-
-      const wonTotalNpr = wonDeals.reduce((sum, d) => {
-        const val = d.value || d.deal_value || 0;
-        return sum + (d.currency === 'USD' ? val * 136.5 : val);
-      }, 0);
-
-      const target = targets.find((t) => (t.userId || t.user_id) === p.id);
-      const targetAmount = target?.targetAmountNpr || target?.revenue_target_npr || 0;
-      const progressPercent = targetAmount > 0 ? Math.min(Math.round((wonTotalNpr / targetAmount) * 100), 100) : 0;
-
-      return {
-        profile: p,
-        clientsCount: userClients.length,
-        dealsCount: userDeals.length,
-        wonTotalNpr,
-        targetAmount,
-        progressPercent,
-      };
-    });
-  }, [profiles, clients, deals, targets]);
+  const perfByUser = new Map(performanceList.map((p) => [p.userId, p]));
 
   return (
     <div className="flex flex-col h-full bg-slate-50 overflow-y-auto">
       {/* Top Banner */}
       <div className="border-b border-slate-200 bg-white px-6 py-4 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="heading-3 text-slate-900 flex items-center gap-2">
-              <ShieldCheck weight="bold" className="text-blue-600" />
-              <span>Team & Quota Governance</span>
-            </h1>
-            <p className="caption-5 text-slate-700 mt-0.5">
-              Manage rep quotas, Google Workspace invitations, and atomic portfolio transfers
-            </p>
-          </div>
+          <p className="caption-5 text-slate-600">
+            View each sales person&apos;s client target, earning target, and total simulated earnings from leads &amp; onboarded clients
+          </p>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => {
-                setTransferDefaultUser(undefined);
-                setIsTransferOpen(true);
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
-            >
-              <ArrowsLeftRight weight="bold" size={14} className="text-blue-600" />
-              <span>Transfer Portfolio Wizard</span>
-            </button>
+          {isAdmin && (
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => {
+                  setTransferDefaultUser(undefined);
+                  setIsTransferOpen(true);
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
+              >
+                <ArrowsLeftRight weight="bold" size={14} className="text-blue-600" />
+                <span>Reassign Clients</span>
+              </button>
 
-            <button
-              onClick={() => setIsInviteOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors"
-            >
-              <UserPlus weight="bold" size={14} />
-              <span>Invite Team Member</span>
-            </button>
-          </div>
+              <button
+                onClick={() => setIsInviteOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors"
+              >
+                <UserPlus weight="bold" size={14} />
+                <span>Invite Team Member</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -138,36 +117,54 @@ export const TeamPage: React.FC = () => {
         <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
           <div className="border-b border-slate-200 bg-slate-50/80 px-6 py-4 flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Sales Representatives & Admins</h3>
-              <p className="caption-5 text-slate-700">Monthly Target Period: {currentYear} / Month {currentMonth}</p>
+              <h3 className="text-sm font-bold text-slate-900">Team Members, Monthly Targets &amp; Simulated Earnings</h3>
+              <p className="caption-5 text-slate-700">
+                Target Month: {currentYear} / Month {currentMonth}
+              </p>
             </div>
             <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 font-mono">
-              {profiles.length} Accounts
+              {profiles.length} Members
             </span>
           </div>
 
           {loading ? (
-            <div className="p-12 text-center text-xs text-slate-500">Loading team roster...</div>
+            <div className="p-12 text-center text-xs text-slate-500">Loading team list...</div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {repStats.map(({ profile, clientsCount, dealsCount, wonTotalNpr, targetAmount, progressPercent }) => {
+              {profiles.map((profile) => {
                 const isDeactivated = profile.status === UserStatus.DEACTIVATED;
+                const perf = perfByUser.get(profile.id);
+                const clientTarget = perf?.clientTarget ?? 5;
+                const onboardedClients = perf?.onboardedClientsCount ?? 0;
+                const earningTarget = perf?.earningTargetNpr ?? 0;
+                const confirmedEarning = perf?.confirmedEarningNpr ?? 0;
+                const clientDealsSimulated = confirmedEarning + (perf?.openClientDealsSimulatedNpr ?? 0);
+                const leadsSimulated = perf?.leadsSimulatedNpr ?? 0;
+                const totalSimulated = perf?.totalSimulatedEarningNpr ?? 0;
+                const activeLeads = perf?.activeLeadsCount ?? 0;
+
+                const clientProgressPct =
+                  clientTarget > 0 ? Math.min(100, Math.round((onboardedClients / clientTarget) * 100)) : 0;
+                const earningProgressPct =
+                  earningTarget > 0 ? Math.min(100, Math.round((confirmedEarning / earningTarget) * 100)) : 0;
 
                 return (
                   <div
                     key={profile.id}
-                    className={`flex flex-col md:flex-row md:items-center justify-between p-6 gap-4 transition-colors ${
+                    className={`flex flex-col lg:flex-row lg:items-center justify-between p-6 gap-5 transition-colors ${
                       isDeactivated ? 'bg-slate-50/70 opacity-60' : 'hover:bg-slate-50/40'
                     }`}
                   >
                     {/* User Identity */}
-                    <div className="flex items-start gap-3.5">
+                    <div className="flex items-start gap-3.5 min-w-[220px]">
                       <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-sm font-bold text-white shadow-xs">
                         {(profile.fullName || profile.full_name || 'U').slice(0, 1)}
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-sm font-bold text-slate-900">{profile.fullName || profile.full_name || 'Team Member'}</h4>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-sm font-bold text-slate-900">
+                            {profile.fullName || profile.full_name || 'Team Member'}
+                          </h4>
                           <span
                             className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
                               isDeactivated
@@ -175,10 +172,10 @@ export const TeamPage: React.FC = () => {
                                 : 'bg-emerald-100 text-emerald-800'
                             }`}
                           >
-                            {profile.status}
+                            {isDeactivated ? 'Inactive' : 'Active'}
                           </span>
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 capitalize">
-                            {profile.role}
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {ROLE_DISPLAY_NAMES[profile.role] || profile.role}
                           </span>
                         </div>
                         <div className="mt-1 flex items-center gap-3 text-xs text-slate-500">
@@ -190,40 +187,87 @@ export const TeamPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Portfolio Count & Quota Progress */}
-                    <div className="flex items-center gap-6">
-                      <div className="text-right">
-                        <span className="caption-5 text-slate-700 uppercase tracking-wider block">Portfolio</span>
-                        <span className="text-xs font-semibold text-slate-800">
-                          {clientsCount} Clients • {dealsCount} Deals
-                        </span>
-                      </div>
+                    {/* Targets & Simulated Earnings (shown for Sales & anyone carrying targets/deals) */}
+                    {(profile.role === UserRole.SALES || totalSimulated > 0 || earningTarget > 0) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 flex-1 max-w-2xl">
+                        {/* 1. Client Target */}
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-700">
+                              <Users weight="bold" className="h-3.5 w-3.5 text-emerald-600" />
+                              Client Target
+                            </span>
+                            <span className="font-mono font-bold text-slate-900">
+                              {onboardedClients} / {clientTarget}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                            <div
+                              className="h-full bg-emerald-500 rounded-full transition-all"
+                              style={{ width: `${clientProgressPct}%` }}
+                            />
+                          </div>
+                          <div className="mt-1 text-[10px] text-slate-500">
+                            {onboardedClients} onboarded • {activeLeads} open leads
+                          </div>
+                        </div>
 
-                      <div className="w-48 text-right">
-                        <div className="flex items-center justify-between text-xs mb-1">
-                          <span className="caption-5 text-slate-700 uppercase tracking-wider">Target Quota</span>
-                          <span className="font-mono font-bold text-slate-900">{progressPercent}%</span>
+                        {/* 2. Earning Target */}
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="flex items-center gap-1 text-[11px] font-semibold text-slate-700">
+                              <CurrencyCircleDollar weight="bold" className="h-3.5 w-3.5 text-blue-600" />
+                              Earning Target
+                            </span>
+                            <span className="font-mono font-bold text-slate-900">{earningProgressPct}%</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                            <div
+                              className="h-full bg-blue-600 rounded-full transition-all"
+                              style={{ width: `${earningProgressPct}%` }}
+                            />
+                          </div>
+                          <div className="mt-1 text-[10px] font-mono text-slate-600 truncate">
+                            {formatCurrency(confirmedEarning, CurrencyCode.NPR)} /{' '}
+                            {formatCurrency(earningTarget, CurrencyCode.NPR)}
+                          </div>
                         </div>
-                        <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
-                          <div
-                            className="h-full bg-blue-600 rounded-full transition-all duration-500"
-                            style={{ width: `${progressPercent}%` }}
-                          />
-                        </div>
-                        <div className="caption-5 font-mono text-slate-700 mt-1">
-                          {formatCurrency(wonTotalNpr, 'NPR')} / {formatCurrency(targetAmount, 'NPR')}
+
+                        {/* 3. Total Simulated Earning */}
+                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="flex items-center gap-1 text-[11px] font-semibold text-indigo-900">
+                              <TrendUp weight="bold" className="h-3.5 w-3.5 text-indigo-600" />
+                              Simulated Earning
+                            </span>
+                          </div>
+                          <div className="mt-1 font-mono text-sm font-extrabold text-indigo-700">
+                            {formatCurrency(totalSimulated, CurrencyCode.NPR)}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-slate-600 leading-tight">
+                            Clients: {formatCurrency(clientDealsSimulated, CurrencyCode.NPR)} • Leads:{' '}
+                            {formatCurrency(leadsSimulated, CurrencyCode.NPR)}
+                          </div>
                         </div>
                       </div>
+                    )}
 
-                      {/* Action Menu */}
-                      <div className="flex items-center gap-2">
+                    {/* Admin Action Menu */}
+                    {isAdmin && (
+                      <div className="flex items-center gap-2 shrink-0">
                         <button
-                          onClick={() => setTargetModalProfile(profile)}
+                          onClick={() =>
+                            setTargetModalState({
+                              profile,
+                              clientsTarget: clientTarget,
+                              earningTargetNpr: earningTarget || 1000000,
+                            })
+                          }
                           className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
-                          title="Configure Monthly Target"
+                          title="Set Monthly Client & Earning Target"
                         >
                           <Target weight="bold" size={12} className="text-amber-600" />
-                          <span>Set Quota</span>
+                          <span>Set Targets</span>
                         </button>
 
                         <button
@@ -232,13 +276,13 @@ export const TeamPage: React.FC = () => {
                             setIsTransferOpen(true);
                           }}
                           className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition-colors shadow-2xs"
-                          title="Transfer Portfolio & Handover"
+                          title="Reassign Clients to Another Sales Person"
                         >
                           <ArrowsLeftRight weight="bold" size={12} className="text-blue-600" />
-                          <span>Handover</span>
+                          <span>Reassign</span>
                         </button>
                       </div>
-                    </div>
+                    )}
                   </div>
                 );
               })}
@@ -258,11 +302,13 @@ export const TeamPage: React.FC = () => {
       />
 
       <SetTargetModal
-        isOpen={!!targetModalProfile}
-        profile={targetModalProfile}
-        onClose={() => setTargetModalProfile(null)}
+        isOpen={!!targetModalState}
+        profile={targetModalState?.profile || null}
+        initialClientsTarget={targetModalState?.clientsTarget}
+        initialEarningTargetNpr={targetModalState?.earningTargetNpr}
+        onClose={() => setTargetModalState(null)}
         onSaved={() => {
-          setTargetModalProfile(null);
+          setTargetModalState(null);
           loadData();
         }}
       />

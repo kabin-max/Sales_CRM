@@ -14,11 +14,13 @@ import {
   Buildings,
   GraduationCap,
   PaperPlaneRight,
+  Sparkle,
 } from '@phosphor-icons/react';
 import { crmStore, calculateAwsPricing, calculateQuoteTotals } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { formatNpr } from '../../lib/formatters';
+import { AiQuoteFromNotesModal } from '../ai/AiQuoteFromNotesModal';
 import {
   BusinessLine,
   BUSINESS_LINE_LABELS,
@@ -88,6 +90,7 @@ export const CreateQuoteModal: React.FC<CreateQuoteModalProps> = ({
   const [notes, setNotes] = useState<string>('');
   const [autoSend, setAutoSend] = useState<boolean>(true);
   const [mdOverrideReason, setMdOverrideReason] = useState<string>('');
+  const [showAiNotesModal, setShowAiNotesModal] = useState<boolean>(false);
 
   // AWS Helper Modal/Card State
   const [showAwsCalculator, setShowAwsCalculator] = useState(false);
@@ -443,6 +446,15 @@ export const CreateQuoteModal: React.FC<CreateQuoteModalProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAiNotesModal(true)}
+                  className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors shadow-2xs"
+                  title="Extract quote line items directly from customer notes or email"
+                >
+                  <Sparkle weight="fill" size={14} className="text-indigo-600" />
+                  <span>AI: Quote from Notes</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowAwsCalculator(!showAwsCalculator)}
@@ -928,6 +940,22 @@ export const CreateQuoteModal: React.FC<CreateQuoteModalProps> = ({
           </div>
         </form>
       </div>
+
+      {/* AI Quote From Notes Modal */}
+      <AiQuoteFromNotesModal
+        isOpen={showAiNotesModal}
+        onClose={() => setShowAiNotesModal(false)}
+        exchangeRate={priceSettings?.nrb_selling_rate || 136.5}
+        onApplyLines={(aiLines) => {
+          const formatted: QuoteFormItem[] = aiLines.map((l) => ({
+            ...l,
+            discount_pct: 0,
+            minimum_price: l.unit_cost * 1.05,
+          }));
+          setItems((prev) => [...prev, ...formatted]);
+          showToast(`Added ${aiLines.length} line(s) from AI specs analysis`, 'success');
+        }}
+      />
     </div>
   );
 };

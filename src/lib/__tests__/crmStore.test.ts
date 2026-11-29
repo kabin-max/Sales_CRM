@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { crmStore } from '../crmStore';
+import { crmStore, crmService } from '../crmStore';
+import { DEMO_USERS } from '../seedData';
 import { normalizePhone, normalizeEmail } from '../formatters';
 import { DealStage, CurrencyCode } from '../../types/crm';
+import {
+  toBikramSambat,
+  isNepalWorkingDay,
+  getNextNepalWorkingDay,
+  formatFiscalYear,
+} from '../nepalCalendar';
 
 describe('Sales CRM Core Data Layer & Business Logic', () => {
   beforeEach(async () => {
@@ -473,6 +480,216 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(updatedAccounts.invoice_number).toBe('DS-INV-2083-099');
       expect(updatedAccounts.payment_status).toBe('paid');
       expect(updatedAccounts.status).toBe('completed');
+    });
+  });
+
+  describe('6-Stage Pipeline & Mandatory Next Step Invariants', () => {
+    it('supports transitioning deals through Discovery and Quoted stages', async () => {
+      const deals = await crmStore.getDeals();
+      const openDeal = deals.find((d) => d.stage === 'contacted') || deals[0];
+
+      // Move from Contacted to Discovery
+      await crmStore.updateDealStage(openDeal.id, DealStage.DISCOVERY);
+      let updated = await crmStore.getDealById(openDeal.id);
+      expect(updated?.stage).toBe(DealStage.DISCOVERY);
+
+      // Move from Discovery to Quoted
+      await crmStore.updateDealStage(openDeal.id, DealStage.QUOTED);
+      updated = await crmStore.getDealById(openDeal.id);
+      expect(updated?.stage).toBe(DealStage.QUOTED);
+
+      // Verify stage history records both transitions
+      const history = await crmStore.getDealStageHistory(openDeal.id);
+      const stages = history.map((h) => h.to_stage || h.stage);
+      expect(stages).toContain(DealStage.DISCOVERY);
+      expect(stages).toContain(DealStage.QUOTED);
+    });
+
+    it('creates deal with business line, deal type, and mandatory next step action and date', async () => {
+      const clients = await crmStore.getClients();
+      const client = clients[0];
+
+      const newDeal = await crmStore.createDeal({
+        client_id: client.id,
+        title: 'Enterprise AWS Cloud Resale & Managed Services',
+        stage: 'discovery',
+        currency: 'NPR',
+        deal_value: 750000,
+        business_line: 'Digo Solution',
+        deal_type: 'monthly_recurring',
+        monthly_value_npr: 62500,
+        next_step: 'Conduct AWS Well-Architected Review deep dive',
+        next_step_date: '2026-12-05',
+        notes: 'High-margin resale with 15% reserved compute savings.',
+        owner_id: client.owner_id,
+      });
+
+      expect(newDeal.stage).toBe('discovery');
+      expect(newDeal.business_line).toBe('Digo Solution');
+      expect(newDeal.deal_type).toBe('monthly_recurring');
+      expect(newDeal.next_step).toBe('Conduct AWS Well-Architected Review deep dive');
+      expect(newDeal.next_step_date).toBe('2026-12-05');
+    });
+  });
+
+  describe('Nepal Calendar (Bikram Sambat BS) & Working Day Logic', () => {
+    it('accurately converts Gregorian AD dates to Bikram Sambat BS', () => {
+      const nov2026 = new Date('2026-11-26T00:00:00Z');
+      const bsInfo = toBikramSambat(nov2026);
+
+      expect(bsInfo.year).toBe(2083);
+      expect(bsInfo.monthNameEn).toBe('Mangsir');
+      expect(bsInfo.monthNameNp).toBe('मंसिर');
+      expect(bsInfo.formattedEn).toContain('2083 Mangsir');
+      expect(bsInfo.formattedNp).toBeDefined();
+    });
+
+    it('identifies Nepal fiscal year correctly (Shrawan-Ashad)', () => {
+      // November 2026 is in BS 2083 Mangsir -> FY 2083/84
+      const fy = formatFiscalYear(2083, 8);
+      expect(fy).toBe('FY 2083/84 (Shrawan–Ashad)');
+    });
+
+    it('treats Saturday as weekly holiday in Nepal and identifies next working day', () => {
+      // Find a Saturday in 2026
+      const saturday = new Date('2026-11-28T12:00:00Z'); // Saturday
+      expect(isNepalWorkingDay(saturday)).toBe(false);
+
+      const nextWorkDay = getNextNepalWorkingDay(saturday);
+      // In Nepal, Sunday is the first working day of the week
+      expect(nextWorkDay.getDay()).toBe(0); // Sunday
+      expect(isNepalWorkingDay(nextWorkDay)).toBe(true);
+    });
+  });
+
+  describe('Cross-Salesperson Contact Privacy, Download Ban & Simulated Earnings', () => {
+    it('hides phone number and email address from Sales B when client or lead is onboarded by Sales A', async () => {
+      // Sales B (Bikash) lists clients and leads
+      const clientsForSalesB = await crmService.listClients(DEMO_USERS.SALES_BIKASH);
+      const sitaClientSeenByBikash = clientsForSalesB.find(
+        (c) => c.owner_id === DEMO_USERS.SALES_SITA
+      );
+      const bikashOwnClient = clientsForSalesB.find(
+        (c) => c.owner_id === DEMO_USERS.SALES_BIKASH
+      );
+
+      expect(sitaClientSeenByBikash).toBeDefined();
+      expect(sitaClientSeenByBikash?.is_contact_hidden).toBe(true);
+      expect(sitaClientSeenByBikash?.phone).toBe('');
+      expect(sitaClientSeenByBikash?.email).toBe('');
+
+      expect(bikashOwnClient).toBeDefined();
+      expect(bikashOwnClient?.is_contact_hidden).toBe(false);
+      expect(bikashOwnClient?.phone.length).toBeGreaterThan(0);
+
+      // Leads privacy check
+      const leadsForSalesB = await crmService.listLeads(DEMO_USERS.SALES_BIKASH);
+      const sitaLeadSeenByBikash = leadsForSalesB.find(
+        (l) => l.owner_id === DEMO_USERS.SALES_SITA
+      );
+      expect(sitaLeadSeenByBikash).toBeDefined();
+      expect(sitaLeadSeenByBikash?.is_contact_hidden).toBe(true);
+      expect(sitaLeadSeenByBikash?.phone).toBe('');
+      expect(sitaLeadSeenByBikash?.email).toBe('');
+    });
+
+    it('strictly denies downloading the contact list and records a blocked audit log', async () => {
+      await expect(crmStore.exportContactList(DEMO_USERS.SALES_BIKASH)).rejects.toThrow(
+        /CONTACT_DOWNLOAD_DENIED/
+      );
+
+      const logs = await crmStore.getAuditLogs();
+      const blockedLog = logs.find(
+        (l) => l.table_name === 'contacts_export_blocked' && l.action === 'EXPORT'
+      );
+      expect(blockedLog).toBeDefined();
+    });
+
+    it('computes per-salesperson client targets, earning targets, and total simulated earnings', async () => {
+      const now = new Date();
+      await crmStore.setSalesTarget({
+        userId: DEMO_USERS.SALES_SITA,
+        periodYear: now.getFullYear(),
+        periodMonth: now.getMonth() + 1,
+        clientsTarget: 8,
+        targetAmountNpr: 1500000,
+        currency: CurrencyCode.NPR,
+        setBy: DEMO_USERS.ADMIN_AARAV,
+      });
+
+      const summary = await crmStore.getSalesPerformanceSummary(
+        now.getFullYear(),
+        now.getMonth() + 1
+      );
+      const sitaPerf = summary.find((s) => s.userId === DEMO_USERS.SALES_SITA);
+
+      expect(sitaPerf).toBeDefined();
+      expect(sitaPerf?.clientTarget).toBe(8);
+      expect(sitaPerf?.earningTargetNpr).toBe(1500000);
+      expect(sitaPerf?.onboardedClientsCount).toBeGreaterThan(0);
+      expect(sitaPerf?.totalSimulatedEarningNpr).toBe(
+        (sitaPerf?.confirmedEarningNpr || 0) +
+          (sitaPerf?.openClientDealsSimulatedNpr || 0) +
+          (sitaPerf?.leadsSimulatedNpr || 0)
+      );
+      expect(sitaPerf?.totalSimulatedEarningNpr).toBeGreaterThan(0);
+    });
+  });
+
+  describe('Top Bar BS Date Format & Dashboard Calendar Event Updates', () => {
+    it('formats Nepali Bikram Sambat date as "2083 Mangsir <day> BS, <Weekday>"', () => {
+      const sunday = new Date('2026-11-29T12:00:00Z'); // Sunday
+      const bs = toBikramSambat(sunday);
+      expect(bs.topBarDateEn).toBe('2083 Mangsir 13 BS, Sunday');
+    });
+
+    it('aggregates scheduled tasks, client deals, and follow-ups and enforces required description on edit', async () => {
+      const history = await crmStore.getMonthlySalesHistory();
+      expect(history.length).toBeGreaterThanOrEqual(5);
+      expect(history[history.length - 1].growthPct).toBeGreaterThan(0);
+
+      const events = await crmStore.getCalendarEvents();
+      expect(events.length).toBeGreaterThan(0);
+      expect(events.some((e) => e.sourceType === 'deal')).toBe(true);
+      expect(events.some((e) => e.sourceType === 'followup' || e.sourceType === 'task')).toBe(true);
+
+      const targetEvent = events[0];
+
+      // Empty description must fail validation
+      await expect(
+        crmStore.updateCalendarEvent({
+          eventId: targetEvent.id,
+          status: 'done',
+          description: '   ',
+        })
+      ).rejects.toThrow(/DESCRIPTION_REQUIRED/);
+
+      // Postponed status moves date and saves required description
+      await crmStore.updateCalendarEvent({
+        eventId: targetEvent.id,
+        status: 'postponed',
+        postponedDate: '2026-12-10',
+        description: 'Client requested rescheduling to next week',
+      });
+
+      const afterPostpone = (await crmStore.getCalendarEvents()).find(
+        (e) => e.id === targetEvent.id
+      );
+      expect(afterPostpone?.status).toBe('postponed');
+      expect(afterPostpone?.date).toBe('2026-12-10');
+      expect(afterPostpone?.description).toBe('Client requested rescheduling to next week');
+
+      // Lead status stores leadText and description
+      await crmStore.updateCalendarEvent({
+        eventId: targetEvent.id,
+        status: 'lead',
+        leadText: 'Interested in annual support package',
+        description: 'Spoke with decision maker, sharing price quote tomorrow',
+      });
+
+      const afterLead = (await crmStore.getCalendarEvents()).find((e) => e.id === targetEvent.id);
+      expect(afterLead?.status).toBe('lead');
+      expect(afterLead?.leadText).toBe('Interested in annual support package');
     });
   });
 });

@@ -3,40 +3,34 @@ import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { CommandPalette } from './CommandPalette';
-import { CreateDealModal } from '../deals/CreateDealModal';
-import { CreateClientModal } from '../clients/CreateClientModal';
-import { LogActivityModal } from '../activities/LogActivityModal';
-import { CreateQuoteModal } from '../quotes/CreateQuoteModal';
+import { AiDailyBriefingModal } from '../dashboard/AiDailyBriefingModal';
 
 export const AppLayout: React.FC = () => {
-  const [collapsed, setCollapsed] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-
-  // Global quick modals state
-  const [isNewDealOpen, setIsNewDealOpen] = useState(false);
-  const [isNewClientOpen, setIsNewClientOpen] = useState(false);
-  const [isLogCallOpen, setIsLogCallOpen] = useState(false);
-  const [isNewQuoteOpen, setIsNewQuoteOpen] = useState(false);
+  const [isAiBriefingOpen, setIsAiBriefingOpen] = useState(false);
 
   useEffect(() => {
     const handleOpenCmd = () => setIsCommandPaletteOpen(true);
+    const handleOpenAiBriefing = () => setIsAiBriefingOpen(true);
+
     window.addEventListener('open-command-palette', handleOpenCmd);
-    return () => window.removeEventListener('open-command-palette', handleOpenCmd);
+    window.addEventListener('open-ai-briefing', handleOpenAiBriefing);
+
+    return () => {
+      window.removeEventListener('open-command-palette', handleOpenCmd);
+      window.removeEventListener('open-ai-briefing', handleOpenAiBriefing);
+    };
   }, []);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 font-sans antialiased">
       {/* Sidebar Navigation */}
-      <Sidebar collapsed={collapsed} onToggleCollapse={() => setCollapsed(!collapsed)} />
+      <Sidebar />
 
-      {/* Main Workspace Area */}
-      <div className="flex flex-1 flex-col overflow-hidden min-w-0">
+      {/* Main Workspace Area (offset by 72px for collapsed sidebar, matching Digo-CMS layout) */}
+      <div className="flex-1 ml-[72px] flex flex-col h-screen overflow-hidden min-w-0 transition-all duration-300">
         <Header
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-          onOpenNewDealModal={() => setIsNewDealOpen(true)}
-          onOpenNewClientModal={() => setIsNewClientOpen(true)}
-          onOpenLogCallModal={() => setIsLogCallOpen(true)}
-          onOpenNewQuoteModal={() => setIsNewQuoteOpen(true)}
         />
 
         <main id="main-content" className="flex-1 overflow-y-auto min-w-0">
@@ -50,41 +44,10 @@ export const AppLayout: React.FC = () => {
         onClose={() => setIsCommandPaletteOpen(false)}
       />
 
-      {/* Global Quick Action Modals */}
-      <CreateDealModal
-        isOpen={isNewDealOpen}
-        onClose={() => setIsNewDealOpen(false)}
-        onCreated={() => {
-          setIsNewDealOpen(false);
-          window.dispatchEvent(new CustomEvent('crm-data-updated'));
-        }}
-      />
-
-      <CreateClientModal
-        isOpen={isNewClientOpen}
-        onClose={() => setIsNewClientOpen(false)}
-        onCreated={() => {
-          setIsNewClientOpen(false);
-          window.dispatchEvent(new CustomEvent('crm-data-updated'));
-        }}
-      />
-
-      <LogActivityModal
-        isOpen={isLogCallOpen}
-        onClose={() => setIsLogCallOpen(false)}
-        onLogged={() => {
-          setIsLogCallOpen(false);
-          window.dispatchEvent(new CustomEvent('crm-data-updated'));
-        }}
-      />
-
-      <CreateQuoteModal
-        isOpen={isNewQuoteOpen}
-        onClose={() => setIsNewQuoteOpen(false)}
-        onCreated={() => {
-          setIsNewQuoteOpen(false);
-          window.dispatchEvent(new CustomEvent('crm-data-updated'));
-        }}
+      {/* Global AI Briefing Modal */}
+      <AiDailyBriefingModal
+        isOpen={isAiBriefingOpen}
+        onClose={() => setIsAiBriefingOpen(false)}
       />
     </div>
   );

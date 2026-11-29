@@ -20,6 +20,7 @@ import {
   ShieldWarning,
   CircleNotch,
   X,
+  LockKey,
 } from '@phosphor-icons/react';
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
@@ -36,6 +37,8 @@ import {
 } from '../types/crm';
 import { CreateLeadModal } from '../components/leads/CreateLeadModal';
 import { ImportLeadsModal } from '../components/leads/ImportLeadsModal';
+import { WebsiteWebhookModal } from '../components/leads/WebsiteWebhookModal';
+import { SalesPerformanceStrip } from '../components/dashboard/SalesPerformanceStrip';
 
 export const LeadsPage: React.FC = () => {
   const { user, profile } = useAuth();
@@ -54,6 +57,7 @@ export const LeadsPage: React.FC = () => {
   // Modals
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isWebhookOpen, setIsWebhookOpen] = useState(false);
 
   // 1-Click Convert Dialog State
   const [leadToConvert, setLeadToConvert] = useState<Lead | null>(null);
@@ -177,38 +181,64 @@ export const LeadsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="p-6 space-y-6">
       {/* Top Action Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">Lead Pipeline &amp; Ingestion</h1>
-            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 border border-blue-200">
-              {leads.length} Total
-            </span>
-          </div>
-          <p className="text-xs text-slate-700 mt-0.5">
-            Capture incoming customer inquiries from mobile, website, WhatsApp, and events under 1 minute.
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 border border-blue-200">
+            {leads.length} Total
+          </span>
+          <p className="text-xs text-slate-600">
+            Save customer inquiries from phone calls, website, WhatsApp, and events in seconds.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await crmStore.exportContactList(user?.id);
+              } catch {
+                showToast(
+                  'Download Denied: Downloading the contact list is strictly not allowed to protect client privacy.',
+                  'error'
+                );
+              }
+            }}
+            className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100/70 transition-colors"
+            title="Downloading lead contact lists is strictly restricted"
+          >
+            <LockKey weight="bold" className="h-4 w-4" />
+            <span>Download Contact List</span>
+          </button>
+          <button
+            onClick={() => setIsWebhookOpen(true)}
+            className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs font-semibold text-indigo-800 shadow-2xs hover:bg-indigo-100 transition-colors"
+            title="Add a sample inquiry from the website contact form"
+          >
+            <Sparkle weight="bold" className="h-4 w-4 text-indigo-600" />
+            <span>Add Website Inquiry</span>
+          </button>
           <button
             onClick={() => setIsImportOpen(true)}
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
           >
             <UploadSimple weight="bold" className="h-4 w-4 text-slate-500" />
-            <span>Import CSV / Excel</span>
+            <span>Upload List (Excel)</span>
           </button>
           <button
             onClick={() => setIsCreateOpen(true)}
             className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 hover:bg-blue-700 active:bg-blue-800 transition-all"
           >
             <Plus weight="bold" className="h-4 w-4" />
-            <span>+ Quick Add Lead (&lt; 1 min)</span>
+            <span>Add New Lead</span>
           </button>
         </div>
       </div>
+
+      {/* Per-Salesperson Targets & Simulated Earnings */}
+      <SalesPerformanceStrip compact />
 
       {/* KPI Stats Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -218,34 +248,34 @@ export const LeadsPage: React.FC = () => {
             <UserPlus weight="duotone" className="h-5 w-5 text-blue-600" />
           </div>
           <div className="mt-2 text-2xl font-bold text-slate-900">{kpis.total}</div>
-          <div className="mt-1 text-[11px] text-slate-600">Company customer inquiries</div>
+          <div className="mt-1 text-[11px] text-slate-600">Open customer inquiries</div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
           <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">New (<span className="capitalize">24h SLA</span>)</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">Waiting for First Call</span>
             <Clock weight="duotone" className="h-5 w-5 text-amber-500" />
           </div>
           <div className="mt-2 text-2xl font-bold text-amber-600">{kpis.newLeads}</div>
-          <div className="mt-1 text-[11px] text-slate-600">Pending first outreach</div>
+          <div className="mt-1 text-[11px] text-slate-600">Call within 24 hours</div>
         </div>
 
         <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-4 shadow-2xs">
           <div className="flex items-center justify-between text-rose-600">
-            <span className="text-xs font-semibold uppercase tracking-wider text-rose-700">SLA Breached (&gt;24h)</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-rose-700">Late Follow-up (&gt;24 hrs)</span>
             <ShieldWarning weight="fill" className="h-5 w-5 text-rose-600" />
           </div>
           <div className="mt-2 text-2xl font-bold text-rose-700">{kpis.breached}</div>
-          <div className="mt-1 text-[11px] text-rose-600">Requires immediate rep contact</div>
+          <div className="mt-1 text-[11px] text-rose-600">Needs urgent call today</div>
         </div>
 
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-2xs">
           <div className="flex items-center justify-between text-emerald-600">
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">Converted</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">Onboarded as Client</span>
             <Handshake weight="duotone" className="h-5 w-5 text-emerald-600" />
           </div>
           <div className="mt-2 text-2xl font-bold text-emerald-800">{kpis.converted} ({kpis.conversionRate}%)</div>
-          <div className="mt-1 text-[11px] text-emerald-700">1-click to Client + Deal</div>
+          <div className="mt-1 text-[11px] text-emerald-700">Moved to active deals</div>
         </div>
       </div>
 
@@ -333,10 +363,10 @@ export const LeadsPage: React.FC = () => {
               <thead className="border-b border-slate-200 bg-slate-50/75 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="px-4 py-3">Lead &amp; Company</th>
-                  <th className="px-4 py-3">Contact Channels</th>
-                  <th className="px-4 py-3">Interests &amp; Source</th>
-                  <th className="px-4 py-3">SLA Status</th>
-                  <th className="px-4 py-3">Owner</th>
+                  <th className="px-4 py-3">Contact Details</th>
+                  <th className="px-4 py-3">Service Needed &amp; Source</th>
+                  <th className="px-4 py-3">Follow-up Status</th>
+                  <th className="px-4 py-3">Sales Person</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
@@ -344,7 +374,14 @@ export const LeadsPage: React.FC = () => {
                 {filteredLeads.map((lead) => {
                   const breached = is24hSlaBreached(lead);
                   const owner = profileMap.get(lead.owner_id);
-                  const cleanPhone = lead.phone.replace(/[^0-9]/g, '');
+                  const ownerFirstName = (owner?.full_name || 'Team').split(' ')[0];
+                  const isHiddenContact = Boolean(
+                    lead.is_contact_hidden ||
+                      (profile?.role !== UserRole.ADMIN && lead.owner_id && lead.owner_id !== user?.id)
+                  );
+                  const canManageLead =
+                    profile?.role === UserRole.ADMIN || !lead.owner_id || lead.owner_id === user?.id;
+                  const cleanPhone = (lead.phone || '').replace(/[^0-9]/g, '');
 
                   return (
                     <tr key={lead.id} className="hover:bg-slate-50/70 transition-colors">
@@ -373,40 +410,47 @@ export const LeadsPage: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Contact Channels with 1-click links */}
+                      {/* Contact Channels with cross-rep privacy */}
                       <td className="px-4 py-3.5">
-                        <div className="flex flex-col gap-1">
-                          {lead.phone && (
-                            <div className="flex items-center gap-2">
+                        {isHiddenContact ? (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-500">
+                            <LockKey weight="fill" className="h-3.5 w-3.5 text-slate-400" />
+                            Private ({ownerFirstName})
+                          </span>
+                        ) : (
+                          <div className="flex flex-col gap-1">
+                            {lead.phone && (
+                              <div className="flex items-center gap-2">
+                                <a
+                                  href={`tel:${lead.phone}`}
+                                  className="font-mono text-slate-700 hover:text-blue-600 flex items-center gap-1 transition-colors"
+                                  title="Click to call"
+                                >
+                                  <Phone className="h-3.5 w-3.5 text-blue-600" />
+                                  <span>{lead.phone}</span>
+                                </a>
+                                <a
+                                  href={`https://wa.me/${cleanPhone}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-emerald-600 hover:text-emerald-700 p-0.5 rounded hover:bg-emerald-50"
+                                  title="Chat on WhatsApp"
+                                >
+                                  <WhatsappLogo weight="fill" className="h-4 w-4" />
+                                </a>
+                              </div>
+                            )}
+                            {lead.email && (
                               <a
-                                href={`tel:${lead.phone}`}
-                                className="font-mono text-slate-700 hover:text-blue-600 flex items-center gap-1 transition-colors"
-                                title="Click to call"
+                                href={`mailto:${lead.email}`}
+                                className="font-mono text-slate-500 hover:text-blue-600 flex items-center gap-1 transition-colors truncate max-w-[180px]"
                               >
-                                <Phone className="h-3.5 w-3.5 text-blue-600" />
-                                <span>{lead.phone}</span>
+                                <EnvelopeSimple className="h-3.5 w-3.5 text-slate-400" />
+                                <span className="truncate">{lead.email}</span>
                               </a>
-                              <a
-                                href={`https://wa.me/${cleanPhone}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-emerald-600 hover:text-emerald-700 p-0.5 rounded hover:bg-emerald-50"
-                                title="Chat on WhatsApp"
-                              >
-                                <WhatsappLogo weight="fill" className="h-4 w-4" />
-                              </a>
-                            </div>
-                          )}
-                          {lead.email && (
-                            <a
-                              href={`mailto:${lead.email}`}
-                              className="font-mono text-slate-500 hover:text-blue-600 flex items-center gap-1 transition-colors truncate max-w-[180px]"
-                            >
-                              <EnvelopeSimple className="h-3.5 w-3.5 text-slate-400" />
-                              <span className="truncate">{lead.email}</span>
-                            </a>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       {/* Interests & Source */}
@@ -426,19 +470,19 @@ export const LeadsPage: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* SLA Status Indicator */}
+                      {/* Follow-up Status Indicator */}
                       <td className="px-4 py-3.5">
                         {lead.status === 'converted' ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                            <CheckCircle weight="fill" className="h-3.5 w-3.5" /> Converted
+                            <CheckCircle weight="fill" className="h-3.5 w-3.5" /> Onboarded
                           </span>
                         ) : breached ? (
                           <div className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 animate-pulse">
-                            <WarningCircle weight="fill" className="h-3.5 w-3.5" /> 24h SLA Breached
+                            <WarningCircle weight="fill" className="h-3.5 w-3.5" /> Late (&gt;24 hrs)
                           </div>
                         ) : lead.status === 'new' ? (
                           <div className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200">
-                            <Clock weight="fill" className="h-3.5 w-3.5" /> New (Pending)
+                            <Clock weight="fill" className="h-3.5 w-3.5" /> Waiting Call
                           </div>
                         ) : (
                           <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 capitalize">
@@ -462,32 +506,38 @@ export const LeadsPage: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* 1-Click Convert & Actions */}
+                      {/* Actions */}
                       <td className="px-4 py-3.5 text-right">
                         {lead.status !== 'converted' ? (
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              onClick={() => handleOpenConvert(lead)}
-                              className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs hover:bg-emerald-700 transition-colors"
-                              title="Convert to Client, Contact, and Pipeline Deal in 1 click"
-                            >
-                              <Handshake weight="bold" className="h-3.5 w-3.5" />
-                              <span>Convert</span>
-                            </button>
-                            <select
-                              value={lead.status}
-                              onChange={(e) => handleUpdateStatus(lead.id, e.target.value as LeadStatus)}
-                              className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-600 hover:border-slate-300 outline-hidden"
-                            >
-                              <option value="new">New</option>
-                              <option value="contacted">Contacted</option>
-                              <option value="qualified">Qualified</option>
-                              <option value="disqualified">Disqualify</option>
-                            </select>
-                          </div>
+                          canManageLead ? (
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => handleOpenConvert(lead)}
+                                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs hover:bg-emerald-700 transition-colors"
+                                title="Move this lead to Onboarded Clients and create an active Deal"
+                              >
+                                <Handshake weight="bold" className="h-3.5 w-3.5" />
+                                <span>Make Client</span>
+                              </button>
+                              <select
+                                value={lead.status}
+                                onChange={(e) => handleUpdateStatus(lead.id, e.target.value as LeadStatus)}
+                                className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-600 hover:border-slate-300 outline-hidden"
+                              >
+                                <option value="new">New</option>
+                                <option value="contacted">Spoken To</option>
+                                <option value="qualified">Interested</option>
+                                <option value="disqualified">Not Interested</option>
+                              </select>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">
+                              Handled by {ownerFirstName}
+                            </span>
+                          )
                         ) : (
                           <span className="text-[11px] text-emerald-700 font-semibold flex items-center justify-end gap-1">
-                            <CheckCircle weight="fill" className="h-4 w-4" /> Deal Created
+                            <CheckCircle weight="fill" className="h-4 w-4" /> Onboarded
                           </span>
                         )}
                       </td>
@@ -611,6 +661,16 @@ export const LeadsPage: React.FC = () => {
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
         onImported={loadData}
+      />
+
+      {/* Website Webhook Simulation Modal */}
+      <WebsiteWebhookModal
+        isOpen={isWebhookOpen}
+        onClose={() => setIsWebhookOpen(false)}
+        onLeadReceived={() => {
+          setIsWebhookOpen(false);
+          loadData();
+        }}
       />
     </div>
   );

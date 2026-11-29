@@ -1,43 +1,47 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 import { createInitialSeedState, DEMO_USERS, type CrmDatabaseState } from './seedData';
 import { getKathmanduDateString, normalizeEmail, normalizePhone } from './formatters';
-import type {
-  Activity,
-  ActivityType,
-  AuditAction,
-  AuditLog,
-  BusinessLine,
-  Client,
-  CrmSettings,
-  CurrencyCode,
-  DailyProgressLog,
-  Deal,
-  DealStage,
-  DealStageHistory,
-  DuplicateCheckResult,
-  HandoffDepartment,
-  HandoffStatus,
-  HandoffTask,
-  HandoffTaskType,
-  Lead,
-  LeadInterest,
-  LeadSource,
-  LeadStatus,
-  OwnershipTransfer,
-  PriceSettings,
-  ProductItem,
-  Profile,
-  Quotation,
-  QuotationApprovalStatus,
-  QuotationItem,
-  QuotationStatus,
-  QuoteEvent,
-  SalesTarget,
-  UserInvitation,
-  UserRole,
+import {
+  STAGE_MAP,
+  type Activity,
+  type ActivityType,
+  type AuditAction,
+  type AuditLog,
+  type BusinessLine,
+  type CalendarEventStatus,
+  type CalendarScheduleEvent,
+  type Client,
+  type CrmSettings,
+  type CurrencyCode,
+  type DailyProgressLog,
+  type Deal,
+  type DealStage,
+  type DealStageHistory,
+  type DuplicateCheckResult,
+  type HandoffDepartment,
+  type HandoffStatus,
+  type HandoffTask,
+  type HandoffTaskType,
+  type Lead,
+  type LeadInterest,
+  type LeadSource,
+  type LeadStatus,
+  type OwnershipTransfer,
+  type PriceSettings,
+  type ProductItem,
+  type Profile,
+  type Quotation,
+  type QuotationApprovalStatus,
+  type QuotationItem,
+  type QuotationStatus,
+  type QuoteEvent,
+  type SalesPersonPerformance,
+  type SalesTarget,
+  type UserInvitation,
+  type UserRole,
 } from '@/types/crm';
 
-const STORAGE_KEY = 'digo_sales_crm_db_v1';
+const STORAGE_KEY = 'digo_sales_crm_db_v4_dummy';
 
 let memoryFallbackState: CrmDatabaseState | null = null;
 
@@ -56,13 +60,27 @@ export function loadLocalDb(): CrmDatabaseState {
         const parsed = JSON.parse(raw) as CrmDatabaseState;
         // Merge in any missing collections if storage is from an older schema version
         const fresh = createInitialSeedState();
-        if (!parsed.products) parsed.products = fresh.products;
+        if (!parsed.products || parsed.products.length === 0) parsed.products = fresh.products;
         if (!parsed.priceSettings) parsed.priceSettings = fresh.priceSettings;
-        if (!parsed.quotations) parsed.quotations = fresh.quotations;
-        if (!parsed.quotationItems) parsed.quotationItems = fresh.quotationItems;
-        if (!parsed.quoteEvents) parsed.quoteEvents = fresh.quoteEvents;
-        if (!parsed.leads) parsed.leads = fresh.leads;
-        if (!parsed.handoffTasks) parsed.handoffTasks = fresh.handoffTasks;
+        if (!parsed.quotations || parsed.quotations.length === 0) parsed.quotations = fresh.quotations;
+        if (!parsed.quotationItems || parsed.quotationItems.length === 0) parsed.quotationItems = fresh.quotationItems;
+        if (!parsed.quoteEvents || parsed.quoteEvents.length === 0) parsed.quoteEvents = fresh.quoteEvents;
+        if (!parsed.leads || parsed.leads.length === 0) parsed.leads = fresh.leads;
+        if (!parsed.handoffTasks || parsed.handoffTasks.length === 0) parsed.handoffTasks = fresh.handoffTasks;
+        if (!parsed.clients || parsed.clients.length === 0) parsed.clients = fresh.clients;
+        if (!parsed.deals || parsed.deals.length === 0) parsed.deals = fresh.deals;
+        if (!parsed.activities || parsed.activities.length === 0) parsed.activities = fresh.activities;
+        if (!parsed.profiles || parsed.profiles.length === 0) parsed.profiles = fresh.profiles;
+        if (!parsed.dailyLogs || parsed.dailyLogs.length === 0) parsed.dailyLogs = fresh.dailyLogs;
+        if (!parsed.targets || parsed.targets.length === 0) {
+          parsed.targets = fresh.targets;
+        } else {
+          parsed.targets.forEach((t) => {
+            if (t.clients_target === undefined) {
+              t.clients_target = (t.deals_won_target || 3) + 2;
+            }
+          });
+        }
         return parsed;
       }
       const seeded = createInitialSeedState();
@@ -726,7 +744,7 @@ export const crmService = {
     };
   },
 
-  // 4. Clients CRUD (Strict Owner Isolation + Duplicate Guard + Audit)
+  // 4. Clients CRUD (Cross-Salesperson Contact Privacy + Duplicate Guard + Audit)
   async listClients(actorId: string, options?: { includeDeleted?: boolean }): Promise<Client[]> {
     if (isSupabaseConfigured && supabase) {
       let query = supabase.from('clients').select('*').order('updated_at', { ascending: false });
@@ -743,13 +761,30 @@ export const crmService = {
 
     return db.clients
       .filter((c) => {
-        if (actor.role === 'admin') {
-          return options?.includeDeleted ? true : !c.is_deleted;
+        if (actor.role === 'admin' && options?.includeDeleted) {
+          return true;
         }
-        return c.owner_id === actor.id && !c.is_deleted;
+        return !c.is_deleted;
       })
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-      .map((c) => structuredClone(c));
+      .map((c) => {
+        const copy = structuredClone(c);
+        const canSeeContact = actor.role === 'admin' || copy.owner_id === actor.id;
+        if (!canSeeContact) {
+          return {
+            ...copy,
+            phone: '',
+            phone_normalized: null,
+            email: '',
+            email_normalized: null,
+            is_contact_hidden: true,
+          };
+        }
+        return {
+          ...copy,
+          is_contact_hidden: false,
+        };
+      });
   },
 
   async getClientById(actorId: string, clientId: string): Promise<Client | null> {
@@ -981,10 +1016,10 @@ export const crmService = {
     return db.deals
       .filter((d) => {
         if (options?.clientId && d.client_id !== options.clientId) return false;
-        if (actor.role === 'admin') {
-          return options?.includeDeleted ? true : !d.is_deleted;
+        if (actor.role === 'admin' && options?.includeDeleted) {
+          return true;
         }
-        return d.owner_id === actor.id && !d.is_deleted;
+        return !d.is_deleted;
       })
       .sort((a, b) => a.position - b.position)
       .map((d) => structuredClone(d));
@@ -998,6 +1033,11 @@ export const crmService = {
       stage?: DealStage;
       currency: CurrencyCode;
       deal_value: number;
+      business_line?: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
+      deal_type?: 'one_time' | 'monthly_recurring' | 'per_seat';
+      monthly_value_npr?: number | null;
+      next_step?: string | null;
+      next_step_date?: string | null;
       exchange_rate_to_npr?: number;
       expected_close_date?: string | null;
       next_followup_date?: string | null;
@@ -1068,8 +1108,18 @@ export const crmService = {
       deal_value: val,
       exchange_rate_to_npr: rate,
       deal_value_npr: Math.round(val * rate * 100) / 100,
+      business_line: input.business_line || 'Digo Solution',
+      businessLine: input.business_line || 'Digo Solution',
+      deal_type: input.deal_type || 'one_time',
+      dealType: input.deal_type || 'one_time',
+      monthly_value_npr: input.monthly_value_npr || null,
+      monthlyValueNpr: input.monthly_value_npr || null,
+      next_step: input.next_step || 'Follow up with client',
+      nextStep: input.next_step || 'Follow up with client',
+      next_step_date: input.next_step_date || input.next_followup_date || null,
+      nextStepDate: input.next_step_date || input.next_followup_date || null,
       expected_close_date: input.expected_close_date || null,
-      next_followup_date: input.next_followup_date || null,
+      next_followup_date: input.next_step_date || input.next_followup_date || null,
       closed_at: stage === 'won' || stage === 'lost' ? nowIso : null,
       lost_reason: stage === 'lost' ? input.lost_reason?.trim() || null : null,
       notes: input.notes?.trim() || '',
@@ -1609,17 +1659,18 @@ export const crmService = {
   async listTargets(actorId: string, periodMonth?: string): Promise<SalesTarget[]> {
     if (isSupabaseConfigured && supabase) {
       let query = supabase.from('sales_targets').select('*');
-      if (periodMonth) query = query.eq('period_month', periodMonth);
+      if (periodMonth) query = query.like('period_month', `${periodMonth.slice(0, 7)}%`);
       const { data, error } = await query;
       if (error) throw error;
       return (data || []) as SalesTarget[];
     }
     const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
+    requireActiveActor(db, actorId);
+    const monthPrefix = periodMonth ? periodMonth.slice(0, 7) : undefined;
     return db.targets
       .filter((t) => {
-        if (periodMonth && t.period_month !== periodMonth) return false;
-        return actor.role === 'admin' || t.user_id === actor.id;
+        if (monthPrefix && !t.period_month.startsWith(monthPrefix)) return false;
+        return true;
       })
       .map((t) => structuredClone(t));
   },
@@ -1630,6 +1681,7 @@ export const crmService = {
       user_id: string;
       period_month: string;
       revenue_target_npr: number;
+      clients_target?: number;
       deals_won_target: number;
       daily_calls_target: number;
       daily_meetings_target: number;
@@ -1648,8 +1700,9 @@ export const crmService = {
     const db = loadLocalDb();
     requireAdminActor(db, actorId);
     const nowIso = new Date().toISOString();
+    const monthPrefix = input.period_month.slice(0, 7);
     const existing = db.targets.find(
-      (t) => t.user_id === input.user_id && t.period_month === input.period_month
+      (t) => t.user_id === input.user_id && t.period_month.startsWith(monthPrefix)
     );
 
     if (existing) {
@@ -2726,7 +2779,7 @@ export const crmService = {
     options?: { status?: LeadStatus; search?: string; ownerId?: string }
   ): Promise<Lead[]> {
     const db = loadLocalDb();
-    requireActiveActor(db, actorId);
+    const actor = requireActiveActor(db, actorId);
 
     let list = (db.leads || []).filter((l) => !l.is_deleted);
 
@@ -2740,25 +2793,62 @@ export const crmService = {
 
     if (options?.search) {
       const q = options.search.toLowerCase().trim();
-      list = list.filter(
-        (l) =>
+      list = list.filter((l) => {
+        const canSeeContact = actor.role === 'admin' || l.owner_id === actor.id;
+        return (
           l.name.toLowerCase().includes(q) ||
           l.company_name.toLowerCase().includes(q) ||
-          l.phone.includes(q) ||
-          l.email.toLowerCase().includes(q) ||
+          (canSeeContact && l.phone.includes(q)) ||
+          (canSeeContact && l.email.toLowerCase().includes(q)) ||
           (l.pan && l.pan.toLowerCase().includes(q)) ||
           l.city.toLowerCase().includes(q)
-      );
+        );
+      });
     }
 
-    return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return list
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((l) => {
+        const copy = structuredClone(l);
+        const canSeeContact = actor.role === 'admin' || copy.owner_id === actor.id;
+        if (!canSeeContact) {
+          return {
+            ...copy,
+            phone: '',
+            phone_normalized: null,
+            email: '',
+            email_normalized: null,
+            is_contact_hidden: true,
+          };
+        }
+        return {
+          ...copy,
+          is_contact_hidden: false,
+        };
+      });
   },
 
   async getLeadById(actorId: string, leadId: string): Promise<Lead | null> {
     const db = loadLocalDb();
-    requireActiveActor(db, actorId);
+    const actor = requireActiveActor(db, actorId);
     const lead = (db.leads || []).find((l) => l.id === leadId && !l.is_deleted);
-    return lead ? structuredClone(lead) : null;
+    if (!lead) return null;
+    const copy = structuredClone(lead);
+    const canSeeContact = actor.role === 'admin' || copy.owner_id === actor.id;
+    if (!canSeeContact) {
+      return {
+        ...copy,
+        phone: '',
+        phone_normalized: null,
+        email: '',
+        email_normalized: null,
+        is_contact_hidden: true,
+      };
+    }
+    return {
+      ...copy,
+      is_contact_hidden: false,
+    };
   },
 
   async createLead(
@@ -3434,6 +3524,14 @@ export const crmStore = {
     deal_value?: number;
     currency: CurrencyCode;
     stage: DealStage;
+    business_line?: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
+    deal_type?: 'one_time' | 'monthly_recurring' | 'per_seat';
+    monthly_value_npr?: number;
+    monthlyValueNpr?: number;
+    next_step?: string;
+    nextStep?: string;
+    next_step_date?: string;
+    nextStepDate?: string;
     expectedCloseDate?: string;
     expected_close_date?: string;
     notes?: string;
@@ -3445,6 +3543,11 @@ export const crmStore = {
       deal_value: payload.value !== undefined ? payload.value : (payload.deal_value || 0),
       currency: payload.currency,
       stage: payload.stage,
+      business_line: payload.business_line,
+      deal_type: payload.deal_type,
+      monthly_value_npr: payload.monthly_value_npr || payload.monthlyValueNpr,
+      next_step: payload.next_step || payload.nextStep,
+      next_step_date: payload.next_step_date || payload.nextStepDate,
       expected_close_date: payload.expectedCloseDate || payload.expected_close_date,
       notes: payload.notes,
     });
@@ -3454,6 +3557,10 @@ export const crmStore = {
       clientId: created.client_id,
       ownerId: created.owner_id,
       expectedCloseDate: created.expected_close_date,
+      nextStep: created.next_step,
+      nextStepDate: created.next_step_date,
+      businessLine: created.business_line,
+      dealType: created.deal_type,
       stageEnteredAt: created.created_at,
       lostReason: created.lost_reason,
     };
@@ -3522,6 +3629,7 @@ export const crmStore = {
     occurred_at?: string;
     durationMinutes?: number;
     isCompleted?: boolean;
+    notes?: string;
   }) {
     const actorId = getCurrentActorId();
     const created = await crmService.createActivity(actorId, {
@@ -3611,6 +3719,7 @@ export const crmStore = {
       ...t,
       userId: t.user_id,
       targetAmountNpr: t.revenue_target_npr,
+      clientsTarget: t.clients_target ?? (t.deals_won_target || 3) + 2,
       currency: 'NPR' as CurrencyCode,
     }));
   },
@@ -3620,19 +3729,347 @@ export const crmStore = {
     periodYear: number;
     periodMonth: number;
     targetAmountNpr: number;
+    clientsTarget?: number;
     currency: CurrencyCode;
     setBy: string;
   }) {
     const actorId = getCurrentActorId();
-    const periodMonth = `${payload.periodYear}-${String(payload.periodMonth).padStart(2, '0')}`;
+    const periodMonth = `${payload.periodYear}-${String(payload.periodMonth).padStart(2, '0')}-01`;
+    const clientsTargetVal = Math.max(1, Number(payload.clientsTarget ?? 5));
     return crmService.upsertTarget(actorId, {
       user_id: payload.userId,
       period_month: periodMonth,
       revenue_target_npr: payload.targetAmountNpr,
-      deals_won_target: 5,
+      clients_target: clientsTargetVal,
+      deals_won_target: clientsTargetVal,
       daily_calls_target: 15,
       daily_meetings_target: 3,
     });
+  },
+
+  async getSalesPerformanceSummary(
+    year: number = new Date().getFullYear(),
+    month: number = new Date().getMonth() + 1
+  ): Promise<SalesPersonPerformance[]> {
+    const db = loadLocalDb();
+    const fx = db.settings?.default_usd_to_npr || 136.5;
+    const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+
+    const activeClients = (db.clients || []).filter((c) => !c.is_deleted);
+    const activeDeals = (db.deals || []).filter((d) => !d.is_deleted);
+    const activeLeads = (db.leads || []).filter((l) => !l.is_deleted);
+    const monthTargets = (db.targets || []).filter((t) => t.period_month.startsWith(monthPrefix));
+
+    const leadStatusWeights: Record<LeadStatus, number> = {
+      new: 0.2,
+      contacted: 0.35,
+      qualified: 0.6,
+      converted: 0,
+      disqualified: 0,
+    };
+
+    return (db.profiles || []).map((p) => {
+      const target = monthTargets.find((t) => t.user_id === p.id);
+      const clientTarget = target?.clients_target ?? (target?.deals_won_target ? target.deals_won_target + 2 : 5);
+      const earningTargetNpr = target?.revenue_target_npr ?? (p.role === 'sales' ? 1000000 : 0);
+
+      const userClients = activeClients.filter((c) => c.owner_id === p.id);
+      const userDeals = activeDeals.filter((d) => d.owner_id === p.id);
+      const userOpenLeads = activeLeads.filter(
+        (l) => l.owner_id === p.id && l.status !== 'converted' && l.status !== 'disqualified'
+      );
+
+      let confirmedEarningNpr = 0;
+      let openClientDealsSimulatedNpr = 0;
+
+      for (const d of userDeals) {
+        const rawVal = d.deal_value ?? d.value ?? 0;
+        const valNpr = d.deal_value_npr || (d.currency === 'USD' ? rawVal * fx : rawVal);
+        if (d.stage === 'won') {
+          confirmedEarningNpr += Math.round(valNpr);
+        } else if (d.stage !== 'lost') {
+          const weight = STAGE_MAP[d.stage]?.weight ?? 0.3;
+          openClientDealsSimulatedNpr += Math.round(valNpr * weight);
+        }
+      }
+
+      let leadsSimulatedNpr = 0;
+      for (const l of userOpenLeads) {
+        const baseVal = l.estimated_value_npr ?? 150000;
+        const weight = leadStatusWeights[l.status] ?? 0.2;
+        leadsSimulatedNpr += Math.round(baseVal * weight);
+      }
+
+      const totalSimulatedEarningNpr =
+        confirmedEarningNpr + openClientDealsSimulatedNpr + leadsSimulatedNpr;
+
+      return {
+        userId: p.id,
+        fullName: p.full_name || p.fullName || 'Sales Person',
+        email: p.email,
+        role: p.role,
+        status: p.status,
+        clientTarget,
+        earningTargetNpr,
+        onboardedClientsCount: userClients.length,
+        activeLeadsCount: userOpenLeads.length,
+        confirmedEarningNpr,
+        openClientDealsSimulatedNpr,
+        leadsSimulatedNpr,
+        totalSimulatedEarningNpr,
+      };
+    });
+  },
+
+  async exportContactList(actorId?: string): Promise<never> {
+    const db = loadLocalDb();
+    const actor = actorId || getCurrentActorId();
+    const nextId =
+      db.auditLogs.reduce((max, item) => Math.max(max, Number(item.id) || 0), 1000) + 1;
+    db.auditLogs.unshift({
+      id: nextId,
+      table_name: 'contacts_export_blocked',
+      record_id: 'contact-list',
+      action: 'EXPORT',
+      actor_id: actor,
+      new_data: {
+        status: 'DENIED',
+        reason: 'Downloading the client or lead contact list is strictly prohibited.',
+      },
+      created_at: new Date().toISOString(),
+    });
+    saveLocalDb(db);
+    throw new Error(
+      'CONTACT_DOWNLOAD_DENIED: Downloading the contact list is strictly not allowed to protect client privacy.'
+    );
+  },
+
+  async getMonthlySalesHistory(): Promise<
+    Array<{
+      monthLabel: string;
+      confirmedNpr: number;
+      simulatedNpr: number;
+      clientsOnboarded: number;
+      growthPct: number | null;
+    }>
+  > {
+    const perf = await this.getSalesPerformanceSummary();
+    const currentConfirmed = perf.reduce((s, p) => s + p.confirmedEarningNpr, 0);
+    const currentSimulated = perf.reduce((s, p) => s + p.totalSimulatedEarningNpr, 0);
+    const currentClients = perf.reduce((s, p) => s + p.onboardedClientsCount, 0);
+
+    const baseMonths = [
+      { monthLabel: 'Shrawan 2083', confirmedNpr: 620000, simulatedNpr: 780000, clientsOnboarded: 3 },
+      { monthLabel: 'Bhadra 2083', confirmedNpr: 740000, simulatedNpr: 910000, clientsOnboarded: 4 },
+      { monthLabel: 'Ashwin 2083', confirmedNpr: 860000, simulatedNpr: 1080000, clientsOnboarded: 4 },
+      { monthLabel: 'Kartik 2083', confirmedNpr: 980000, simulatedNpr: 1290000, clientsOnboarded: 5 },
+      {
+        monthLabel: 'Mangsir 2083',
+        confirmedNpr: Math.max(currentConfirmed, 385000),
+        simulatedNpr: Math.max(currentSimulated, 1520000),
+        clientsOnboarded: Math.max(currentClients, 6),
+      },
+    ];
+
+    return baseMonths.map((item, idx) => {
+      if (idx === 0) return { ...item, growthPct: null };
+      const prev = baseMonths[idx - 1].simulatedNpr;
+      const growthPct = prev > 0 ? Math.round(((item.simulatedNpr - prev) / prev) * 100) : 0;
+      return { ...item, growthPct };
+    });
+  },
+
+  async getCalendarEvents(): Promise<CalendarScheduleEvent[]> {
+    const db = loadLocalDb();
+    const fx = db.settings?.default_usd_to_npr || 136.5;
+    const profileMap = new Map((db.profiles || []).map((p) => [p.id, p]));
+    const clientMap = new Map((db.clients || []).map((c) => [c.id, c]));
+
+    const events: CalendarScheduleEvent[] = [];
+
+    // 1. Scheduled Tasks & Follow-up Activities
+    for (const act of db.activities || []) {
+      if (act.is_deleted) continue;
+      if (!act.is_task && !act.due_at) continue;
+      const rawDate = act.due_at || act.occurred_at || act.created_at;
+      if (!rawDate) continue;
+      const dateStr = rawDate.slice(0, 10);
+      const client = clientMap.get(act.client_id);
+      const owner = profileMap.get(act.user_id);
+      const status: CalendarEventStatus =
+        act.calendar_status || (act.completed_at ? 'done' : 'scheduled');
+
+      events.push({
+        id: `task:${act.id}`,
+        sourceType: act.type === 'follow_up' ? 'followup' : 'task',
+        recordId: act.id,
+        date: dateStr,
+        title: act.summary,
+        clientOrCompany: client?.company_name || client?.contact_name || 'General Task',
+        ownerId: act.user_id,
+        ownerName: owner?.full_name || 'Sales Team',
+        status,
+        leadText: act.calendar_lead_text || undefined,
+        otherStatusLabel: act.calendar_other_status || undefined,
+        description: act.calendar_description || act.outcome || act.summary,
+      });
+    }
+
+    // 2. Deals with Clients (Next Step Date / Follow-up Date / Expected Close Date)
+    for (const deal of db.deals || []) {
+      if (deal.is_deleted || deal.stage === 'lost') continue;
+      const rawDate =
+        deal.next_step_date || deal.next_followup_date || deal.expected_close_date;
+      if (!rawDate) continue;
+      const dateStr = rawDate.slice(0, 10);
+      const client = clientMap.get(deal.client_id);
+      const owner = profileMap.get(deal.owner_id);
+      const valNpr =
+        deal.deal_value_npr ||
+        (deal.currency === 'USD' ? (deal.deal_value || 0) * fx : deal.deal_value || 0);
+      const status: CalendarEventStatus =
+        deal.calendar_status || (deal.stage === 'won' ? 'done' : 'scheduled');
+
+      events.push({
+        id: `deal:${deal.id}`,
+        sourceType: 'deal',
+        recordId: deal.id,
+        date: dateStr,
+        title: deal.next_step ? `${deal.title} — ${deal.next_step}` : deal.title,
+        clientOrCompany: client?.company_name || client?.contact_name || 'Client Deal',
+        ownerId: deal.owner_id,
+        ownerName: owner?.full_name || 'Sales Team',
+        status,
+        leadText: deal.calendar_lead_text || undefined,
+        otherStatusLabel: deal.calendar_other_status || undefined,
+        description: deal.calendar_description || deal.notes || 'Client deal milestone',
+        dealValueNpr: Math.round(valNpr),
+      });
+    }
+
+    // 3. Open Lead Follow-up Dates
+    for (const lead of db.leads || []) {
+      if (lead.is_deleted || lead.status === 'converted' || lead.status === 'disqualified') continue;
+      const dateStr = (lead.followup_date || lead.created_at).slice(0, 10);
+      const owner = profileMap.get(lead.owner_id);
+      const status: CalendarEventStatus = lead.calendar_status || 'scheduled';
+
+      events.push({
+        id: `lead:${lead.id}`,
+        sourceType: 'followup',
+        recordId: lead.id,
+        date: dateStr,
+        title: `Follow up with ${lead.name}`,
+        clientOrCompany: lead.company_name,
+        ownerId: lead.owner_id,
+        ownerName: owner?.full_name || 'Sales Team',
+        status,
+        leadText: lead.calendar_lead_text || undefined,
+        otherStatusLabel: lead.calendar_other_status || undefined,
+        description: lead.calendar_description || lead.notes || 'Lead inquiry follow-up',
+      });
+    }
+
+    return events.sort((a, b) => a.date.localeCompare(b.date));
+  },
+
+  async updateCalendarEvent(payload: {
+    eventId: string;
+    status: CalendarEventStatus;
+    description: string;
+    postponedDate?: string;
+    leadText?: string;
+    otherStatusLabel?: string;
+  }): Promise<void> {
+    const desc = payload.description?.trim() || '';
+    if (!desc) {
+      throw new Error('DESCRIPTION_REQUIRED: Description is required to update a scheduled event.');
+    }
+    if (payload.status === 'postponed' && !payload.postponedDate) {
+      throw new Error('POSTPONED_DATE_REQUIRED: Please select a new date when postponing an event.');
+    }
+    if (payload.status === 'lead' && (!payload.leadText || !payload.leadText.trim())) {
+      throw new Error('LEAD_TEXT_REQUIRED: Please enter lead details text.');
+    }
+
+    const db = loadLocalDb();
+    const actorId = getCurrentActorId();
+    const nowIso = new Date().toISOString();
+    const [kind, recordId] = payload.eventId.split(':');
+
+    if (kind === 'task') {
+      const act = (db.activities || []).find((a) => a.id === recordId && !a.is_deleted);
+      if (!act) throw new Error('Scheduled task not found.');
+      act.calendar_status = payload.status;
+      act.calendar_description = desc;
+      act.outcome = desc;
+      act.calendar_lead_text = payload.status === 'lead' ? payload.leadText?.trim() || '' : null;
+      act.calendar_other_status =
+        payload.status === 'other' ? payload.otherStatusLabel?.trim() || 'Other' : null;
+      if (payload.status === 'done') {
+        act.completed_at = nowIso;
+      } else {
+        act.completed_at = null;
+      }
+      if (payload.status === 'postponed' && payload.postponedDate) {
+        act.due_at = `${payload.postponedDate}T10:00:00.000Z`;
+        act.occurred_at = `${payload.postponedDate}T10:00:00.000Z`;
+      }
+      act.updated_at = nowIso;
+    } else if (kind === 'deal') {
+      const deal = (db.deals || []).find((d) => d.id === recordId && !d.is_deleted);
+      if (!deal) throw new Error('Scheduled client deal not found.');
+      deal.calendar_status = payload.status;
+      deal.calendar_description = desc;
+      deal.calendar_lead_text = payload.status === 'lead' ? payload.leadText?.trim() || '' : null;
+      deal.calendar_other_status =
+        payload.status === 'other' ? payload.otherStatusLabel?.trim() || 'Other' : null;
+      if (payload.status === 'postponed' && payload.postponedDate) {
+        deal.next_step_date = payload.postponedDate;
+        deal.next_followup_date = payload.postponedDate;
+      }
+      deal.notes = `${deal.notes ? `${deal.notes}\n` : ''}[Calendar Update]: ${desc}`;
+      deal.updated_at = nowIso;
+    } else if (kind === 'lead') {
+      const lead = (db.leads || []).find((l) => l.id === recordId && !l.is_deleted);
+      if (!lead) throw new Error('Scheduled lead follow-up not found.');
+      lead.calendar_status = payload.status;
+      lead.calendar_description = desc;
+      lead.calendar_lead_text = payload.status === 'lead' ? payload.leadText?.trim() || '' : null;
+      lead.calendar_other_status =
+        payload.status === 'other' ? payload.otherStatusLabel?.trim() || 'Other' : null;
+      if (payload.status === 'done' && lead.status === 'new') {
+        lead.status = 'contacted';
+        lead.first_contacted_at = nowIso;
+      }
+      if (payload.status === 'postponed' && payload.postponedDate) {
+        lead.followup_date = payload.postponedDate;
+      }
+      lead.notes = `${lead.notes ? `${lead.notes} | ` : ''}${desc}`;
+      lead.updated_at = nowIso;
+    } else {
+      throw new Error('Unknown calendar event type.');
+    }
+
+    const nextId =
+      db.auditLogs.reduce((max, item) => Math.max(max, Number(item.id) || 0), 1000) + 1;
+    db.auditLogs.unshift({
+      id: nextId,
+      table_name: 'calendar_events',
+      record_id: payload.eventId,
+      action: 'UPDATE',
+      actor_id: actorId,
+      new_data: {
+        status: payload.status,
+        postponedDate: payload.postponedDate || null,
+        leadText: payload.leadText || null,
+        otherStatusLabel: payload.otherStatusLabel || null,
+        description: desc,
+      },
+      created_at: nowIso,
+    });
+
+    saveLocalDb(db);
   },
 
   async transferUserPortfolio(payload: {
@@ -3743,6 +4180,11 @@ export const crmStore = {
   },
 
   async getQuotations(filters?: { dealId?: string; clientId?: string; status?: QuotationStatus; businessLine?: BusinessLine }) {
+    const actorId = getCurrentActorId();
+    return crmService.listQuotations(actorId, filters);
+  },
+
+  async listQuotations(filters?: { dealId?: string; clientId?: string; status?: QuotationStatus; businessLine?: BusinessLine }) {
     const actorId = getCurrentActorId();
     return crmService.listQuotations(actorId, filters);
   },

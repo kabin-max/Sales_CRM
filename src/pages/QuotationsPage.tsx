@@ -246,18 +246,15 @@ export const QuotationsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
+    <div className="p-6 space-y-6">
+      {/* Top Action Bar */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-            <span>Quotations & Pricing Engine</span>
-            <span className="rounded-lg bg-blue-100 px-2 py-0.5 text-xs font-semibold text-[#17466E]">
-              DS-QT-2083
-            </span>
-          </h1>
-          <p className="text-xs text-slate-700 mt-1">
-            Automated pricing formula, floor guardrails, discount ladder & customer digital acceptance.
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="rounded-lg bg-blue-100 px-2 py-0.5 text-xs font-semibold text-[#17466E]">
+            DS-QT-2083
+          </span>
+          <p className="text-xs text-slate-600">
+            Create price quotes, check minimum profit margins, and send for client approval.
           </p>
         </div>
 
@@ -268,7 +265,7 @@ export const QuotationsPage: React.FC = () => {
               className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
             >
               <Sliders weight="bold" size={14} />
-              <span>Pricing Parameters</span>
+              <span>Price Settings</span>
             </button>
           )}
 
@@ -394,7 +391,7 @@ export const QuotationsPage: React.FC = () => {
                   <th className="px-4 py-3">Issued / Valid</th>
                   <th className="px-4 py-3 text-right">Amount (NPR)</th>
                   <th className="px-3 py-3 text-center">Status</th>
-                  <th className="px-4 py-3">Guardrail Status</th>
+                  <th className="px-4 py-3">Price Check</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>

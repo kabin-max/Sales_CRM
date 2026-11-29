@@ -210,15 +210,9 @@ export const TasksPage: React.FC = () => {
       {/* Top Banner */}
       <div className="border-b border-slate-200 bg-white px-6 py-4 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="heading-3 text-slate-900 flex items-center gap-2">
-              <CheckSquare weight="bold" className="text-blue-600" />
-              <span>Sales Follow-ups & Tasks</span>
-            </h1>
-            <p className="caption-5 text-slate-700 mt-0.5">
-              Never miss a scheduled client follow-up, quotation call, or contract review
-            </p>
-          </div>
+          <p className="caption-5 text-slate-600">
+            Never miss a scheduled client follow-up, quotation call, or contract review
+          </p>
 
           <div className="flex items-center gap-3">
             <button

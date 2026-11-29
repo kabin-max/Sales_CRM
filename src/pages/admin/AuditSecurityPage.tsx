@@ -98,11 +98,19 @@ export const AuditSecurityPage: React.FC = () => {
         crmStore.getAuditLogs(),
       ]);
 
-      // Create multi-sheet workbook
+      // Create multi-sheet workbook (strictly omit client phone/email contact list per privacy policy)
       const wb = XLSX.utils.book_new();
 
-      const clientsSheet = XLSX.utils.json_to_sheet(clients);
-      XLSX.utils.book_append_sheet(wb, clientsSheet, 'Clients');
+      const safeClientSummary = clients.map((c) => ({
+        id: c.id,
+        company: c.company || c.company_name,
+        contact_person: c.name || c.contact_name,
+        source: c.leadSource || c.source,
+        owner_id: c.ownerId || c.owner_id,
+        created_at: c.created_at,
+      }));
+      const clientsSheet = XLSX.utils.json_to_sheet(safeClientSummary);
+      XLSX.utils.book_append_sheet(wb, clientsSheet, 'Clients Summary');
 
       const dealsSheet = XLSX.utils.json_to_sheet(deals);
       XLSX.utils.book_append_sheet(wb, dealsSheet, 'Deals');
@@ -141,15 +149,9 @@ export const AuditSecurityPage: React.FC = () => {
       {/* Top Banner */}
       <div className="border-b border-slate-200 bg-white px-6 py-4 shadow-2xs">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="heading-3 text-slate-900 flex items-center gap-2">
-              <LockKey weight="bold" className="text-blue-600" />
-              <span>Security & Audit Center</span>
-            </h1>
-            <p className="caption-5 text-slate-700 mt-0.5">
-              Append-only audit trail, soft-deleted recovery trash, and multi-sheet backup exports
-            </p>
-          </div>
+          <p className="caption-5 text-slate-600">
+            View full change history, restore deleted items, and download system backups (contact numbers &amp; emails excluded)
+          </p>
 
           <div className="flex items-center gap-2">
             <button

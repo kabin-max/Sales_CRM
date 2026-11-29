@@ -12,9 +12,11 @@ import {
   Plus,
   Clock,
   CheckCircle,
+  LockKey,
 } from '@phosphor-icons/react';
-import { Client, Deal, Activity, Profile } from '../../types/crm';
+import { Client, Deal, Activity, Profile, UserRole } from '../../types/crm';
 import { crmStore } from '../../lib/crmStore';
+import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatDurationDays } from '../../lib/formatters';
 import { LogActivityModal } from '../activities/LogActivityModal';
 import { CreateDealModal } from '../deals/CreateDealModal';
@@ -30,6 +32,7 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
   onClose,
   onClientUpdated,
 }) => {
+  const { user, profile } = useAuth();
   const [deals, setDeals] = useState<Deal[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [owner, setOwner] = useState<Profile | null>(null);
@@ -77,43 +80,65 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
           </div>
 
           {/* Quick Contact & Action Bar */}
-          <div className="border-b border-slate-200 bg-white p-4 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-4 text-xs">
-              <a
-                href={`tel:${client.phone}`}
-                className="flex items-center gap-1.5 font-mono font-medium text-blue-600 hover:underline"
-              >
-                <Phone weight="bold" size={14} />
-                <span>{client.phone}</span>
-              </a>
-              {client.email && (
-                <a
-                  href={`mailto:${client.email}`}
-                  className="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 truncate max-w-48"
-                >
-                  <EnvelopeSimple weight="bold" size={14} />
-                  <span className="truncate">{client.email}</span>
-                </a>
-              )}
-            </div>
+          {(() => {
+            const ownerId = client.ownerId || client.owner_id;
+            const isHiddenContact = Boolean(
+              client.is_contact_hidden ||
+                (profile?.role !== UserRole.ADMIN && ownerId && ownerId !== user?.id)
+            );
 
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setIsLogActivityOpen(true)}
-                className="flex items-center gap-1 rounded-xl bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
-              >
-                <PhoneCall weight="bold" size={12} />
-                <span>Log Call</span>
-              </button>
-              <button
-                onClick={() => setIsCreateDealOpen(true)}
-                className="flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
-              >
-                <Plus weight="bold" size={12} />
-                <span>Add Deal</span>
-              </button>
-            </div>
-          </div>
+            return (
+              <div className="border-b border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-2">
+                {isHiddenContact ? (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-amber-200/80 bg-amber-50/80 px-3 py-1.5 text-xs font-medium text-amber-900">
+                    <LockKey weight="fill" size={14} className="text-amber-600 shrink-0" />
+                    <span>
+                      Phone number and email are private to{' '}
+                      <strong>{owner?.fullName || owner?.full_name || 'the onboarding sales person'}</strong>
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-4 text-xs">
+                    <a
+                      href={`tel:${client.phone}`}
+                      className="flex items-center gap-1.5 font-mono font-medium text-blue-600 hover:underline"
+                    >
+                      <Phone weight="bold" size={14} />
+                      <span>{client.phone}</span>
+                    </a>
+                    {client.email && (
+                      <a
+                        href={`mailto:${client.email}`}
+                        className="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 truncate max-w-48"
+                      >
+                        <EnvelopeSimple weight="bold" size={14} />
+                        <span className="truncate">{client.email}</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {!isHiddenContact && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setIsLogActivityOpen(true)}
+                      className="flex items-center gap-1 rounded-xl bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                    >
+                      <PhoneCall weight="bold" size={12} />
+                      <span>Log Call</span>
+                    </button>
+                    <button
+                      onClick={() => setIsCreateDealOpen(true)}
+                      className="flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                    >
+                      <Plus weight="bold" size={12} />
+                      <span>Add Deal</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Scrollable 360 View */}
           <div className="flex-1 overflow-y-auto p-6 space-y-6">
