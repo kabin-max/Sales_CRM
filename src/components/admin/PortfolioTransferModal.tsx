@@ -1,14 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  X,
-  ArrowsLeftRight,
-  Warning,
-  CircleNotch,
-  CheckCircle,
-  Users,
-  Handshake,
-  CheckSquare,
-} from '@phosphor-icons/react';
+import { X, CircleNotch, Warning } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -39,7 +30,7 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
   const [fromUserId, setFromUserId] = useState(defaultDepartingUserId || '');
   const [toUserId, setToUserId] = useState('');
   const [deactivateUser, setDeactivateUser] = useState(true);
-  const [reason, setReason] = useState('Employee Resignation & Handover');
+  const [reason, setReason] = useState('Employee Handover');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -55,7 +46,15 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
     }
   }, [isOpen, defaultDepartingUserId]);
 
-  // Inventory Calculation
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, loading, onClose]);
+
   const inventory = useMemo(() => {
     if (!fromUserId) return { clientsCount: 0, dealsCount: 0, dealsTotalNpr: 0, tasksCount: 0 };
 
@@ -85,11 +84,11 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fromUserId || !toUserId) {
-      showToast('Please select both source and destination team members', 'error');
+      showToast('Select both current and new owner', 'error');
       return;
     }
     if (fromUserId === toUserId) {
-      showToast('Source and destination cannot be the same user', 'error');
+      showToast('Current and new owner must be different', 'error');
       return;
     }
 
@@ -104,12 +103,12 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
       });
 
       showToast(
-        `Portfolio transferred successfully! Reassigned ${result.transferredClients} clients and ${result.transferredDeals} deals.`,
+        `Reassigned ${result.transferredClients} clients and ${result.transferredDeals} deals.`,
         'success'
       );
       onTransferred();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Portfolio transfer failed';
+      const message = err instanceof Error ? err.message : 'Reassignment failed';
       showToast(message, 'error');
     } finally {
       setLoading(false);
@@ -117,171 +116,148 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+    <div className="crm-modal-backdrop" onClick={() => !loading && onClose()}>
       <div
-        className="relative w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="transfer-modal-title"
+        className="crm-modal max-w-lg"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50/80">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-              <ArrowsLeftRight weight="bold" size={22} />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Atomic Portfolio Transfer</h3>
-              <p className="caption-5 text-slate-700">Zero data loss offboarding and client rebalancing</p>
-            </div>
-          </div>
+        <div className="crm-modal-header">
+          <h3 id="transfer-modal-title" className="text-sm font-semibold text-slate-900">
+            Reassign Client Portfolio
+          </h3>
           <button
+            type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
+            disabled={loading}
+            aria-label="Close modal"
+            className="crm-icon-btn"
           >
             <X weight="bold" size={16} />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Departing / Reassigning Rep <span className="text-rose-500">*</span>
-              </label>
-              <select
-                required
-                value={fromUserId}
-                onChange={(e) => setFromUserId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-500 focus:outline-none"
-              >
-                <option value="">Select source rep...</option>
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.fullName} ({p.role}) - {p.status}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Receiving Active Rep <span className="text-rose-500">*</span>
-              </label>
-              <select
-                required
-                value={toUserId}
-                onChange={(e) => setToUserId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-500 focus:outline-none"
-              >
-                <option value="">Select receiving rep...</option>
-                {activeDestinationProfiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.fullName} ({p.role})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Live Inventory Preview */}
-          {fromUserId && (
-            <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4">
-              <span className="caption-5 text-blue-900 uppercase tracking-wider font-bold">
-                Portfolio Inventory to Transfer:
-              </span>
-              <div className="grid grid-cols-3 gap-3 mt-3 text-center">
-                <div className="rounded-lg bg-white p-2 border border-blue-200/60 shadow-2xs">
-                  <div className="flex items-center justify-center gap-1 text-[11px] text-slate-500">
-                    <Users size={12} /> Clients
-                  </div>
-                  <div className="font-mono text-base font-bold text-slate-900 mt-0.5">
-                    {inventory.clientsCount}
-                  </div>
-                </div>
-
-                <div className="rounded-lg bg-white p-2 border border-blue-200/60 shadow-2xs">
-                  <div className="flex items-center justify-center gap-1 text-[11px] text-slate-500">
-                    <Handshake size={12} /> Deals
-                  </div>
-                  <div className="font-mono text-base font-bold text-blue-600 mt-0.5">
-                    {inventory.dealsCount}
-                  </div>
-                </div>
-
-                <div className="rounded-lg bg-white p-2 border border-blue-200/60 shadow-2xs">
-                  <div className="flex items-center justify-center gap-1 text-[11px] text-slate-500">
-                    <CheckSquare size={12} /> Pending
-                  </div>
-                  <div className="font-mono text-base font-bold text-slate-900 mt-0.5">
-                    {inventory.tasksCount}
-                  </div>
-                </div>
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="crm-modal-body space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="transfer-from" className="crm-label">
+                  From Member <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  id="transfer-from"
+                  required
+                  value={fromUserId}
+                  onChange={(e) => setFromUserId(e.target.value)}
+                  className="crm-select w-full"
+                >
+                  <option value="">Select member...</option>
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.fullName} ({p.role})
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <div className="mt-3 text-center text-xs font-mono font-semibold text-blue-900">
-                Pipeline Value: {formatCurrency(inventory.dealsTotalNpr, 'NPR')}
+              <div>
+                <label htmlFor="transfer-to" className="crm-label">
+                  To Active Member <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  id="transfer-to"
+                  required
+                  value={toUserId}
+                  onChange={(e) => setToUserId(e.target.value)}
+                  className="crm-select w-full"
+                >
+                  <option value="">Select member...</option>
+                  {activeDestinationProfiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.fullName} ({p.role})
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
-          )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Reason / Transfer Log
-            </label>
-            <input
-              type="text"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. Resignation, territory rebalance..."
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
-            />
-          </div>
+            {fromUserId && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+                <div className="grid grid-cols-3 divide-x divide-slate-200 text-center text-xs">
+                  <div>
+                    <div className="text-[11px] text-slate-500">Clients</div>
+                    <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900">
+                      {inventory.clientsCount}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Deals</div>
+                    <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900">
+                      {inventory.dealsCount}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Open Tasks</div>
+                    <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900">
+                      {inventory.tasksCount}
+                    </div>
+                  </div>
+                </div>
+                <div className="border-t border-slate-200/70 pt-2 flex items-center justify-between text-xs">
+                  <span className="text-slate-500">Total Deal Value</span>
+                  <span className="font-mono font-semibold tabular-nums text-slate-900">
+                    {formatCurrency(inventory.dealsTotalNpr, 'NPR')}
+                  </span>
+                </div>
+              </div>
+            )}
 
-          {/* Deactivation Checkbox */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
-            <label className="flex items-start gap-2.5 cursor-pointer">
+            <div>
+              <label htmlFor="transfer-reason" className="crm-label">Reason</label>
               <input
-                type="checkbox"
-                checked={deactivateUser}
-                onChange={(e) => setDeactivateUser(e.target.checked)}
-                className="mt-0.5 rounded text-blue-600 focus:ring-blue-500 h-4 w-4"
+                id="transfer-reason"
+                type="text"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="e.g. Resignation or territory change"
+                className="crm-input w-full"
               />
-              <div className="text-xs">
-                <span className="font-bold text-slate-900 block">
-                  Deactivate departing user immediately
-                </span>
-                <span className="text-slate-600 text-[11px]">
-                  Revokes access to Digo CRM to prevent any data or client list leakage.
-                </span>
-              </div>
-            </label>
+            </div>
+
+            <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deactivateUser}
+                  onChange={(e) => setDeactivateUser(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <div className="text-xs">
+                  <span className="font-semibold text-amber-950 flex items-center gap-1.5">
+                    <Warning aria-hidden="true" weight="fill" className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                    Deactivate departing member immediately
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-amber-800">
+                    Revokes sign-in and workspace access as soon as records are reassigned.
+                  </span>
+                </div>
+              </label>
+            </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={loading}
-              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-            >
+          <div className="crm-modal-footer">
+            <button type="button" onClick={onClose} disabled={loading} className="crm-btn-secondary">
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading || !fromUserId || !toUserId}
-              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
+              className={deactivateUser ? 'crm-btn-danger' : 'crm-btn-primary'}
             >
-              {loading ? (
-                <>
-                  <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
-                  <span>Transferring Portfolio...</span>
-                </>
-              ) : (
-                <>
-                  <ArrowsLeftRight weight="bold" size={14} />
-                  <span>Execute Atomic Transfer</span>
-                </>
-              )}
+              {loading && <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />}
+              <span>{loading ? 'Reassigning...' : deactivateUser ? 'Reassign & Deactivate' : 'Reassign Portfolio'}</span>
             </button>
           </div>
         </form>

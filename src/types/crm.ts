@@ -1,14 +1,21 @@
-export type UserRole = 'admin' | 'sales' | 'ops' | 'accounts';
+export type DepartmentCode = 'admin' | 'marketing' | 'hr' | 'sales' | 'finance' | 'support';
+
+export type UserRole = DepartmentCode | 'ops' | 'accounts';
 export const UserRole = {
   ADMIN: 'admin' as const,
+  MARKETING: 'marketing' as const,
+  HR: 'hr' as const,
   SALES_REP: 'sales' as const,
   SALES: 'sales' as const,
+  FINANCE: 'finance' as const,
+  SUPPORT: 'support' as const,
   OPS: 'ops' as const,
   ACCOUNTS: 'accounts' as const,
 };
 
-export type UserStatus = 'active' | 'deactivated' | 'pending';
+export type UserStatus = 'invited' | 'active' | 'deactivated' | 'pending';
 export const UserStatus = {
+  INVITED: 'invited' as const,
   ACTIVE: 'active' as const,
   DEACTIVATED: 'deactivated' as const,
   PENDING: 'pending' as const,
@@ -196,7 +203,13 @@ export interface Profile {
   full_name: string;
   fullName?: string;
   avatar_url?: string | null;
+  department_id?: string;
+  department_code?: DepartmentCode;
   role: UserRole;
+  job_title?: string | null;
+  manager_id?: string | null;
+  phone?: string | null;
+  joined_on?: string | null;
   status: UserStatus;
   deactivated_at?: string | null;
   deactivated_by?: string | null;
@@ -207,7 +220,13 @@ export interface Profile {
 export interface UserInvitation {
   id: string;
   email: string;
+  full_name?: string | null;
+  department_id?: string;
   role: UserRole;
+  job_title?: string | null;
+  manager_id?: string | null;
+  phone?: string | null;
+  joined_on?: string | null;
   status: InviteStatus;
   invited_by: string;
   expires_at: string;
@@ -717,4 +736,300 @@ export interface Quotation {
   signatory_title?: string | null;
   items?: QuotationItem[];
 }
+
+// ============================================================================
+// Employee Management & Operations Platform Types (Migrations 005 / 006)
+// ============================================================================
+
+export interface Department {
+  id: string;
+  code: DepartmentCode;
+  name: string;
+  home_path: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Permission {
+  code: string;
+  module: string;
+  description: string;
+  created_at: string;
+}
+
+export interface DepartmentPermission {
+  id: string;
+  department_id: string;
+  permission_code: string;
+  granted_by?: string | null;
+  created_at: string;
+}
+
+export type TargetPeriodType = 'month' | 'quarter' | 'year';
+
+export interface EmployeeTarget {
+  id: string;
+  user_id: string;
+  period_type: TargetPeriodType;
+  period_start: string;
+  metric: string;
+  target_value: number;
+  set_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LeaveType {
+  id: string;
+  code: string;
+  name: string;
+  default_days: number;
+  requires_balance: boolean;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface LeaveBalance {
+  id: string;
+  user_id: string;
+  leave_type_id: string;
+  year: number;
+  allotted_days: number;
+  used_days: number;
+  updated_at: string;
+}
+
+export type LeaveRequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+export interface LeaveRequest {
+  id: string;
+  user_id: string;
+  leave_type_id: string;
+  start_date: string;
+  end_date: string;
+  days: number;
+  reason: string;
+  attachment_path?: string | null;
+  status: LeaveRequestStatus;
+  approver_id?: string | null;
+  decided_at?: string | null;
+  decision_note?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type InternalRequestType = 'equipment' | 'document' | 'reimbursement' | 'access' | 'other';
+export type InternalRequestStatus = 'open' | 'in_review' | 'approved' | 'rejected' | 'closed';
+
+export interface InternalRequest {
+  id: string;
+  user_id: string;
+  type: InternalRequestType;
+  subject: string;
+  body?: string | null;
+  status: InternalRequestStatus;
+  handled_by?: string | null;
+  history: Array<{ at: string; actor_id?: string; action: string; note?: string }>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  body?: string | null;
+  link?: string | null;
+  read_at?: string | null;
+  created_at: string;
+}
+
+export type TicketPriority = 'low' | 'medium' | 'high' | 'urgent';
+export type TicketStatus = 'new' | 'open' | 'pending' | 'resolved' | 'closed';
+
+export interface SupportTicket {
+  id: string;
+  ticket_no: string;
+  subject: string;
+  description?: string | null;
+  priority: TicketPriority;
+  status: TicketStatus;
+  requester_name?: string | null;
+  requester_email?: string | null;
+  client_id?: string | null;
+  assignee_id?: string | null;
+  created_by?: string | null;
+  attachments: Array<{ name: string; path: string; size?: number }>;
+  first_response_at?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TicketComment {
+  id: string;
+  ticket_id: string;
+  author_id: string;
+  body: string;
+  is_internal: boolean;
+  attachments: Array<{ name: string; path: string; size?: number }>;
+  created_at: string;
+}
+
+export type InvoiceStatus = 'draft' | 'sent' | 'partially_paid' | 'paid' | 'overdue' | 'void';
+
+export interface Invoice {
+  id: string;
+  invoice_no: string;
+  client_id: string;
+  deal_id?: string | null;
+  currency: CurrencyCode;
+  issue_date: string;
+  due_date?: string | null;
+  subtotal: number;
+  discount_amount: number;
+  tax_rate: number;
+  tax_amount: number;
+  total: number;
+  amount_paid: number;
+  status: InvoiceStatus;
+  notes?: string | null;
+  sent_at?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InvoiceItem {
+  id: string;
+  invoice_id: string;
+  description: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  sort_order: number;
+}
+
+export type PaymentMethod = 'bank_transfer' | 'cash' | 'cheque' | 'card' | 'esewa' | 'khalti' | 'other';
+
+export interface Payment {
+  id: string;
+  invoice_id: string;
+  amount: number;
+  paid_on: string;
+  method: PaymentMethod;
+  reference?: string | null;
+  recorded_by?: string | null;
+  created_at: string;
+}
+
+export interface IncentiveRule {
+  id: string;
+  name: string;
+  department_id: string;
+  rule: Record<string, unknown>;
+  is_active: boolean;
+  effective_from: string;
+  effective_to?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ============================================================================
+// Employee Self-Service Profile Types (Migration 007)
+// ============================================================================
+
+export type EmployeeDocumentType =
+  | 'pan_card'
+  | 'citizenship'
+  | 'passport'
+  | 'academic_certificate'
+  | 'bank_details'
+  | 'other';
+
+export const EMPLOYEE_DOCUMENT_TYPE_LABELS: Record<EmployeeDocumentType, string> = {
+  pan_card: 'PAN Card',
+  citizenship: 'Citizenship',
+  passport: 'Passport',
+  academic_certificate: 'Academic Certificate',
+  bank_details: 'Bank Details',
+  other: 'Other Document',
+};
+
+export type AllowedEmployeeFileMime = 'application/pdf' | 'image/jpeg' | 'image/png';
+
+export type EmployeeDocumentStatus = 'pending' | 'verified' | 'rejected';
+
+export interface EmployeeDocument {
+  id: string;
+  user_id: string;
+  document_type: EmployeeDocumentType;
+  file_name: string;
+  storage_path: string;
+  mime_type: AllowedEmployeeFileMime;
+  file_size_bytes: number;
+  status?: EmployeeDocumentStatus | null;
+  uploaded_at: string;
+  updated_at: string;
+}
+
+export interface EmployeeContract {
+  id: string;
+  user_id: string;
+  title: string;
+  file_name: string;
+  storage_path: string;
+  mime_type: AllowedEmployeeFileMime;
+  file_size_bytes: number;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  uploaded_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type EmployeeKpiStatus = 'achieved' | 'in_progress' | 'not_started';
+
+export interface EmployeeKpiItem {
+  id: string;
+  label: string;
+  formattedTarget: string;
+  formattedProgress: string | null;
+  progressPct: number | null;
+  status: EmployeeKpiStatus | null;
+}
+
+export interface EmployeeLeaveSummaryItem {
+  id: string;
+  leaveTypeName: string;
+  startDate: string;
+  endDate: string;
+  days: number;
+  status: LeaveRequestStatus;
+  reason?: string;
+}
+
+export interface EmployeeWorkSummary {
+  month: string; // YYYY-MM
+  year: number;
+  workingDays: {
+    daysWorked: number;
+    scheduledWorkingDays: number;
+    loggedDates: string[];
+    hasAttendanceSource: boolean;
+  };
+  kpis: EmployeeKpiItem[];
+  leave: {
+    year: number;
+    leaveTakenDays: number;
+    leaveRemainingDays: number | null;
+    hasBalanceAllocation: boolean;
+    requests: EmployeeLeaveSummaryItem[];
+  };
+}
+
+
 

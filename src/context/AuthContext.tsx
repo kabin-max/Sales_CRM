@@ -5,6 +5,18 @@ import { crmService, loadLocalDb, resetLocalDbToSeed } from '@/lib/crmStore';
 import type { Profile, UserRole } from '@/types/crm';
 
 const SESSION_KEY = 'digo_sales_crm_active_user_v1';
+const LEGACY_PERSONA_KEY = 'digo_active_persona_id';
+
+function persistActivePersona(userId: string | null): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (userId) {
+    window.localStorage.setItem(SESSION_KEY, userId);
+    window.localStorage.setItem(LEGACY_PERSONA_KEY, userId);
+  } else {
+    window.localStorage.removeItem(SESSION_KEY);
+    window.localStorage.removeItem(LEGACY_PERSONA_KEY);
+  }
+}
 
 interface AuthContextValue {
   user: Profile | null;
@@ -27,10 +39,12 @@ interface AuthContextValue {
 const DEMO_PERSONAS = [
   { id: '11111111-1111-4111-8111-111111111111', name: 'Dipak Gautam (MD)', role: 'admin' as const, email: 'aarav@digosolution.com' },
   { id: '22222222-2222-4222-8222-222222222222', name: 'Sita Sharma', role: 'sales' as const, email: 'sita.sharma@digosolution.com' },
-  { id: '55555555-5555-4555-8555-555555555555', name: 'Er. Nitesh Regmi', role: 'ops' as const, email: 'nitesh@digosolution.com' },
-  { id: '66666666-6666-4666-8666-666666666666', name: 'Sarita Aryal (CA)', role: 'accounts' as const, email: 'sarita@digosolution.com' },
   { id: '33333333-3333-4333-8333-333333333333', name: 'Bikash Thapa', role: 'sales' as const, email: 'bikash.thapa@digosolution.com' },
   { id: '44444444-4444-4444-8444-444444444444', name: 'Ramesh KC', role: 'sales' as const, email: 'ramesh.kc@gmail.com' },
+  { id: '77777777-7777-4777-8777-777777777777', name: 'Aayusha Koirala', role: 'marketing' as const, email: 'aayusha@digosolution.com' },
+  { id: '88888888-8888-4888-8888-888888888888', name: 'Prakash Joshi', role: 'hr' as const, email: 'prakash@digosolution.com' },
+  { id: '66666666-6666-4666-8666-666666666666', name: 'Sarita Aryal (CA)', role: 'accounts' as const, email: 'sarita@digosolution.com' },
+  { id: '55555555-5555-4555-8555-555555555555', name: 'Er. Nitesh Regmi', role: 'ops' as const, email: 'nitesh@digosolution.com' },
 ];
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -144,7 +158,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthError(null);
     try {
       const profile = await crmService.authenticateGoogleUser(email, fullName);
-      window.localStorage.setItem(SESSION_KEY, profile.id);
+      persistActivePersona(profile.id);
       setUser(profile);
       queryClient.clear();
       return true;
@@ -161,23 +175,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const target = db.profiles.find((p) => p.id === userId);
     if (!target) return;
     if (target.status !== 'active') {
-      window.localStorage.removeItem(SESSION_KEY);
+      persistActivePersona(null);
       setUser(null);
       setAuthError(`${target.full_name} (${target.email}) is deactivated and blocked from viewing CRM records.`);
       queryClient.clear();
       return;
     }
-    window.localStorage.setItem(SESSION_KEY, target.id);
+    persistActivePersona(target.id);
     setUser(target);
     setAuthError(null);
     queryClient.clear();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm-data-updated'));
+    }
   };
 
   const resetDemoData = () => {
     if (isSupabaseConfigured) return;
     const fresh = resetLocalDbToSeed(false);
     const admin = fresh.profiles[0];
-    window.localStorage.setItem(SESSION_KEY, admin.id);
+    persistActivePersona(admin.id);
     setUser(admin);
     setAuthError(null);
     queryClient.clear();
@@ -187,7 +204,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isSupabaseConfigured && supabase) {
       await supabase.auth.signOut();
     } else {
-      window.localStorage.removeItem(SESSION_KEY);
+      persistActivePersona(null);
     }
     setUser(null);
     queryClient.clear();

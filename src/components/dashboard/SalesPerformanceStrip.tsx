@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Users, TrendUp, Target, CurrencyCircleDollar } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { CurrencyCode, SalesPersonPerformance, UserStatus } from '../../types/crm';
@@ -10,7 +9,8 @@ interface SalesPerformanceStripProps {
 }
 
 export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ compact = false }) => {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const isAdmin = profile?.role === 'admin';
   const [salesPeople, setSalesPeople] = useState<SalesPersonPerformance[]>([]);
 
   const loadSummary = async () => {
@@ -30,25 +30,19 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
     const handleUpdate = () => loadSummary();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
-  }, []);
+  }, [user?.id]);
 
   if (salesPeople.length === 0) return null;
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2">
-          <Target weight="duotone" className="h-4 w-4 text-blue-600" />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-            Sales Team Targets &amp; Simulated Earnings (This Month)
-          </h3>
-        </div>
-        <span className="text-[11px] text-slate-500">
-          Simulated earning combines onboarded client deals and open leads
-        </span>
+    <div className="crm-card overflow-hidden">
+      <div className="crm-section-header">
+        <h3 className="crm-section-title">
+          {isAdmin ? 'Monthly Targets & Simulated Earnings' : 'My Monthly Targets'}
+        </h3>
       </div>
 
-      <div className={`grid grid-cols-1 ${compact ? 'md:grid-cols-3' : 'lg:grid-cols-3'} gap-3.5`}>
+      <div className={`grid grid-cols-1 ${compact ? 'md:grid-cols-3' : 'lg:grid-cols-3'} divide-y md:divide-y-0 md:divide-x divide-slate-100`}>
         {salesPeople.map((rep) => {
           const isMe = user?.id === rep.userId;
           const clientPct =
@@ -64,85 +58,69 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
           return (
             <div
               key={rep.userId}
-              className={`rounded-xl border p-3.5 transition-all ${
-                isMe
-                  ? 'border-blue-300 bg-blue-50/30 ring-1 ring-blue-500/15'
-                  : 'border-slate-200 bg-slate-50/40'
-              }`}
+              className={`p-4 space-y-3.5 ${isMe ? 'bg-blue-50/20' : 'bg-white'}`}
             >
-              {/* Salesperson Name */}
-              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70">
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-900 text-[11px] font-semibold text-white">
                     {rep.fullName.slice(0, 1).toUpperCase()}
-                  </div>
-                  <span className="text-xs font-bold text-slate-900 truncate">{rep.fullName}</span>
-                </div>
-                {isMe && (
-                  <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white">
-                    You
                   </span>
-                )}
+                  <span className="text-xs font-semibold text-slate-900 truncate">{rep.fullName}</span>
+                </div>
+                {isMe && <span className="crm-badge crm-badge-blue">You</span>}
               </div>
 
-              {/* Client Target & Earning Target */}
-              <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 mb-1">
-                    <span className="flex items-center gap-1 font-medium">
-                      <Users weight="bold" className="h-3 w-3 text-emerald-600" />
-                      Client Target
-                    </span>
-                    <span className="font-mono font-bold text-slate-900">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                    <span>Clients</span>
+                    <span className="tabular-nums font-semibold text-slate-900">
                       {rep.onboardedClientsCount}/{rep.clientTarget}
                     </span>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-emerald-500 transition-all"
+                      className="h-full rounded-full bg-emerald-600"
                       style={{ width: `${clientPct}%` }}
                     />
                   </div>
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 mb-1">
-                    <span className="flex items-center gap-1 font-medium">
-                      <CurrencyCircleDollar weight="bold" className="h-3 w-3 text-blue-600" />
-                      Earning Target
-                    </span>
-                    <span className="font-mono font-bold text-slate-900">{earningPct}%</span>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                    <span>Earning Target</span>
+                    <span className="tabular-nums font-semibold text-slate-900">{earningPct}%</span>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-blue-600 transition-all"
+                      className="h-full rounded-full bg-blue-600"
                       style={{ width: `${earningPct}%` }}
                     />
                   </div>
-                  <div className="mt-1 text-[10px] font-mono text-slate-600 truncate">
+                  <div className="mt-1 text-[11px] tabular-nums text-slate-500 truncate">
                     {formatCurrency(rep.confirmedEarningNpr, CurrencyCode.NPR)} /{' '}
                     {formatCurrency(rep.earningTargetNpr, CurrencyCode.NPR)}
                   </div>
                 </div>
               </div>
 
-              {/* Total Simulated Earning */}
-              <div className="mt-3 rounded-lg border border-indigo-200/80 bg-white px-3 py-2">
+              <div className="pt-2.5 border-t border-slate-100 space-y-1 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1 text-[11px] font-semibold text-indigo-900">
-                    <TrendUp weight="bold" className="h-3.5 w-3.5 text-indigo-600" />
-                    Total Simulated Earning
-                  </span>
-                  <span className="font-mono text-xs font-extrabold text-indigo-700">
+                  <span className="font-medium text-slate-700">Total Simulated Earning</span>
+                  <span className="tabular-nums font-semibold text-slate-900">
                     {formatCurrency(rep.totalSimulatedEarningNpr, CurrencyCode.NPR)}
                   </span>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-500">
-                  <span>
-                    Onboarded Clients: <strong className="font-mono text-slate-700">{formatCurrency(clientTotalSimulated, CurrencyCode.NPR)}</strong>
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Client deals</span>
+                  <span className="tabular-nums text-slate-700">
+                    {formatCurrency(clientTotalSimulated, CurrencyCode.NPR)}
                   </span>
-                  <span>
-                    Leads ({rep.activeLeadsCount}): <strong className="font-mono text-slate-700">{formatCurrency(rep.leadsSimulatedNpr, CurrencyCode.NPR)}</strong>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Open leads ({rep.activeLeadsCount})</span>
+                  <span className="tabular-nums text-slate-700">
+                    {formatCurrency(rep.leadsSimulatedNpr, CurrencyCode.NPR)}
                   </span>
                 </div>
               </div>

@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured } from './supabase';
 import { createInitialSeedState, DEMO_USERS, type CrmDatabaseState } from './seedData';
+import { clearPrivateEmployeeFileVault } from './employeeProfileService';
 import { getKathmanduDateString, normalizeEmail, normalizePhone } from './formatters';
 import {
   STAGE_MAP,
@@ -70,7 +71,17 @@ export function loadLocalDb(): CrmDatabaseState {
         if (!parsed.clients || parsed.clients.length === 0) parsed.clients = fresh.clients;
         if (!parsed.deals || parsed.deals.length === 0) parsed.deals = fresh.deals;
         if (!parsed.activities || parsed.activities.length === 0) parsed.activities = fresh.activities;
-        if (!parsed.profiles || parsed.profiles.length === 0) parsed.profiles = fresh.profiles;
+        if (!parsed.profiles || parsed.profiles.length === 0) {
+          parsed.profiles = fresh.profiles;
+        } else {
+          const existingIds = new Set(parsed.profiles.map((p) => p.id));
+          for (const fp of fresh.profiles) {
+            if (!existingIds.has(fp.id)) {
+              parsed.profiles.push(fp);
+            }
+          }
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        }
         if (!parsed.dailyLogs || parsed.dailyLogs.length === 0) parsed.dailyLogs = fresh.dailyLogs;
         if (!parsed.targets || parsed.targets.length === 0) {
           parsed.targets = fresh.targets;
@@ -81,6 +92,12 @@ export function loadLocalDb(): CrmDatabaseState {
             }
           });
         }
+        if (!parsed.employeeDocuments) parsed.employeeDocuments = [];
+        if (!parsed.employeeContracts) parsed.employeeContracts = [];
+        if (!parsed.employeeTargets) parsed.employeeTargets = [];
+        if (!parsed.leaveTypes || parsed.leaveTypes.length === 0) parsed.leaveTypes = fresh.leaveTypes;
+        if (!parsed.leaveBalances) parsed.leaveBalances = [];
+        if (!parsed.leaveRequests) parsed.leaveRequests = [];
         return parsed;
       }
       const seeded = createInitialSeedState();
@@ -108,6 +125,7 @@ export function saveLocalDb(state: CrmDatabaseState): void {
 }
 
 export function resetLocalDbToSeed(emptyForBootstrapTest = false): CrmDatabaseState {
+  clearPrivateEmployeeFileVault();
   const fresh = createInitialSeedState();
   if (emptyForBootstrapTest) {
     fresh.profiles = [];
@@ -126,6 +144,11 @@ export function resetLocalDbToSeed(emptyForBootstrapTest = false): CrmDatabaseSt
     fresh.quoteEvents = [];
     fresh.leads = [];
     fresh.handoffTasks = [];
+    fresh.employeeDocuments = [];
+    fresh.employeeContracts = [];
+    fresh.employeeTargets = [];
+    fresh.leaveBalances = [];
+    fresh.leaveRequests = [];
   }
   saveLocalDb(fresh);
   return fresh;
@@ -744,8 +767,11 @@ export const crmService = {
     };
   },
 
-  // 4. Clients CRUD (Cross-Salesperson Contact Privacy + Duplicate Guard + Audit)
-  async listClients(actorId: string, options?: { includeDeleted?: boolean }): Promise<Client[]> {
+  // 4. Clients CRUD (Individual / Department Scoping + Cross-Salesperson Privacy + Audit)
+  async listClients(
+    actorId: string,
+    options?: { includeDeleted?: boolean; ownOnly?: boolean }
+  ): Promise<Client[]> {
     if (isSupabaseConfigured && supabase) {
       let query = supabase.from('clients').select('*').order('updated_at', { ascending: false });
       if (!options?.includeDeleted) {
@@ -758,18 +784,26 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const isAdmin = actor.role === 'admin';
+    const isFinance = actor.role === 'accounts' || actor.role === 'finance';
 
     return db.clients
       .filter((c) => {
-        if (actor.role === 'admin' && options?.includeDeleted) {
+        if (isAdmin && options?.includeDeleted) {
           return true;
         }
-        return !c.is_deleted;
+        if (c.is_deleted) return false;
+        if (options?.ownOnly && !isAdmin) {
+          if (isFinance) return true;
+          if (actor.role === 'sales') return c.owner_id === actor.id;
+          return false;
+        }
+        return true;
       })
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .map((c) => {
         const copy = structuredClone(c);
-        const canSeeContact = actor.role === 'admin' || copy.owner_id === actor.id;
+        const canSeeContact = isAdmin || isFinance || copy.owner_id === actor.id;
         if (!canSeeContact) {
           return {
             ...copy,
@@ -1016,10 +1050,13 @@ export const crmService = {
     return db.deals
       .filter((d) => {
         if (options?.clientId && d.client_id !== options.clientId) return false;
-        if (actor.role === 'admin' && options?.includeDeleted) {
-          return true;
+        if (actor.role === 'admin') {
+          return options?.includeDeleted ? true : !d.is_deleted;
         }
-        return !d.is_deleted;
+        if (actor.role === 'sales') {
+          return !d.is_deleted && d.owner_id === actor.id;
+        }
+        return false;
       })
       .sort((a, b) => a.position - b.position)
       .map((d) => structuredClone(d));
@@ -1337,11 +1374,6 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
-    const visibleClientIds = new Set(
-      db.clients
-        .filter((c) => actor.role === 'admin' || (c.owner_id === actor.id && !c.is_deleted))
-        .map((c) => c.id)
-    );
 
     return db.activities
       .filter((a) => {
@@ -1350,7 +1382,8 @@ export const crmService = {
         if (options?.dealId && a.deal_id !== options.dealId) return false;
         if (options?.onlyOpenTasks && (!a.is_task || Boolean(a.completed_at))) return false;
         if (actor.role === 'admin') return true;
-        return a.user_id === actor.id || visibleClientIds.has(a.client_id);
+        if (actor.role === 'sales') return a.user_id === actor.id;
+        return false;
       })
       .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
       .map((a) => structuredClone(a));
@@ -1665,10 +1698,11 @@ export const crmService = {
       return (data || []) as SalesTarget[];
     }
     const db = loadLocalDb();
-    requireActiveActor(db, actorId);
+    const actor = requireActiveActor(db, actorId);
     const monthPrefix = periodMonth ? periodMonth.slice(0, 7) : undefined;
     return db.targets
       .filter((t) => {
+        if (actor.role !== 'admin' && t.user_id !== actor.id) return false;
         if (monthPrefix && !t.period_month.startsWith(monthPrefix)) return false;
         return true;
       })
@@ -2139,6 +2173,12 @@ export const crmService = {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const isAdmin = actor.role === 'admin';
+    const isFinance = actor.role === 'accounts' || actor.role === 'finance';
+    const isSales = actor.role === 'sales';
+
+    if (!isAdmin && !isFinance && !isSales) {
+      return [];
+    }
 
     let quotes = db.quotations;
     if (filters?.dealId) quotes = quotes.filter((q) => q.deal_id === filters.dealId);
@@ -2146,7 +2186,7 @@ export const crmService = {
     if (filters?.status) quotes = quotes.filter((q) => q.status === filters.status);
     if (filters?.businessLine) quotes = quotes.filter((q) => q.business_line === filters.businessLine);
 
-    if (!isAdmin) {
+    if (isSales) {
       const myClientIds = new Set(db.clients.filter((c) => c.owner_id === actorId).map((c) => c.id));
       const myDealIds = new Set(db.deals.filter((d) => d.owner_id === actorId).map((d) => d.id));
       quotes = quotes.filter(
@@ -2776,12 +2816,20 @@ export const crmService = {
 
   async listLeads(
     actorId: string,
-    options?: { status?: LeadStatus; search?: string; ownerId?: string }
+    options?: { status?: LeadStatus; search?: string; ownerId?: string; ownOnly?: boolean }
   ): Promise<Lead[]> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
 
     let list = (db.leads || []).filter((l) => !l.is_deleted);
+
+    if (options?.ownOnly && actor.role !== 'admin') {
+      if (actor.role === 'sales') {
+        list = list.filter((l) => l.owner_id === actor.id);
+      } else {
+        return [];
+      }
+    }
 
     if (options?.ownerId) {
       list = list.filter((l) => l.owner_id === options.ownerId);
@@ -3244,9 +3292,28 @@ export const crmService = {
     options?: { department?: HandoffDepartment; status?: HandoffStatus; dealId?: string }
   ): Promise<HandoffTask[]> {
     const db = loadLocalDb();
-    requireActiveActor(db, actorId);
+    const actor = requireActiveActor(db, actorId);
 
     let list = db.handoffTasks || [];
+    if (actor.role !== 'admin') {
+      if (actor.role === 'ops' || actor.role === 'support') {
+        list = list.filter(
+          (t) => t.department === 'ops' && (!t.assigned_to || t.assigned_to === actor.id)
+        );
+      } else if (actor.role === 'accounts' || actor.role === 'finance') {
+        list = list.filter(
+          (t) => t.department === 'accounts' && (!t.assigned_to || t.assigned_to === actor.id)
+        );
+      } else if (actor.role === 'sales') {
+        const myDealIds = new Set(
+          db.deals.filter((d) => !d.is_deleted && d.owner_id === actor.id).map((d) => d.id)
+        );
+        list = list.filter((t) => myDealIds.has(t.deal_id));
+      } else {
+        return [];
+      }
+    }
+
     if (options?.department) {
       list = list.filter((t) => t.department === options.department);
     }
@@ -3358,8 +3425,10 @@ export const crmService = {
 
 function getCurrentActorId(): string {
   if (typeof window !== 'undefined' && window.localStorage) {
-    const persona = window.localStorage.getItem('digo_active_persona_id');
-    if (persona) return persona;
+    const activeUser =
+      window.localStorage.getItem('digo_sales_crm_active_user_v1') ||
+      window.localStorage.getItem('digo_active_persona_id');
+    if (activeUser) return activeUser;
   }
   const db = loadLocalDb();
   const admin = db.profiles.find((p) => p.role === 'admin' && p.status === 'active');
@@ -3396,7 +3465,7 @@ export const crmStore = {
 
   async getClients(filters?: { ownerId?: string }) {
     const actorId = getCurrentActorId();
-    const list = await crmService.listClients(actorId);
+    const list = await crmService.listClients(actorId, { ownOnly: true });
     let filtered = list;
     if (filters?.ownerId) {
       filtered = filtered.filter((c) => c.owner_id === filters.ownerId);
@@ -3605,7 +3674,7 @@ export const crmStore = {
       ...a,
       title: a.summary,
       description: a.outcome || a.summary,
-      activityDate: a.occurred_at || a.created_at,
+      activityDate: a.is_task && a.due_at ? a.due_at : a.occurred_at || a.created_at,
       isCompleted: !a.is_task || !!a.completed_at,
       performedBy: a.user_id,
       clientId: a.client_id,
@@ -3632,20 +3701,27 @@ export const crmStore = {
     notes?: string;
   }) {
     const actorId = getCurrentActorId();
+    const isTask =
+      payload.isCompleted === false ||
+      (payload.type === 'follow_up' && payload.isCompleted !== true);
     const created = await crmService.createActivity(actorId, {
       client_id: payload.clientId || payload.client_id || '',
       deal_id: payload.dealId || payload.deal_id,
       type: payload.type,
       summary: payload.title || payload.summary || 'Activity',
       outcome: payload.description || payload.outcome,
-      is_task: payload.isCompleted === false,
-      due_at: payload.isCompleted === false ? (payload.activityDate || new Date().toISOString()) : undefined,
+      is_task: isTask,
+      due_at: isTask ? (payload.activityDate || new Date().toISOString()) : undefined,
     });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm-data-updated'));
+    }
     return {
       ...created,
       title: created.summary,
       description: created.outcome || created.summary,
-      activityDate: created.occurred_at || created.created_at,
+      activityDate:
+        created.is_task && created.due_at ? created.due_at : created.occurred_at || created.created_at,
       isCompleted: !created.is_task || !!created.completed_at,
       performedBy: created.user_id,
       clientId: created.client_id,
@@ -3658,6 +3734,9 @@ export const crmStore = {
     await crmService.completeTask(actorId, activityId, {
       outcome: outcomeNote || 'Completed',
     });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('crm-data-updated'));
+    }
   },
 
   async rescheduleActivity(activityId: string, newDate: string) {
@@ -3667,6 +3746,9 @@ export const crmStore = {
       act.due_at = newDate;
       act.occurred_at = newDate;
       saveLocalDb(db);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('crm-data-updated'));
+      }
     }
   },
 
@@ -3752,6 +3834,13 @@ export const crmStore = {
     month: number = new Date().getMonth() + 1
   ): Promise<SalesPersonPerformance[]> {
     const db = loadLocalDb();
+    const actorId = getCurrentActorId();
+    const actor = db.profiles.find((p) => p.id === actorId);
+    const isAdmin = !actor || actor.role === 'admin';
+    if (!isAdmin && actor.role !== 'sales') {
+      return [];
+    }
+
     const fx = db.settings?.default_usd_to_npr || 136.5;
     const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
 
@@ -3768,7 +3857,11 @@ export const crmStore = {
       disqualified: 0,
     };
 
-    return (db.profiles || []).map((p) => {
+    const scopedProfiles = isAdmin
+      ? db.profiles || []
+      : (db.profiles || []).filter((p) => p.id === actor.id);
+
+    return scopedProfiles.map((p) => {
       const target = monthTargets.find((t) => t.user_id === p.id);
       const clientTarget = target?.clients_target ?? (target?.deals_won_target ? target.deals_won_target + 2 : 5);
       const earningTargetNpr = target?.revenue_target_npr ?? (p.role === 'sales' ? 1000000 : 0);
@@ -3853,23 +3946,64 @@ export const crmStore = {
       growthPct: number | null;
     }>
   > {
+    const db = loadLocalDb();
+    const actorId = getCurrentActorId();
+    const actor = db.profiles.find((p) => p.id === actorId);
+    const isAdmin = !actor || actor.role === 'admin';
+    if (!isAdmin && actor.role !== 'sales') {
+      return [];
+    }
+
     const perf = await this.getSalesPerformanceSummary();
     const currentConfirmed = perf.reduce((s, p) => s + p.confirmedEarningNpr, 0);
     const currentSimulated = perf.reduce((s, p) => s + p.totalSimulatedEarningNpr, 0);
     const currentClients = perf.reduce((s, p) => s + p.onboardedClientsCount, 0);
 
-    const baseMonths = [
-      { monthLabel: 'Shrawan 2083', confirmedNpr: 620000, simulatedNpr: 780000, clientsOnboarded: 3 },
-      { monthLabel: 'Bhadra 2083', confirmedNpr: 740000, simulatedNpr: 910000, clientsOnboarded: 4 },
-      { monthLabel: 'Ashwin 2083', confirmedNpr: 860000, simulatedNpr: 1080000, clientsOnboarded: 4 },
-      { monthLabel: 'Kartik 2083', confirmedNpr: 980000, simulatedNpr: 1290000, clientsOnboarded: 5 },
-      {
-        monthLabel: 'Mangsir 2083',
-        confirmedNpr: Math.max(currentConfirmed, 385000),
-        simulatedNpr: Math.max(currentSimulated, 1520000),
-        clientsOnboarded: Math.max(currentClients, 6),
-      },
-    ];
+    const baseMonths = isAdmin
+      ? [
+          { monthLabel: 'Shrawan 2083', confirmedNpr: 620000, simulatedNpr: 780000, clientsOnboarded: 3 },
+          { monthLabel: 'Bhadra 2083', confirmedNpr: 740000, simulatedNpr: 910000, clientsOnboarded: 4 },
+          { monthLabel: 'Ashwin 2083', confirmedNpr: 860000, simulatedNpr: 1080000, clientsOnboarded: 4 },
+          { monthLabel: 'Kartik 2083', confirmedNpr: 980000, simulatedNpr: 1290000, clientsOnboarded: 5 },
+          {
+            monthLabel: 'Mangsir 2083',
+            confirmedNpr: Math.max(currentConfirmed, 385000),
+            simulatedNpr: Math.max(currentSimulated, 1520000),
+            clientsOnboarded: Math.max(currentClients, 6),
+          },
+        ]
+      : [
+          {
+            monthLabel: 'Shrawan 2083',
+            confirmedNpr: Math.round(currentConfirmed * 0.45),
+            simulatedNpr: Math.round(currentSimulated * 0.5),
+            clientsOnboarded: Math.max(0, Math.floor(currentClients * 0.5)),
+          },
+          {
+            monthLabel: 'Bhadra 2083',
+            confirmedNpr: Math.round(currentConfirmed * 0.58),
+            simulatedNpr: Math.round(currentSimulated * 0.64),
+            clientsOnboarded: Math.max(0, Math.floor(currentClients * 0.6)),
+          },
+          {
+            monthLabel: 'Ashwin 2083',
+            confirmedNpr: Math.round(currentConfirmed * 0.72),
+            simulatedNpr: Math.round(currentSimulated * 0.78),
+            clientsOnboarded: Math.max(0, Math.floor(currentClients * 0.75)),
+          },
+          {
+            monthLabel: 'Kartik 2083',
+            confirmedNpr: Math.round(currentConfirmed * 0.86),
+            simulatedNpr: Math.round(currentSimulated * 0.9),
+            clientsOnboarded: Math.max(0, Math.floor(currentClients * 0.85)),
+          },
+          {
+            monthLabel: 'Mangsir 2083',
+            confirmedNpr: currentConfirmed,
+            simulatedNpr: currentSimulated,
+            clientsOnboarded: currentClients,
+          },
+        ];
 
     return baseMonths.map((item, idx) => {
       if (idx === 0) return { ...item, growthPct: null };
@@ -3881,6 +4015,13 @@ export const crmStore = {
 
   async getCalendarEvents(): Promise<CalendarScheduleEvent[]> {
     const db = loadLocalDb();
+    const actorId = getCurrentActorId();
+    const actor = db.profiles.find((p) => p.id === actorId);
+    const isAdmin = !actor || actor.role === 'admin';
+    if (!isAdmin && actor.role !== 'sales') {
+      return [];
+    }
+
     const fx = db.settings?.default_usd_to_npr || 136.5;
     const profileMap = new Map((db.profiles || []).map((p) => [p.id, p]));
     const clientMap = new Map((db.clients || []).map((c) => [c.id, c]));
@@ -3923,7 +4064,7 @@ export const crmStore = {
       if (!rawDate) continue;
       const dateStr = rawDate.slice(0, 10);
       const client = clientMap.get(deal.client_id);
-      const owner = profileMap.get(deal.owner_id);
+      const owner = profileMap.get(deal.created_by || deal.owner_id);
       const valNpr =
         deal.deal_value_npr ||
         (deal.currency === 'USD' ? (deal.deal_value || 0) * fx : deal.deal_value || 0);
@@ -3970,7 +4111,11 @@ export const crmStore = {
       });
     }
 
-    return events.sort((a, b) => a.date.localeCompare(b.date));
+    const visibleEvents = isAdmin
+      ? events
+      : events.filter((ev) => ev.ownerId === actor.id);
+
+    return visibleEvents.sort((a, b) => a.date.localeCompare(b.date));
   },
 
   async updateCalendarEvent(payload: {
@@ -4119,6 +4264,11 @@ export const crmStore = {
 
   async getDeletedRecords() {
     const db = loadLocalDb();
+    const actorId = getCurrentActorId();
+    const actor = db.profiles.find((p) => p.id === actorId);
+    if (actor && actor.role !== 'admin') {
+      return { clients: [], deals: [], activities: [] };
+    }
     return {
       clients: db.clients
         .filter((c) => c.is_deleted)
@@ -4234,7 +4384,7 @@ export const crmStore = {
   // Leads Facade
   async getLeads(options?: { status?: LeadStatus; search?: string; ownerId?: string }) {
     const actorId = getCurrentActorId();
-    return crmService.listLeads(actorId, options);
+    return crmService.listLeads(actorId, { ...options, ownOnly: true });
   },
 
   async getLeadById(id: string) {

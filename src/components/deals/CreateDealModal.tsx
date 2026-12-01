@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Handshake, CircleNotch, Plus, Calendar, Clock, Buildings } from '@phosphor-icons/react';
+import { X, CircleNotch } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -51,6 +51,15 @@ export const CreateDealModal: React.FC<CreateDealModalProps> = ({
     }
   }, [isOpen, defaultClientId, defaultStage]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, loading, onClose]);
+
   if (!isOpen) return null;
 
   const isOpenStage = stage !== DealStage.WON && stage !== DealStage.LOST;
@@ -58,20 +67,19 @@ export const CreateDealModal: React.FC<CreateDealModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      showToast('Please provide a deal title', 'error');
+      showToast('Deal title is required', 'error');
       return;
     }
     if (!clientId) {
-      showToast('Please select an associated client', 'error');
+      showToast('Select a client', 'error');
       return;
     }
     if (value === '' || Number(value) < 0) {
-      showToast('Please provide a valid deal value', 'error');
+      showToast('Enter a valid deal value', 'error');
       return;
     }
-    // CRM Invariant from Requirements (Page 7 & 19): "No open deal can be saved without a next step and a next step date"
     if (isOpenStage && (!nextStep.trim() || !nextStepDate)) {
-      showToast('A next step and next step date are mandatory for all open deals (CRM Rule).', 'error');
+      showToast('Next step and next step date are required for open deals', 'error');
       return;
     }
 
@@ -92,7 +100,7 @@ export const CreateDealModal: React.FC<CreateDealModalProps> = ({
         notes: notes.trim() || undefined,
       });
 
-      showToast('Deal created successfully', 'success');
+      showToast('Deal created', 'success');
       onCreated();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to create deal';
@@ -106,239 +114,224 @@ export const CreateDealModal: React.FC<CreateDealModalProps> = ({
   const bsCloseDate = expectedCloseDate ? toBikramSambat(expectedCloseDate) : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+    <div className="crm-modal-backdrop" onClick={() => !loading && onClose()}>
       <div
-        className="relative w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-deal-title"
+        className="crm-modal max-w-lg"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-              <Handshake weight="bold" size={20} />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Create New Deal</h3>
-              <p className="caption-5 text-slate-700">Add a high-value opportunity to the sales pipeline</p>
-            </div>
-          </div>
+        <div className="crm-modal-header">
+          <h3 id="create-deal-title" className="text-sm font-semibold text-slate-900">
+            New Deal
+          </h3>
           <button
+            type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+            disabled={loading}
+            aria-label="Close modal"
+            className="crm-icon-btn"
           >
             <X weight="bold" size={16} />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Deal Title <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Digo Enterprise Cloud Retainer"
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Client Account <span className="text-rose-500">*</span>
-            </label>
-            <select
-              required
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            >
-              <option value="">Select a registered client...</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} {c.company ? `(${c.company})` : ''} - {c.phone}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="crm-modal-body space-y-3.5">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Business Line <span className="text-rose-500">*</span>
-              </label>
-              <select
-                value={businessLine}
-                onChange={(e) => setBusinessLine(e.target.value as any)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              >
-                <option value="Digo Solution">Digo Solution (AWS Resale & DevOps)</option>
-                <option value="Digo Academy">Digo Academy (Training)</option>
-                <option value="HulakZen">HulakZen (SaaS / WhatsApp & Email)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Deal Type</label>
-              <select
-                value={dealType}
-                onChange={(e) => setDealType(e.target.value as any)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              >
-                <option value="one_time">One-time Contract</option>
-                <option value="monthly_recurring">Monthly Recurring (MRR)</option>
-                <option value="per_seat">Per Seat (Academy)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div className="col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Value <span className="text-rose-500">*</span>
+              <label htmlFor="deal-title" className="crm-label">
+                Deal Title <span className="text-rose-500">*</span>
               </label>
               <input
-                type="number"
-                min="0"
-                step="any"
+                id="deal-title"
+                type="text"
                 required
-                value={value}
-                onChange={(e) => setValue(e.target.value === '' ? '' : Number(e.target.value))}
-                placeholder="e.g. 250000"
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-mono text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Digo Enterprise Cloud Retainer"
+                className="crm-input w-full"
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Currency</label>
-              <select
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              >
-                <option value={CurrencyCode.NPR}>NPR (Rs.)</option>
-                <option value={CurrencyCode.USD}>USD ($)</option>
-              </select>
-            </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Initial Stage</label>
+              <label htmlFor="deal-client" className="crm-label">
+                Client <span className="text-rose-500">*</span>
+              </label>
               <select
-                value={stage}
-                onChange={(e) => setStage(e.target.value as DealStage)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                id="deal-client"
+                required
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+                className="crm-select w-full"
               >
-                {DEAL_STAGES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
+                <option value="">Select client...</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} {c.company ? `(${c.company})` : ''}
                   </option>
                 ))}
               </select>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Expected Close
-                {bsCloseDate && (
-                  <span className="text-[10px] text-blue-600 font-normal ml-1">
-                    ({bsCloseDate.formattedEn})
-                  </span>
-                )}
-              </label>
-              <input
-                type="date"
-                value={expectedCloseDate}
-                onChange={(e) => setExpectedCloseDate(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              />
-            </div>
-          </div>
 
-          {/* CRM Mandatory Invariant: Next Step & Next Step Date (Pages 7 & 19 of Requirements) */}
-          {isOpenStage && (
-            <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
-                  <Clock weight="bold" className="text-blue-600" />
-                  <span>Mandatory Next Step & Date</span>
-                </span>
-                <span className="text-[10px] uppercase font-bold tracking-wider text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded">
-                  Required by CRM Policy
-                </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="deal-line" className="crm-label">
+                  Business Line <span className="text-rose-500">*</span>
+                </label>
+                <select
+                  id="deal-line"
+                  value={businessLine}
+                  onChange={(e) =>
+                    setBusinessLine(e.target.value as 'Digo Solution' | 'Digo Academy' | 'HulakZen')
+                  }
+                  className="crm-select w-full"
+                >
+                  <option value="Digo Solution">Digo Solution (AWS &amp; DevOps)</option>
+                  <option value="Digo Academy">Digo Academy (Training)</option>
+                  <option value="HulakZen">HulakZen (SaaS)</option>
+                </select>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="deal-type" className="crm-label">Billing Type</label>
+                <select
+                  id="deal-type"
+                  value={dealType}
+                  onChange={(e) =>
+                    setDealType(e.target.value as 'one_time' | 'monthly_recurring' | 'per_seat')
+                  }
+                  className="crm-select w-full"
+                >
+                  <option value="one_time">One-time</option>
+                  <option value="monthly_recurring">Monthly Recurring</option>
+                  <option value="per_seat">Per Seat</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <label htmlFor="deal-value" className="crm-label">
+                  Value <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  id="deal-value"
+                  type="number"
+                  min="0"
+                  step="any"
+                  required
+                  value={value}
+                  onChange={(e) => setValue(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="250000"
+                  className="crm-input w-full font-mono tabular-nums"
+                />
+              </div>
+              <div>
+                <label htmlFor="deal-currency" className="crm-label">Currency</label>
+                <select
+                  id="deal-currency"
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                  className="crm-select w-full"
+                >
+                  <option value={CurrencyCode.NPR}>NPR</option>
+                  <option value={CurrencyCode.USD}>USD</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="deal-stage" className="crm-label">Stage</label>
+                <select
+                  id="deal-stage"
+                  value={stage}
+                  onChange={(e) => setStage(e.target.value as DealStage)}
+                  className="crm-select w-full"
+                >
+                  {DEAL_STAGES.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="deal-close" className="crm-label">
+                  Expected Close
+                  {bsCloseDate && (
+                    <span className="ml-1 text-[11px] font-normal text-slate-400">
+                      ({bsCloseDate.formattedEn})
+                    </span>
+                  )}
+                </label>
+                <input
+                  id="deal-close"
+                  type="date"
+                  value={expectedCloseDate}
+                  onChange={(e) => setExpectedCloseDate(e.target.value)}
+                  className="crm-input w-full tabular-nums"
+                />
+              </div>
+            </div>
+
+            {isOpenStage && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label htmlFor="deal-next-step" className="crm-label">
                     Next Action <span className="text-rose-500">*</span>
                   </label>
                   <input
+                    id="deal-next-step"
                     type="text"
                     required
                     value={nextStep}
                     onChange={(e) => setNextStep(e.target.value)}
-                    placeholder="e.g. Present AWS architecture proposal"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
+                    placeholder="Present architecture proposal"
+                    className="crm-input w-full"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Next Step Date <span className="text-rose-500">*</span>
+                  <label htmlFor="deal-next-date" className="crm-label">
+                    Next Action Date <span className="text-rose-500">*</span>
                     {bsNextDate && (
-                      <span className="text-[10px] text-blue-600 font-normal ml-1">
+                      <span className="ml-1 text-[11px] font-normal text-slate-400">
                         ({bsNextDate.formattedEn})
                       </span>
                     )}
                   </label>
                   <input
+                    id="deal-next-date"
                     type="date"
                     required
                     value={nextStepDate}
                     onChange={(e) => setNextStepDate(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
+                    className="crm-input w-full tabular-nums"
                   />
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Scope & Notes</label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Initial requirements, key stakeholders, proposal deliverables..."
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
-            />
+            <div>
+              <label htmlFor="deal-notes" className="crm-label">Notes</label>
+              <textarea
+                id="deal-notes"
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Requirements or key stakeholders..."
+                className="crm-textarea"
+              />
+            </div>
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={loading}
-              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
-            >
+          <div className="crm-modal-footer">
+            <button type="button" onClick={onClose} disabled={loading} className="crm-btn-secondary">
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
-            >
-              {loading ? (
-                <>
-                  <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
-                  <span>Saving...</span>
-                </>
-              ) : (
-                <>
-                  <Plus weight="bold" size={14} />
-                  <span>Create Deal</span>
-                </>
-              )}
+            <button type="submit" disabled={loading} className="crm-btn-primary">
+              {loading && <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />}
+              <span>{loading ? 'Saving...' : 'Create Deal'}</span>
             </button>
           </div>
         </form>

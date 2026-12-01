@@ -1,14 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   UploadSimple,
-  FileXls,
-  CheckCircle,
-  Warning,
   CircleNotch,
   ArrowRight,
   ArrowLeft,
-  Table,
 } from '@phosphor-icons/react';
 import * as XLSX from 'xlsx';
 import { crmStore } from '../../lib/crmStore';
@@ -48,7 +44,6 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
 
-  // Column Mapping State
   const [mapping, setMapping] = useState<ColumnMapping>({
     name: '',
     company_name: '',
@@ -61,14 +56,11 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
     notes: '',
   });
 
-  // Duplicate Check Result
   const [duplicateScan, setDuplicateScan] = useState<{
     duplicateCount: number;
     cleanCount: number;
     details: Array<{ row: number; reason: string; name: string }>;
   } | null>(null);
-
-  if (!isOpen) return null;
 
   const handleReset = () => {
     setStep('upload');
@@ -78,6 +70,20 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
     setDuplicateScan(null);
     setLoading(false);
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) {
+        handleReset();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, loading, onClose]);
+
+  if (!isOpen) return null;
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -96,7 +102,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         const data = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1 });
 
         if (!data || data.length < 2) {
-          showToast('The uploaded sheet is empty or contains no data rows.', 'error');
+          showToast('Spreadsheet is empty or contains no data rows.', 'error');
           setLoading(false);
           return;
         }
@@ -113,7 +119,6 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         setRawHeaders(headers);
         setParsedRows(rows);
 
-        // Auto-detect columns
         const autoMap: ColumnMapping = {
           name: '',
           company_name: '',
@@ -139,7 +144,6 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
           if (lower.includes('note') || lower.includes('requirement') || lower.includes('comment')) autoMap.notes = h;
         });
 
-        // Fallbacks
         if (!autoMap.name && headers.length > 0) autoMap.name = headers[0];
         if (!autoMap.company_name && headers.length > 1) autoMap.company_name = headers[1];
         if (!autoMap.phone && headers.length > 2) autoMap.phone = headers[2];
@@ -148,7 +152,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
         setStep('mapping');
       } catch (err) {
         console.error('File parse error:', err);
-        showToast('Failed to parse Excel or CSV file. Check formatting.', 'error');
+        showToast('Failed to parse file. Check CSV/Excel formatting.', 'error');
       } finally {
         setLoading(false);
       }
@@ -159,11 +163,11 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
 
   const handleRunDuplicateScan = async () => {
     if (!mapping.name) {
-      showToast('Please map the Contact Name column.', 'error');
+      showToast('Map the Contact Name column.', 'error');
       return;
     }
     if (!mapping.phone && !mapping.email) {
-      showToast('Please map either Phone or Email column for duplicate checking.', 'error');
+      showToast('Map either Phone or Email column.', 'error');
       return;
     }
 
@@ -206,7 +210,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
       setStep('preview');
     } catch (err) {
       console.error('Duplicate scan error:', err);
-      showToast('Failed to complete duplicate check scan.', 'error');
+      showToast('Failed to complete duplicate check.', 'error');
     } finally {
       setLoading(false);
     }
@@ -232,7 +236,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
       });
 
       showToast(
-        `Imported ${result.importedCount} leads successfully! (${result.skippedCount} duplicates/invalid rows skipped)`,
+        `Imported ${result.importedCount} leads (${result.skippedCount} skipped)`,
         'success'
       );
       window.dispatchEvent(new CustomEvent('crm-data-updated'));
@@ -246,341 +250,188 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
     }
   };
 
+  const mappingFields: Array<{ key: keyof ColumnMapping; label: string; required?: boolean }> = [
+    { key: 'name', label: 'Contact Name', required: true },
+    { key: 'company_name', label: 'Company', required: true },
+    { key: 'phone', label: 'Phone', required: true },
+    { key: 'email', label: 'Email' },
+    { key: 'city', label: 'City' },
+    { key: 'pan', label: 'Company PAN' },
+    { key: 'source', label: 'Source' },
+    { key: 'interests', label: 'Services' },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-200 flex flex-col">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100 shadow-xs">
-              <UploadSimple weight="bold" className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900 tracking-tight">Import Leads from CSV / Excel</h3>
-              <p className="text-xs text-slate-700">Column mapping with duplicate check on Phone, Email, &amp; PAN</p>
-            </div>
+    <div
+      className="crm-modal-backdrop"
+      onClick={() => {
+        if (!loading) {
+          handleReset();
+          onClose();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="import-leads-title"
+        className="crm-modal max-w-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="crm-modal-header">
+          <div className="flex items-center gap-2.5">
+            <h3 id="import-leads-title" className="text-sm font-semibold text-slate-900">
+              Import Leads
+            </h3>
+            <span className="crm-badge crm-badge-neutral">
+              {step === 'upload' ? 'Step 1 of 3' : step === 'mapping' ? 'Step 2 of 3' : 'Step 3 of 3'}
+            </span>
           </div>
           <button
+            type="button"
             onClick={() => {
               handleReset();
               onClose();
             }}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+            disabled={loading}
+            aria-label="Close modal"
+            className="crm-icon-btn"
           >
-            <X weight="bold" className="h-4 w-4" />
+            <X weight="bold" size={16} />
           </button>
         </div>
 
-        {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* Step 1: Upload */}
+        <div className="crm-modal-body space-y-4">
           {step === 'upload' && (
-            <div className="space-y-4">
-              <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 p-8 hover:border-blue-400 transition-colors bg-slate-50/50">
-                <FileXls weight="duotone" className="h-16 w-16 text-blue-500 mb-3" />
-                <p className="text-sm font-semibold text-slate-800">
-                  Select a CSV or Excel spreadsheet to import
-                </p>
-                <p className="text-xs text-slate-600 mt-1 max-w-sm text-center">
-                  Supports Google Sheets exports, Excel (.xlsx, .xls), and CSV files. Columns can be mapped in the next step.
-                </p>
-                <label className="mt-4 flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 cursor-pointer transition-colors">
-                  <UploadSimple weight="bold" className="h-4 w-4" />
-                  <span>Choose Spreadsheet File</span>
-                  <input
-                    type="file"
-                    accept=".csv,.xlsx,.xls"
-                    className="hidden"
-                    onChange={handleFileUpload}
-                  />
-                </label>
-              </div>
-
-              <div className="rounded-xl bg-blue-50/70 border border-blue-100 p-3.5 text-xs text-blue-900">
-                <div className="font-semibold mb-1 flex items-center gap-1.5">
-                  <CheckCircle weight="fill" className="text-blue-600 h-4 w-4" />
-                  Supported Lead Columns:
-                </div>
-                <p className="text-blue-800 leading-relaxed text-[11px]">
-                  Name, Company Name, Phone (+977), Email, City, Company PAN, Source (WhatsApp, Website, Referral), and Solution Interest (AWS, DevOps, Training, HulakZen).
-                </p>
-              </div>
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center">
+              <p className="text-sm font-semibold text-slate-800">
+                Upload CSV or Excel file
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Supports .csv, .xlsx, and .xls spreadsheets.
+              </p>
+              <label className="crm-btn-primary mt-4 cursor-pointer">
+                <UploadSimple aria-hidden="true" weight="bold" className="h-3.5 w-3.5" />
+                <span>Choose File</span>
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  className="hidden"
+                  onChange={handleFileUpload}
+                />
+              </label>
             </div>
           )}
 
-          {/* Step 2: Column Mapping */}
           {step === 'mapping' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between bg-slate-50 px-3.5 py-2.5 rounded-lg border border-slate-200 text-xs">
-                <div>
-                  <span className="font-semibold text-slate-800">File: {fileName}</span>
-                  <span className="text-slate-600 ml-2">({parsedRows.length} rows found)</span>
-                </div>
+              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                <span className="font-medium text-slate-800 truncate">
+                  {fileName} <span className="text-slate-500 tabular-nums">({parsedRows.length} rows)</span>
+                </span>
                 <button
+                  type="button"
                   onClick={handleReset}
-                  className="text-blue-600 hover:underline font-medium text-[11px]"
+                  className="text-xs font-medium text-blue-600 hover:underline shrink-0 ml-2"
                 >
-                  Change File
+                  Change file
                 </button>
               </div>
 
-              <p className="text-xs text-slate-600 font-medium">
-                Map the column headers from your spreadsheet to the corresponding Digo CRM lead fields:
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-h-72 overflow-y-auto p-1">
-                {/* Name */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Contact Name <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={mapping.name}
-                    onChange={(e) => setMapping({ ...mapping, name: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 outline-hidden"
-                  >
-                    <option value="">-- Select Column --</option>
-                    {rawHeaders.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Company */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Company / Organization <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={mapping.company_name}
-                    onChange={(e) => setMapping({ ...mapping, company_name: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 outline-hidden"
-                  >
-                    <option value="">-- Select Column --</option>
-                    {rawHeaders.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Phone */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Phone (+977 Nepal) <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={mapping.phone}
-                    onChange={(e) => setMapping({ ...mapping, phone: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 outline-hidden"
-                  >
-                    <option value="">-- Select Column --</option>
-                    {rawHeaders.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Email */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Email Address
-                  </label>
-                  <select
-                    value={mapping.email}
-                    onChange={(e) => setMapping({ ...mapping, email: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 outline-hidden"
-                  >
-                    <option value="">-- Select Column --</option>
-                    {rawHeaders.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* City */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    City / Address
-                  </label>
-                  <select
-                    value={mapping.city}
-                    onChange={(e) => setMapping({ ...mapping, city: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 outline-hidden"
-                  >
-                    <option value="">-- Select Column --</option>
-                    {rawHeaders.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* PAN */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Company PAN (Tax ID)
-                  </label>
-                  <select
-                    value={mapping.pan}
-                    onChange={(e) => setMapping({ ...mapping, pan: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 outline-hidden"
-                  >
-                    <option value="">-- Select Column (Optional) --</option>
-                    {rawHeaders.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Source */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Lead Source
-                  </label>
-                  <select
-                    value={mapping.source}
-                    onChange={(e) => setMapping({ ...mapping, source: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 outline-hidden"
-                  >
-                    <option value="">-- Select Column (Optional) --</option>
-                    {rawHeaders.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Interests */}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Solution Interests
-                  </label>
-                  <select
-                    value={mapping.interests}
-                    onChange={(e) => setMapping({ ...mapping, interests: e.target.value })}
-                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 bg-white focus:border-blue-500 outline-hidden"
-                  >
-                    <option value="">-- Select Column (Optional) --</option>
-                    {rawHeaders.map((h) => (
-                      <option key={h} value={h}>
-                        {h}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {mappingFields.map((field) => (
+                  <div key={field.key}>
+                    <label htmlFor={`map-${field.key}`} className="crm-label">
+                      {field.label} {field.required && <span className="text-rose-500">*</span>}
+                    </label>
+                    <select
+                      id={`map-${field.key}`}
+                      value={mapping[field.key]}
+                      onChange={(e) => setMapping({ ...mapping, [field.key]: e.target.value })}
+                      className="crm-select w-full"
+                    >
+                      <option value="">Select column...</option>
+                      {rawHeaders.map((h) => (
+                        <option key={h} value={h}>
+                          {h}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
               </div>
             </div>
           )}
 
-          {/* Step 3: Duplicate Scan & Preview */}
           {step === 'preview' && duplicateScan && (
             <div className="space-y-4">
-              {/* Scan Summary Banner */}
               <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs text-emerald-900">
-                  <div className="flex items-center gap-2 font-bold text-sm text-emerald-800">
-                    <CheckCircle weight="fill" className="h-5 w-5 text-emerald-600" />
-                    <span>{duplicateScan.cleanCount} Clean Rows</span>
-                  </div>
-                  <p className="mt-1 text-emerald-700 text-[11px]">
-                    No duplicate phone, email, or PAN matches in Digo CRM. Ready to import.
-                  </p>
+                <div className="crm-kpi-card">
+                  <span className="crm-kpi-label">Ready to Import</span>
+                  <div className="mt-1 crm-kpi-value text-emerald-700">{duplicateScan.cleanCount}</div>
                 </div>
-
-                <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-900">
-                  <div className="flex items-center gap-2 font-bold text-sm text-amber-800">
-                    <Warning weight="fill" className="h-5 w-5 text-amber-600" />
-                    <span>{duplicateScan.duplicateCount} Duplicates Flagged</span>
-                  </div>
-                  <p className="mt-1 text-amber-700 text-[11px]">
-                    Matched against registered clients or leads. Protected from overwriting.
-                  </p>
+                <div className="crm-kpi-card">
+                  <span className="crm-kpi-label">Duplicates Found</span>
+                  <div className="mt-1 crm-kpi-value text-amber-700">{duplicateScan.duplicateCount}</div>
                 </div>
               </div>
 
-              {/* Duplicate Handling Option */}
-              <div className="rounded-lg border border-slate-200 p-3 bg-slate-50 text-xs flex items-center justify-between">
-                <div>
-                  <div className="font-semibold text-slate-800">Duplicate Handling Strategy</div>
-                  <div className="text-[11px] text-slate-700">
-                    Skip existing accounts to preserve current salesperson deal ownership.
-                  </div>
-                </div>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={skipDuplicates}
-                    onChange={(e) => setSkipDuplicates(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  <span className="font-semibold text-slate-700 text-xs">Skip Duplicates</span>
-                </label>
-              </div>
+              <label className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs cursor-pointer">
+                <span className="font-medium text-slate-800">
+                  Skip duplicate phone, email, or PAN rows
+                </span>
+                <input
+                  type="checkbox"
+                  checked={skipDuplicates}
+                  onChange={(e) => setSkipDuplicates(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+              </label>
 
-              {/* Sample Data Table Preview */}
-              <div>
-                <div className="text-xs font-semibold text-slate-700 mb-2 flex items-center gap-1.5">
-                  <Table className="h-4 w-4 text-slate-500" />
-                  <span>Parsed Data Sample (First 5 Rows)</span>
-                </div>
-                <div className="border border-slate-200 rounded-lg overflow-x-auto text-[11px]">
-                  <table className="w-full text-left">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                      <tr>
-                        <th className="px-3 py-2 font-semibold">Row</th>
-                        <th className="px-3 py-2 font-semibold">Contact</th>
-                        <th className="px-3 py-2 font-semibold">Company</th>
-                        <th className="px-3 py-2 font-semibold">Phone</th>
-                        <th className="px-3 py-2 font-semibold">Email</th>
+              <div className="crm-card overflow-x-auto">
+                <table className="crm-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Contact</th>
+                      <th>Company</th>
+                      <th>Phone</th>
+                      <th>Email</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {parsedRows.slice(0, 5).map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="font-mono tabular-nums text-slate-400">{idx + 1}</td>
+                        <td className="font-medium text-slate-900">{String(row[mapping.name] || '—')}</td>
+                        <td>{String(row[mapping.company_name] || '—')}</td>
+                        <td className="font-mono tabular-nums">{String(row[mapping.phone] || '—')}</td>
+                        <td>{String(row[mapping.email] || '—')}</td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {parsedRows.slice(0, 5).map((row, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/50">
-                          <td className="px-3 py-1.5 font-mono text-slate-400">{idx + 1}</td>
-                          <td className="px-3 py-1.5 font-medium">{String(row[mapping.name] || '—')}</td>
-                          <td className="px-3 py-1.5">{String(row[mapping.company_name] || '—')}</td>
-                          <td className="px-3 py-1.5 font-mono">{String(row[mapping.phone] || '—')}</td>
-                          <td className="px-3 py-1.5 font-mono">{String(row[mapping.email] || '—')}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
         </div>
 
-        {/* Modal Footer */}
-        <div className="flex items-center justify-between border-t border-slate-100 px-6 py-4 bg-slate-50/50">
+        <div className="crm-modal-footer justify-between">
           <div>
             {step !== 'upload' && (
               <button
                 type="button"
                 onClick={() => setStep(step === 'preview' ? 'mapping' : 'upload')}
                 disabled={loading}
-                className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+                className="crm-btn-ghost"
               >
-                <ArrowLeft weight="bold" className="h-3.5 w-3.5" />
+                <ArrowLeft aria-hidden="true" weight="bold" className="h-3.5 w-3.5" />
                 <span>Back</span>
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -588,7 +439,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
                 onClose();
               }}
               disabled={loading}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors"
+              className="crm-btn-secondary"
             >
               Cancel
             </button>
@@ -598,17 +449,17 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
                 type="button"
                 onClick={handleRunDuplicateScan}
                 disabled={loading || !mapping.name}
-                className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors disabled:opacity-50"
+                className="crm-btn-primary"
               >
                 {loading ? (
                   <>
-                    <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
-                    <span>Scanning Duplicates...</span>
+                    <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />
+                    <span>Checking...</span>
                   </>
                 ) : (
                   <>
-                    <span>Next: Scan Duplicates</span>
-                    <ArrowRight weight="bold" className="h-4 w-4" />
+                    <span>Check Duplicates</span>
+                    <ArrowRight aria-hidden="true" weight="bold" className="h-3.5 w-3.5" />
                   </>
                 )}
               </button>
@@ -619,19 +470,10 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({
                 type="button"
                 onClick={handleExecuteImport}
                 disabled={loading}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                className="crm-btn-primary"
               >
-                {loading ? (
-                  <>
-                    <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
-                    <span>Importing...</span>
-                  </>
-                ) : (
-                  <>
-                    <UploadSimple weight="bold" className="h-4 w-4" />
-                    <span>Confirm &amp; Import Leads</span>
-                  </>
-                )}
+                {loading && <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />}
+                <span>{loading ? 'Importing...' : 'Import Leads'}</span>
               </button>
             )}
           </div>

@@ -1,18 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {
-  X,
-  UserPlus,
-  CircleNotch,
-  Warning,
-  CheckCircle,
-  Buildings,
-  Phone,
-  EnvelopeSimple,
-  MapPin,
-  FileText,
-  IdentificationBadge,
-  Sparkle,
-} from '@phosphor-icons/react';
+import { X, CircleNotch, Warning, Check } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -50,7 +37,6 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   } | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
 
-  // Form State
   const [name, setName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [phone, setPhone] = useState('');
@@ -86,7 +72,15 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
     }
   }, [isOpen, user?.id, isAdmin]);
 
-  // Real-time Debounced Duplicate Check across Phone, Email, and PAN
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, loading, onClose]);
+
   useEffect(() => {
     const rawPhone = phone.replace('+977-', '').trim();
     const rawEmail = email.trim();
@@ -109,7 +103,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
         if (result.is_duplicate || result.isDuplicate) {
           setDuplicateWarning({
             field: result.match_field || result.matchField || 'record',
-            ownerName: result.owner_name || result.ownerName || 'Another Representative',
+            ownerName: result.owner_name || result.ownerName || 'another team member',
             matchedName: result.matched_name,
           });
         } else {
@@ -129,9 +123,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
   const toggleInterest = (interest: LeadInterest) => {
     setInterests((prev) =>
-      prev.includes(interest)
-        ? prev.filter((i) => i !== interest)
-        : [...prev, interest]
+      prev.includes(interest) ? prev.filter((i) => i !== interest) : [...prev, interest]
     );
   };
 
@@ -139,7 +131,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
     e.preventDefault();
 
     if (!name.trim()) {
-      showToast('Lead contact name is required', 'error');
+      showToast('Contact name is required', 'error');
       return;
     }
     if (!companyName.trim()) {
@@ -149,12 +141,12 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
     const rawPhone = phone.replace('+977-', '').trim();
     if (!rawPhone && !email.trim()) {
-      showToast('Either phone (+977) or email is required for lead follow-up', 'error');
+      showToast('Provide either a phone number or email', 'error');
       return;
     }
 
     if (interests.length === 0) {
-      showToast('Select at least one product interest', 'error');
+      showToast('Select at least one service interest', 'error');
       return;
     }
 
@@ -174,7 +166,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
         owner_id: assignedOwnerId || user?.id,
       });
 
-      showToast(`Lead for ${companyName.trim()} captured successfully!`, 'success');
+      showToast(`Added lead for ${companyName.trim()}`, 'success');
       window.dispatchEvent(new CustomEvent('crm-data-updated'));
       onCreated();
       onClose();
@@ -187,313 +179,265 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
-      <div className="relative w-full max-w-xl max-h-[92vh] sm:max-h-[88vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white shadow-2xl border border-slate-200 flex flex-col">
-        {/* Modal Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white/95 px-5 py-3.5 backdrop-blur-sm">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-100 shadow-xs">
-              <UserPlus weight="bold" className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900 tracking-tight">Quick Lead Capture</h3>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
-                  <Sparkle weight="fill" className="h-2.5 w-2.5" /> &lt; 1 min entry
-                </span>
-              </div>
-              <p className="text-xs text-slate-700">Add an incoming customer inquiry from phone, web, or event</p>
-            </div>
-          </div>
+    <div className="crm-modal-backdrop" onClick={() => !loading && onClose()}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-lead-title"
+        className="crm-modal max-w-lg"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="crm-modal-header">
+          <h3 id="create-lead-title" className="text-sm font-semibold text-slate-900">
+            Add Lead
+          </h3>
           <button
+            type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+            disabled={loading}
+            aria-label="Close modal"
+            className="crm-icon-btn"
           >
-            <X weight="bold" className="h-4 w-4" />
+            <X weight="bold" size={16} />
           </button>
         </div>
 
-        {/* Modal Form */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {/* Duplicate Warning Banner */}
-          {duplicateWarning && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-3.5 text-xs text-amber-900 shadow-xs animate-in fade-in duration-200">
-              <div className="flex items-start gap-2.5">
-                <Warning weight="fill" className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <div className="font-bold text-amber-900">
-                    Duplicate Warning ({duplicateWarning.field.toUpperCase()})
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="crm-modal-body space-y-3.5">
+            {duplicateWarning && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
+              >
+                <Warning aria-hidden="true" weight="fill" className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold">
+                    Duplicate {duplicateWarning.field.toUpperCase()}
                   </div>
-                  <p className="text-amber-800 leading-relaxed">
-                    This {duplicateWarning.field} matches an existing lead or client owned by{' '}
-                    <strong className="underline decoration-amber-400">{duplicateWarning.ownerName}</strong>
-                    {duplicateWarning.matchedName ? ` (${duplicateWarning.matchedName})` : ''}. Digo CRM restricts duplicate entries to protect deal attribution.
+                  <p className="mt-0.5 text-amber-800">
+                    Matches an existing record owned by <strong>{duplicateWarning.ownerName}</strong>
+                    {duplicateWarning.matchedName ? ` (${duplicateWarning.matchedName})` : ''}.
                   </p>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Section 1: Contact & Company */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Contact Person Name <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="lead-name" className="crm-label">
+                  Contact Name <span className="text-rose-500">*</span>
+                </label>
                 <input
+                  id="lead-name"
                   type="text"
                   required
-                  placeholder="e.g. Rupesh Karki"
+                  placeholder="Rupesh Karki"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden"
+                  className="crm-input w-full"
                 />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Company / Organization <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
+              <div>
+                <label htmlFor="lead-company" className="crm-label">
+                  Company <span className="text-rose-500">*</span>
+                </label>
                 <input
+                  id="lead-company"
                   type="text"
                   required
-                  placeholder="e.g. Nabil FinTech Ltd"
+                  placeholder="Nabil FinTech Ltd"
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden"
+                  className="crm-input w-full"
                 />
               </div>
             </div>
-          </div>
 
-          {/* Section 2: Phone & Email with Live Duplicate Indicator */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Phone (+977 Nepal) <span className="text-rose-500">*</span>
-                </label>
-                {checkingDuplicate && (
-                  <span className="flex items-center gap-1 text-[10px] text-blue-600 font-medium">
-                    <CircleNotch weight="bold" className="h-3 w-3 animate-spin" /> Checking...
-                  </span>
-                )}
-              </div>
-              <div className="relative">
-                <Phone className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="lead-phone" className="text-xs font-medium text-slate-700">
+                    Phone <span className="text-rose-500">*</span>
+                  </label>
+                  {checkingDuplicate && (
+                    <span className="flex items-center gap-1 text-[11px] text-blue-600">
+                      <CircleNotch aria-hidden="true" weight="bold" className="h-3 w-3 animate-spin" /> Checking
+                    </span>
+                  )}
+                </div>
                 <input
+                  id="lead-phone"
                   type="tel"
                   placeholder="+977-98XXXXXXXX"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden"
+                  className="crm-input w-full font-mono tabular-nums"
                 />
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Official Email Address
-              </label>
-              <div className="relative">
-                <EnvelopeSimple className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <div>
+                <label htmlFor="lead-email" className="crm-label">Email</label>
                 <input
+                  id="lead-email"
                   type="email"
                   placeholder="name@company.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden"
+                  className="crm-input w-full"
                 />
               </div>
             </div>
-          </div>
 
-          {/* Section 3: City & PAN */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                City / Location
-              </label>
-              <div className="relative">
-                <MapPin className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="lead-city" className="crm-label">City</label>
                 <input
+                  id="lead-city"
                   type="text"
                   placeholder="Kathmandu"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden"
+                  className="crm-input w-full"
                 />
-              </div>
-              {/* Quick City Pills */}
-              <div className="flex flex-wrap gap-1 mt-1.5">
-                {COMMON_CITIES.map((c) => (
-                  <button
-                    type="button"
-                    key={c}
-                    onClick={() => setCity(c)}
-                    className={`text-[10px] px-2 py-0.5 rounded-md border transition-colors ${
-                      city === c
-                        ? 'border-blue-500 bg-blue-50 text-blue-700 font-semibold'
-                        : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                    }`}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Company PAN (Tax ID)
-              </label>
-              <div className="relative">
-                <IdentificationBadge className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="e.g. 301294821"
-                  value={pan}
-                  onChange={(e) => setPan(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 pl-8 pr-3 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden"
-                />
-              </div>
-              <span className="text-[10px] text-slate-600 mt-1 block">
-                9-digit Nepal PAN for duplicate protection &amp; billing
-              </span>
-            </div>
-          </div>
-
-          {/* Section 4: Lead Source */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Lead Acquisition Source
-            </label>
-            <select
-              value={source}
-              onChange={(e) => setSource(e.target.value as LeadSource)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden bg-white"
-            >
-              {Object.entries(LEAD_SOURCE_LABELS).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Section 5: Interest Multi-select (Required by spec) */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Product &amp; Solution Interest (Select all that apply) <span className="text-rose-500">*</span>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {LEAD_INTERESTS.map((interest) => {
-                const isSelected = interests.includes(interest);
-                return (
-                  <button
-                    type="button"
-                    key={interest}
-                    onClick={() => toggleInterest(interest)}
-                    className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium text-left transition-all ${
-                      isSelected
-                        ? 'border-blue-600 bg-blue-50/80 text-blue-900 shadow-xs'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{interest}</span>
-                    <span
-                      className={`h-4 w-4 rounded-md flex items-center justify-center border text-[10px] ${
-                        isSelected
-                          ? 'border-blue-600 bg-blue-600 text-white font-bold'
-                          : 'border-slate-300 bg-white'
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {COMMON_CITIES.map((c) => (
+                    <button
+                      type="button"
+                      key={c}
+                      onClick={() => setCity(c)}
+                      className={`text-[10px] px-2 py-0.5 rounded border transition-colors ${
+                        city === c
+                          ? 'border-blue-500 bg-blue-50 text-blue-700 font-medium'
+                          : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300'
                       }`}
                     >
-                      {isSelected ? '✓' : ''}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          {/* Admin Owner Assignment */}
-          {isAdmin && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Assign Sales Representative
-              </label>
-              <select
-                value={assignedOwnerId}
-                onChange={(e) => setAssignedOwnerId(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden bg-white"
-              >
-                {profiles
-                  .filter((p) => p.status === 'active')
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.full_name} ({p.role.toUpperCase()})
+              <div>
+                <label htmlFor="lead-pan" className="crm-label">Company PAN</label>
+                <input
+                  id="lead-pan"
+                  type="text"
+                  placeholder="9-digit PAN"
+                  value={pan}
+                  onChange={(e) => setPan(e.target.value)}
+                  className="crm-input w-full font-mono tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="lead-source" className="crm-label">Source</label>
+                <select
+                  id="lead-source"
+                  value={source}
+                  onChange={(e) => setSource(e.target.value as LeadSource)}
+                  className="crm-select w-full"
+                >
+                  {Object.entries(LEAD_SOURCE_LABELS).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
                     </option>
                   ))}
-              </select>
-            </div>
-          )}
+                </select>
+              </div>
 
-          {/* Notes & Requirements */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Requirement Notes &amp; Initial Context
+              {isAdmin && (
+                <div>
+                  <label htmlFor="lead-owner" className="crm-label">Sales Person</label>
+                  <select
+                    id="lead-owner"
+                    value={assignedOwnerId}
+                    onChange={(e) => setAssignedOwnerId(e.target.value)}
+                    className="crm-select w-full"
+                  >
+                    {profiles
+                      .filter((p) => p.status === 'active')
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.full_name} ({p.role})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <span className="crm-label">
+                Services Interested <span className="text-rose-500">*</span>
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {LEAD_INTERESTS.map((interest) => {
+                  const isSelected = interests.includes(interest);
+                  return (
+                    <button
+                      type="button"
+                      key={interest}
+                      aria-pressed={isSelected}
+                      onClick={() => toggleInterest(interest)}
+                      className={`flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs font-medium text-left transition-colors ${
+                        isSelected
+                          ? 'border-blue-600 bg-blue-50/70 text-blue-900'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="truncate pr-1">{interest}</span>
+                      <span
+                        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                          isSelected
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                      >
+                        {isSelected && <Check aria-hidden="true" weight="bold" size={10} />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="lead-notes" className="crm-label">Notes</label>
+              <textarea
+                id="lead-notes"
+                rows={2}
+                placeholder="Requirements or timeline..."
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="crm-textarea"
+              />
+            </div>
+
+            <label className="flex items-start gap-2 text-xs text-slate-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={marketingConsent}
+                onChange={(e) => setMarketingConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span>Consent given for WhatsApp &amp; email follow-up (Privacy Act 2075).</span>
             </label>
-            <textarea
-              rows={2}
-              placeholder="e.g. Inquired about AWS migration, current monthly spend ~$2,000, wants proposal by Friday."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden"
-            />
           </div>
 
-          {/* Marketing & WhatsApp Consent */}
-          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={marketingConsent}
-              onChange={(e) => setMarketingConsent(e.target.checked)}
-              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 mt-0.5"
-            />
-            <span>
-              Customer provided consent for WhatsApp / Email communication under Nepal Privacy Act 2075.
-            </span>
-          </label>
-
-          {/* Action Footer */}
-          <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={loading}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-            >
+          <div className="crm-modal-footer">
+            <button type="button" onClick={onClose} disabled={loading} className="crm-btn-secondary">
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading || Boolean(duplicateWarning)}
-              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="crm-btn-primary"
             >
-              {loading ? (
-                <>
-                  <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
-                  <span>Saving Lead...</span>
-                </>
-              ) : (
-                <>
-                  <UserPlus weight="bold" className="h-4 w-4" />
-                  <span>Save Lead</span>
-                </>
-              )}
+              {loading && <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />}
+              <span>{loading ? 'Saving...' : 'Save Lead'}</span>
             </button>
           </div>
         </form>

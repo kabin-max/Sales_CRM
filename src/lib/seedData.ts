@@ -7,8 +7,14 @@ import type {
   DailyProgressLog,
   Deal,
   DealStageHistory,
+  EmployeeContract,
+  EmployeeDocument,
+  EmployeeTarget,
   HandoffTask,
   Lead,
+  LeaveBalance,
+  LeaveRequest,
+  LeaveType,
   OwnershipTransfer,
   PriceSettings,
   ProductItem,
@@ -40,6 +46,12 @@ export interface CrmDatabaseState {
   quoteEvents: QuoteEvent[];
   leads: Lead[];
   handoffTasks: HandoffTask[];
+  employeeDocuments: EmployeeDocument[];
+  employeeContracts: EmployeeContract[];
+  employeeTargets: EmployeeTarget[];
+  leaveTypes: LeaveType[];
+  leaveBalances: LeaveBalance[];
+  leaveRequests: LeaveRequest[];
 }
 
 export const DEMO_USERS = {
@@ -50,6 +62,8 @@ export const DEMO_USERS = {
   SALES_RAMESH: '44444444-4444-4444-8444-444444444444',
   OPS_NITESH: '55555555-5555-4555-8555-555555555555',
   ACCOUNTS_SARITA: '66666666-6666-4666-8666-666666666666',
+  MARKETING_AAYUSHA: '77777777-7777-4777-8777-777777777777',
+  HR_PRAKASH: '88888888-8888-4888-8888-888888888888',
 } as const;
 
 function daysOffsetIso(days: number): string {
@@ -121,8 +135,29 @@ export function createInitialSeedState(): CrmDatabaseState {
       email: 'sarita@digosolution.com',
       full_name: 'Sarita Aryal (CA)',
       role: 'accounts',
+      job_title: 'Finance & Accounts Lead',
       status: 'active',
       created_at: daysOffsetIso(-60),
+      updated_at: daysOffsetIso(-1),
+    },
+    {
+      id: DEMO_USERS.MARKETING_AAYUSHA,
+      email: 'aayusha@digosolution.com',
+      full_name: 'Aayusha Koirala',
+      role: 'marketing',
+      job_title: 'Digital Marketing Specialist',
+      status: 'active',
+      created_at: daysOffsetIso(-50),
+      updated_at: daysOffsetIso(-1),
+    },
+    {
+      id: DEMO_USERS.HR_PRAKASH,
+      email: 'prakash@digosolution.com',
+      full_name: 'Prakash Joshi',
+      role: 'hr',
+      job_title: 'HR Executive',
+      status: 'active',
+      created_at: daysOffsetIso(-50),
       updated_at: daysOffsetIso(-1),
     },
   ];
@@ -1333,6 +1368,39 @@ export function createInitialSeedState(): CrmDatabaseState {
     },
   ];
 
+  // Official leave types defined in supabase/migrations/005_employee_platform.sql.
+  // Employee documents, contracts, non-sales targets, leave balances, and leave requests
+  // intentionally start empty rather than fabricating records where no source exists.
+  const leaveTypes: LeaveType[] = [
+    {
+      id: 'lt-annual',
+      code: 'annual',
+      name: 'Annual leave',
+      default_days: 18,
+      requires_balance: true,
+      is_active: true,
+      created_at: daysOffsetIso(-90),
+    },
+    {
+      id: 'lt-sick',
+      code: 'sick',
+      name: 'Sick leave',
+      default_days: 12,
+      requires_balance: true,
+      is_active: true,
+      created_at: daysOffsetIso(-90),
+    },
+    {
+      id: 'lt-unpaid',
+      code: 'unpaid',
+      name: 'Unpaid leave',
+      default_days: 0,
+      requires_balance: false,
+      is_active: true,
+      created_at: daysOffsetIso(-90),
+    },
+  ];
+
   return {
     settings: {
       id: 1,
@@ -1359,5 +1427,11 @@ export function createInitialSeedState(): CrmDatabaseState {
     quoteEvents,
     leads,
     handoffTasks,
+    employeeDocuments: [],
+    employeeContracts: [],
+    employeeTargets: [],
+    leaveTypes,
+    leaveBalances: [],
+    leaveRequests: [],
   };
 }

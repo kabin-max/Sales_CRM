@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { crmStore, crmService } from '../crmStore';
 import { DEMO_USERS } from '../seedData';
 import { normalizePhone, normalizeEmail } from '../formatters';
-import { DealStage, CurrencyCode } from '../../types/crm';
+import { DealStage, CurrencyCode, ActivityType } from '../../types/crm';
 import {
   toBikramSambat,
   isNepalWorkingDay,
@@ -690,6 +690,40 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       const afterLead = (await crmStore.getCalendarEvents()).find((e) => e.id === targetEvent.id);
       expect(afterLead?.status).toBe('lead');
       expect(afterLead?.leadText).toBe('Interested in annual support package');
+    });
+
+    it('syncs newly added salesperson follow-up tasks to both Tasks list and Schedule Calendar', async () => {
+      window.localStorage.setItem('digo_sales_crm_active_user_v1', DEMO_USERS.SALES_SITA);
+      window.localStorage.setItem('digo_active_persona_id', DEMO_USERS.SALES_SITA);
+      const clients = await crmStore.getClients();
+      const sitaClient = clients.find((c) => (c.ownerId || c.owner_id) === DEMO_USERS.SALES_SITA)!;
+      expect(sitaClient).toBeDefined();
+
+      const created = await crmStore.createActivity({
+        type: ActivityType.FOLLOW_UP,
+        clientId: sitaClient.id,
+        performedBy: DEMO_USERS.SALES_SITA,
+        title: 'Review cloud migration proposal with CTO',
+        description: 'Confirm Q1 rollout dates',
+        activityDate: '2026-12-15T12:00:00.000Z',
+        isCompleted: false,
+      });
+
+      expect(created.isCompleted).toBe(false);
+      expect(created.activityDate.slice(0, 10)).toBe('2026-12-15');
+
+      const activities = await crmStore.getActivities();
+      const inTaskList = activities.find((a) => a.id === created.id);
+      expect(inTaskList).toBeDefined();
+      expect(inTaskList?.isCompleted).toBe(false);
+      expect((inTaskList?.due_at || inTaskList?.activityDate || '').slice(0, 10)).toBe('2026-12-15');
+
+      const calendarEvents = await crmStore.getCalendarEvents();
+      const onCalendar = calendarEvents.find((e) => e.id === `task:${created.id}`);
+      expect(onCalendar).toBeDefined();
+      expect(onCalendar?.date).toBe('2026-12-15');
+      expect(onCalendar?.status).toBe('scheduled');
+      expect(onCalendar?.sourceType).toBe('followup');
     });
   });
 });

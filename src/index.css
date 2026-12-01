@@ -2,109 +2,642 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Metric-tuned fallback face to prevent layout shift (CLS / FOUT) */
+@font-face {
+  font-family: 'Jakarta Fallback';
+  src: local('Segoe UI'), local('Arial');
+  size-adjust: 101%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+:root {
+  /* Himalayan Ledger Semantic Design System Tokens */
+  --font-sans: 'Plus Jakarta Sans', 'Jakarta Fallback', system-ui, -apple-system, sans-serif;
+  --font-display: 'Outfit', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-inset: #f8fafc;
+
+  --fg-primary: #0f172a;
+  --fg-secondary: #334155;
+  --fg-muted: #64748b;
+
+  --border-subtle: #f1f5f9;
+  --border-default: #e2e8f0;
+  --border-emphasis: #cbd5e1;
+
+  --brand-sovereign: #17466e;
+  --brand-primary: #2563eb;
+  --brand-primary-hover: #1d4ed8;
+
+  --semantic-success: #059669;
+  --semantic-warning: #d97706;
+  --semantic-danger: #e11d48;
+
+  --radius-card: 0.75rem;    /* 12px clean card surface */
+  --radius-control: 0.5rem;  /* 8px inner control */
+  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.03);
+}
+
 @layer base {
   html {
-    font-family: 'Geist', system-ui, sans-serif;
+    font-family: var(--font-sans);
     scroll-behavior: smooth;
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
   }
 
-  h1, h2, h3, h4, h5, h6 {
+  /* Mandatory horizontal-overflow defense (design-spatial §4) */
+  body {
+    overflow-x: clip;
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
     text-wrap: balance;
     font-style: normal;
   }
 
-  p, li {
+  h5,
+  h6 {
+    text-wrap: balance;
+    font-style: normal;
+  }
+
+  p,
+  li {
     text-wrap: pretty;
     font-style: normal;
   }
+
+  button:not(:disabled),
+  select:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgba(37, 99, 235, 0.35);
+    outline-offset: 1px;
+  }
 }
 
-/* Strict Named Text Styles from /landing-page-design B1 */
+@layer utilities {
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Native CSS Layout & Typography Primitives (avoids PostCSS @apply issues) */
 @layer components {
+  .crm-page {
+    margin-left: auto;
+    margin-right: auto;
+    width: 100%;
+    max-width: 80rem; /* 1280px (max-w-7xl) */
+    min-width: 0;
+    padding: 1rem;
+  }
+
+  .crm-page > * + * {
+    margin-top: 1.25rem;
+  }
+
+  @media (min-width: 640px) {
+    .crm-page {
+      padding: 1.5rem;
+    }
+  }
+
+  .crm-card {
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    box-shadow: var(--shadow-card);
+  }
+
+  .crm-kpi-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-width: 0;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    padding: 1rem 1.125rem;
+    text-align: left;
+    box-shadow: var(--shadow-card);
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  a.crm-kpi-card,
+  button.crm-kpi-card {
+    cursor: pointer;
+    text-decoration: none;
+  }
+
+  a.crm-kpi-card:hover,
+  button.crm-kpi-card:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 2px 8px -2px rgb(15 23 42 / 0.06);
+  }
+
+  a.crm-kpi-card:focus-visible,
+  button.crm-kpi-card:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+
+  .crm-kpi-card-active {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 2px rgb(37 99 235 / 0.12);
+  }
+
+  .crm-kpi-label {
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .crm-kpi-value {
+    font-family: var(--font-display);
+    font-size: 1.375rem;
+    line-height: 1.75rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-primary);
+  }
+
+  .crm-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.875rem 1rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  @media (min-width: 1024px) {
+    .crm-toolbar {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+  }
+
+  .crm-section-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.875rem 1rem;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .crm-section-title {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+    color: var(--fg-primary);
+  }
+
+  .crm-label {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    color: var(--fg-secondary);
+  }
+
+  .crm-input {
+    height: 2.25rem;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    color: var(--fg-primary);
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  .crm-input::placeholder {
+    color: #94a3b8;
+  }
+
+  .crm-input:focus {
+    border-color: var(--brand-primary);
+    background-color: var(--bg-surface);
+    outline: none;
+  }
+
+  .crm-textarea {
+    width: 100%;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    color: var(--fg-primary);
+    resize: vertical;
+    transition: border-color 150ms ease;
+  }
+
+  .crm-textarea::placeholder {
+    color: #94a3b8;
+  }
+
+  .crm-textarea:focus {
+    border-color: var(--brand-primary);
+    outline: none;
+  }
+
+  .crm-select {
+    height: 2.25rem;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    padding-left: 0.625rem;
+    padding-right: 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    color: var(--fg-secondary);
+    transition: border-color 150ms ease;
+  }
+
+  .crm-select:hover {
+    border-color: var(--border-emphasis);
+  }
+
+  .crm-select:focus {
+    border-color: var(--brand-primary);
+    outline: none;
+  }
+
+  .crm-btn-primary {
+    display: inline-flex;
+    height: 2.25rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: var(--radius-control);
+    background-color: var(--brand-primary);
+    padding-left: 0.875rem;
+    padding-right: 0.875rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 600;
+    color: #ffffff;
+    white-space: nowrap;
+    box-shadow: var(--shadow-card);
+    transition: background-color 150ms ease;
+  }
+
+  .crm-btn-primary:hover:not(:disabled) {
+    background-color: var(--brand-primary-hover);
+  }
+
+  .crm-btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .crm-btn-secondary {
+    display: inline-flex;
+    height: 2.25rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    color: var(--fg-secondary);
+    white-space: nowrap;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+
+  .crm-btn-secondary:hover:not(:disabled) {
+    background-color: var(--bg-canvas);
+    border-color: var(--border-emphasis);
+    color: var(--fg-primary);
+  }
+
+  .crm-btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .crm-btn-danger {
+    display: inline-flex;
+    height: 2.25rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: var(--radius-control);
+    background-color: var(--semantic-danger);
+    padding-left: 0.875rem;
+    padding-right: 0.875rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 600;
+    color: #ffffff;
+    white-space: nowrap;
+    transition: background-color 150ms ease;
+  }
+
+  .crm-btn-danger:hover:not(:disabled) {
+    background-color: #be123c;
+  }
+
+  .crm-btn-danger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .crm-btn-ghost {
+    display: inline-flex;
+    height: 2rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: var(--radius-control);
+    padding-left: 0.625rem;
+    padding-right: 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    color: var(--fg-secondary);
+    white-space: nowrap;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  .crm-btn-ghost:hover:not(:disabled) {
+    background-color: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  .crm-icon-btn {
+    display: inline-flex;
+    height: 2rem;
+    width: 2rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-control);
+    color: var(--fg-muted);
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  .crm-icon-btn:hover:not(:disabled) {
+    background-color: var(--bg-subtle);
+    color: var(--fg-primary);
+  }
+
+  .crm-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 0.75rem;
+    line-height: 1rem;
+  }
+
+  .crm-table thead tr {
+    border-bottom: 1px solid var(--border-default);
+    background-color: rgba(248, 250, 252, 0.8);
+  }
+
+  .crm-table th {
+    padding: 0.625rem 1rem;
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+
+  .crm-table td {
+    padding: 0.625rem 1rem;
+    color: var(--fg-secondary);
+    border-bottom: 1px solid var(--border-subtle);
+    vertical-align: middle;
+  }
+
+  .crm-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .crm-table tbody tr:hover {
+    background-color: rgba(248, 250, 252, 0.7);
+  }
+
+  .crm-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 0.375rem;
+    padding: 0.125rem 0.5rem;
+    font-size: 0.6875rem;
+    line-height: 1rem;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .crm-badge-neutral {
+    background-color: #f1f5f9;
+    color: #475569;
+  }
+
+  .crm-badge-blue {
+    background-color: #eff6ff;
+    color: #1d4ed8;
+  }
+
+  .crm-badge-emerald {
+    background-color: #ecfdf5;
+    color: #047857;
+  }
+
+  .crm-badge-amber {
+    background-color: #fffbeb;
+    color: #b45309;
+  }
+
+  .crm-badge-rose {
+    background-color: #fff1f2;
+    color: #be123c;
+  }
+
+  .crm-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(15, 23, 42, 0.45);
+    padding: 1rem;
+  }
+
+  .crm-modal {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: 90dvh;
+    overflow: hidden;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-surface);
+    box-shadow: 0 20px 25px -5px rgb(15 23 42 / 0.12), 0 8px 10px -6px rgb(15 23 42 / 0.08);
+  }
+
+  .crm-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.875rem 1.25rem;
+    border-bottom: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface);
+  }
+
+  .crm-modal-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 1.25rem;
+  }
+
+  .crm-modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 0.75rem 1.25rem;
+    border-top: 1px solid var(--border-subtle);
+    background-color: rgba(248, 250, 252, 0.6);
+  }
+
+  .crm-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 3rem 1.5rem;
+    text-align: center;
+  }
+
+  .crm-skeleton {
+    border-radius: 0.375rem;
+    background-color: rgba(226, 232, 240, 0.7);
+    animation: crm-pulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes crm-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+
+  /* Named Typography Utilities (native CSS — zero @apply lint warnings) */
   .heading-1 {
-    @apply text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight;
+    font-size: clamp(2.25rem, 4vw, 3.75rem);
+    line-height: 1.1;
+    font-weight: 600;
+    letter-spacing: -0.025em;
   }
+
   .heading-2 {
-    @apply text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-tight;
+    font-size: clamp(1.875rem, 3.5vw, 3rem);
+    line-height: 1.15;
+    font-weight: 600;
+    letter-spacing: -0.025em;
   }
+
   .heading-3 {
-    @apply text-3xl sm:text-4xl font-semibold tracking-tight;
+    font-size: clamp(1.875rem, 3vw, 2.25rem);
+    line-height: 1.2;
+    font-weight: 600;
+    letter-spacing: -0.025em;
   }
+
   .heading-4 {
-    @apply text-2xl sm:text-3xl font-semibold tracking-tight;
+    font-size: clamp(1.5rem, 2.5vw, 1.875rem);
+    line-height: 1.25;
+    font-weight: 600;
+    letter-spacing: -0.02em;
   }
+
   .heading-5 {
-    @apply text-2xl font-semibold tracking-tight;
+    font-size: 1.5rem;
+    line-height: 2rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
   }
+
   .heading-6 {
-    @apply text-xl font-semibold tracking-tight;
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
   }
 
-  .title-1 {
-    @apply text-xl font-medium;
-  }
-  .title-2 {
-    @apply text-lg font-medium;
-  }
-  .title-3 {
-    @apply text-base font-medium;
-  }
-  .title-4 {
-    @apply text-sm font-medium;
-  }
-  .title-5 {
-    @apply text-xs font-medium;
-  }
+  .title-1 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 500; }
+  .title-2 { font-size: 1.125rem; line-height: 1.75rem; font-weight: 500; }
+  .title-3 { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+  .title-4 { font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; }
+  .title-5 { font-size: 0.75rem; line-height: 1rem; font-weight: 500; }
 
-  .body-1 {
-    @apply text-base font-semibold;
-  }
-  .body-2 {
-    @apply text-base font-medium;
-  }
-  .body-3 {
-    @apply text-base font-normal;
-  }
-  .body-4 {
-    @apply text-sm font-semibold;
-  }
-  .body-5 {
-    @apply text-sm font-medium;
-  }
-  .body-6 {
-    @apply text-sm font-normal;
-  }
+  .body-1 { font-size: 1rem; line-height: 1.5rem; font-weight: 600; }
+  .body-2 { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
+  .body-3 { font-size: 1rem; line-height: 1.5rem; font-weight: 400; }
+  .body-4 { font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; }
+  .body-5 { font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; }
+  .body-6 { font-size: 0.875rem; line-height: 1.25rem; font-weight: 400; }
 
-  .button-lg {
-    @apply text-lg font-semibold;
-  }
-  .button-md {
-    @apply text-base font-semibold;
-  }
-  .button-sm {
-    @apply text-sm font-semibold;
-  }
-  .button-xsm {
-    @apply text-xs font-semibold;
-  }
+  .button-lg { font-size: 1.125rem; line-height: 1.75rem; font-weight: 600; }
+  .button-md { font-size: 1rem; line-height: 1.5rem; font-weight: 600; }
+  .button-sm { font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; }
+  .button-xsm { font-size: 0.75rem; line-height: 1rem; font-weight: 600; }
 
-  .caption-1 {
-    @apply text-sm font-medium;
-  }
-  .caption-2 {
-    @apply text-sm font-normal;
-  }
-  .caption-3 {
-    @apply text-xs font-semibold;
-  }
-  .caption-4 {
-    @apply text-xs font-medium;
-  }
-  .caption-5 {
-    @apply text-xs font-normal;
-  }
+  .caption-1 { font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; }
+  .caption-2 { font-size: 0.875rem; line-height: 1.25rem; font-weight: 400; }
+  .caption-3 { font-size: 0.75rem; line-height: 1rem; font-weight: 600; }
+  .caption-4 { font-size: 0.75rem; line-height: 1rem; font-weight: 500; }
+  .caption-5 { font-size: 0.75rem; line-height: 1rem; font-weight: 400; }
 
-  /* B5 Hero Text Gradients (text only, never background) */
   .hero-heading-light {
     background-image: linear-gradient(90deg, #000000 0%, #666666 100%);
     -webkit-background-clip: text;
@@ -119,16 +652,15 @@
     color: transparent;
   }
 
-  /* B7 Weighted Motion Base Curve */
   .motion-surface {
     transition-property: transform, opacity;
-    transition-duration: 500ms;
+    transition-duration: 250ms;
     transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .motion-interactive {
     transition-property: transform, opacity, background-color, border-color, color;
-    transition-duration: 300ms;
+    transition-duration: 180ms;
     transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
@@ -137,9 +669,11 @@
   html {
     scroll-behavior: auto;
   }
-  .motion-surface,
-  .motion-interactive {
-    transition-property: opacity !important;
-    transform: none !important;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

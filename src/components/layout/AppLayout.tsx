@@ -1,13 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { CommandPalette } from './CommandPalette';
 import { AiDailyBriefingModal } from '../dashboard/AiDailyBriefingModal';
 
 export const AppLayout: React.FC = () => {
+  const location = useLocation();
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isAiBriefingOpen, setIsAiBriefingOpen] = useState(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    setIsMobileNavOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
     const handleOpenCmd = () => setIsCommandPaletteOpen(true);
@@ -23,28 +29,35 @@ export const AppLayout: React.FC = () => {
   }, []);
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 font-sans antialiased">
-      {/* Sidebar Navigation */}
-      <Sidebar />
+    <div className="flex h-dvh w-full overflow-hidden bg-slate-50 text-slate-900 font-sans antialiased">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-3 focus:py-1.5 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        Skip to main content
+      </a>
 
-      {/* Main Workspace Area (offset by 72px for collapsed sidebar, matching Digo-CMS layout) */}
-      <div className="flex-1 ml-[72px] flex flex-col h-screen overflow-hidden min-w-0 transition-all duration-300">
+      <Sidebar
+        mobileOpen={isMobileNavOpen}
+        onCloseMobile={() => setIsMobileNavOpen(false)}
+      />
+
+      <div className="flex-1 ml-0 md:ml-[72px] flex flex-col h-dvh overflow-hidden min-w-0">
         <Header
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          onOpenMobileNav={() => setIsMobileNavOpen(true)}
         />
 
-        <main id="main-content" className="flex-1 overflow-y-auto min-w-0">
+        <main id="main-content" className="flex-1 overflow-y-auto overflow-x-clip min-w-0">
           <Outlet />
         </main>
       </div>
 
-      {/* Global Command Palette */}
       <CommandPalette
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
       />
 
-      {/* Global AI Briefing Modal */}
       <AiDailyBriefingModal
         isOpen={isAiBriefingOpen}
         onClose={() => setIsAiBriefingOpen(false)}

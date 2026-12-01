@@ -1,27 +1,36 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
-  LockKey,
-  Trash,
   ArrowClockwise,
   DownloadSimple,
   MagnifyingGlass,
-  ShieldCheck,
-  Warning,
-  CheckCircle,
-  FileText,
-  Clock,
+  X,
 } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { AuditLog, Client, Deal, Activity } from '../../types/crm';
 
-export const AuditSecurityPage: React.FC = () => {
-  const { user } = useAuth();
-  const { showToast } = useToast();
+function summarizeLogDetails(log: AuditLog): string {
+  const raw = log.details ?? log.new_data;
+  if (!raw) return '—';
+  if (typeof raw === 'string') return raw;
+  if (typeof raw === 'object') {
+    const entries = Object.entries(raw as Record<string, unknown>)
+      .filter(([, v]) => v !== null && v !== undefined && v !== '')
+      .slice(0, 3)
+      .map(([k, v]) => `${k}: ${typeof v === 'object' ? '[...]' : String(v)}`);
+    return entries.length > 0 ? entries.join(' · ') : 'Record updated';
+  }
+  return String(raw);
+}
 
-  const [activeTab, setActiveTab] = useState<'audit' | 'trash' | 'backup'>('audit');
+export const AuditSecurityPage: React.FC = () => {
+  const { user, profile } = useAuth();
+  const { showToast } = useToast();
+  const isAdmin = profile?.role === 'admin';
+
+  const [activeTab, setActiveTab] = useState<'audit' | 'trash'>('audit');
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [deletedRecords, setDeletedRecords] = useState<{
     clients: Client[];
@@ -44,7 +53,7 @@ export const AuditSecurityPage: React.FC = () => {
       setAuditLogs(logs);
       setDeletedRecords(deleted);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to load security logs';
+      const message = err instanceof Error ? err.message : 'Failed to load activity history';
       showToast(message, 'error');
     } finally {
       setLoading(false);
@@ -53,7 +62,6 @@ export const AuditSecurityPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
-
     const handleUpdate = () => loadData();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
@@ -80,7 +88,7 @@ export const AuditSecurityPage: React.FC = () => {
   const handleRestore = async (tableName: 'clients' | 'deals' | 'activities', id: string) => {
     try {
       await crmStore.restoreSoftDeletedRecord(tableName, id);
-      showToast('Record restored from trash bin successfully', 'success');
+      showToast('Record restored', 'success');
       loadData();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Restore failed';
@@ -98,7 +106,6 @@ export const AuditSecurityPage: React.FC = () => {
         crmStore.getAuditLogs(),
       ]);
 
-      // Create multi-sheet workbook (strictly omit client phone/email contact list per privacy policy)
       const wb = XLSX.utils.book_new();
 
       const safeClientSummary = clients.map((c) => ({
@@ -119,17 +126,15 @@ export const AuditSecurityPage: React.FC = () => {
       XLSX.utils.book_append_sheet(wb, activitiesSheet, 'Activities');
 
       const logsSheet = XLSX.utils.json_to_sheet(logs);
-      XLSX.utils.book_append_sheet(wb, logsSheet, 'Audit Trail');
+      XLSX.utils.book_append_sheet(wb, logsSheet, 'Change History');
 
       const dateStr = new Date().toISOString().split('T')[0];
       const filename = `Digo_Sales_CRM_Backup_${dateStr}.xlsx`;
 
       XLSX.writeFile(wb, filename);
-
-      // Log export action in audit trail
       await crmStore.logAdminExport(filename, user?.id || '');
 
-      showToast('Database exported to Excel and logged in immutable audit trail', 'success');
+      showToast('Backup downloaded', 'success');
       loadData();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Export failed';
@@ -145,199 +150,251 @@ export const AuditSecurityPage: React.FC = () => {
     deletedRecords.activities.length;
 
   return (
-    <div className="flex flex-col h-full bg-slate-50 overflow-y-auto">
-      {/* Top Banner */}
-      <div className="border-b border-slate-200 bg-white px-6 py-4 shadow-2xs">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <p className="caption-5 text-slate-600">
-            View full change history, restore deleted items, and download system backups (contact numbers &amp; emails excluded)
-          </p>
+    <div className="crm-page">
+      <div className="crm-card overflow-hidden">
+        {/* Single Unified Header & Filter Toolbar */}
+        <div className="crm-toolbar">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div role="tablist" aria-label="Security views" className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'audit'}
+                onClick={() => setActiveTab('audit')}
+                className={`h-8 rounded-md px-3 text-xs font-medium transition-colors ${
+                  activeTab === 'audit'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Change History <span className="ml-1 tabular-nums text-slate-400">{auditLogs.length}</span>
+              </button>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleExportDatabase}
-              disabled={exporting}
-              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50 transition-colors"
-            >
-              <DownloadSimple weight="bold" size={14} />
-              <span>{exporting ? 'Generating XLSX...' : 'Export Full Backup (.xlsx)'}</span>
-            </button>
-          </div>
-        </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'trash'}
+                onClick={() => setActiveTab('trash')}
+                className={`h-8 rounded-md px-3 text-xs font-medium transition-colors ${
+                  activeTab === 'trash'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                Deleted Items <span className="ml-1 tabular-nums text-slate-400">{totalDeletedCount}</span>
+              </button>
+            </div>
 
-        {/* Tab Controls */}
-        <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3">
-          <button
-            onClick={() => setActiveTab('audit')}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
-              activeTab === 'audit'
-                ? 'bg-blue-50 text-blue-700 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <FileText weight="bold" size={14} />
-            <span>Audit Trail ({auditLogs.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('trash')}
-            className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
-              activeTab === 'trash'
-                ? 'bg-rose-50 text-rose-700 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Trash weight="bold" size={14} />
-            <span>Trash Bin ({totalDeletedCount})</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="p-6 max-w-6xl mx-auto w-full space-y-6">
-        {activeTab === 'audit' ? (
-          /* Audit Trail Tab */
-          <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
-            {/* Filter bar */}
-            <div className="p-4 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-1 max-w-md">
-                <div className="relative flex-1">
-                  <MagnifyingGlass weight="bold" className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            {activeTab === 'audit' && (
+              <>
+                <div className="relative w-full sm:w-56">
+                  <MagnifyingGlass
+                    aria-hidden="true"
+                    weight="bold"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400"
+                  />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search by entity, user, or action..."
-                    className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none"
+                    aria-label="Search change history"
+                    placeholder="Search user, table, or action..."
+                    className="crm-input w-full pl-8 pr-8"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      <X weight="bold" className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
 
                 <select
                   value={actionFilter}
                   onChange={(e) => setActionFilter(e.target.value)}
-                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
+                  aria-label="Filter by action"
+                  className="crm-select"
                 >
                   <option value="all">All Actions</option>
-                  <option value="INSERT">INSERT</option>
-                  <option value="UPDATE">UPDATE</option>
-                  <option value="DELETE">DELETE</option>
-                  <option value="TRANSFER">TRANSFER</option>
-                  <option value="RESTORE">RESTORE</option>
-                  <option value="EXPORT">EXPORT</option>
+                  <option value="INSERT">Added</option>
+                  <option value="UPDATE">Updated</option>
+                  <option value="DELETE">Deleted</option>
+                  <option value="TRANSFER">Reassigned</option>
+                  <option value="RESTORE">Restored</option>
+                  <option value="EXPORT">Exported</option>
                 </select>
-              </div>
-
-              <span className="caption-5 text-slate-700 font-mono">Immutable Ledger (Revoke Delete Enforced)</span>
-            </div>
-
-            {loading ? (
-              <div className="p-12 text-center text-xs text-slate-500">Loading audit trail...</div>
-            ) : filteredLogs.length === 0 ? (
-              <div className="p-12 text-center text-xs text-slate-700">No audit records match the criteria.</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50/50 text-[11px] font-semibold uppercase text-slate-700">
-                    <tr>
-                      <th className="px-4 py-2.5">Action</th>
-                      <th className="px-4 py-2.5">Entity</th>
-                      <th className="px-4 py-2.5">User</th>
-                      <th className="px-4 py-2.5">Timestamp (Kathmandu)</th>
-                      <th className="px-4 py-2.5">Event Details</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-mono">
-                    {filteredLogs.map((log) => {
-                      let badgeColor = 'bg-slate-100 text-slate-700';
-                      if (log.action === 'INSERT') badgeColor = 'bg-emerald-50 text-emerald-700';
-                      if (log.action === 'UPDATE') badgeColor = 'bg-blue-50 text-blue-700';
-                      if (log.action === 'DELETE') badgeColor = 'bg-rose-50 text-rose-700';
-                      if (log.action === 'TRANSFER') badgeColor = 'bg-purple-50 text-purple-700';
-                      if (log.action === 'EXPORT') badgeColor = 'bg-amber-50 text-amber-700';
-
-                      return (
-                        <tr key={log.id} className="hover:bg-slate-50/50">
-                          <td className="px-4 py-3">
-                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${badgeColor}`}>
-                              {log.action}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-slate-800 uppercase font-semibold">
-                            {log.entityType || log.table_name}
-                          </td>
-                          <td className="px-4 py-3 text-slate-600 font-sans">
-                            {log.userName || log.actor_name || log.actor_id || 'System'}
-                          </td>
-                          <td className="px-4 py-3 text-slate-500 text-[11px]">
-                            {new Date(log.createdAt || log.created_at).toLocaleString()}
-                          </td>
-                          <td className="px-4 py-3 text-slate-700 font-sans text-xs">
-                            {log.details || log.new_data ? JSON.stringify(log.details || log.new_data) : '--'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              </>
             )}
           </div>
-        ) : (
-          /* Trash Bin Tab */
-          <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
-            <div className="p-4 border-b border-slate-100 bg-slate-50/70">
-              <h3 className="text-sm font-bold text-slate-900">Soft-Deleted Records (Recovery Bin)</h3>
-              <p className="caption-5 text-slate-700">
-                Records deleted by mistake are preserved here with full metadata for 1-click restoration
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={handleExportDatabase}
+              disabled={exporting}
+              className="crm-btn-primary"
+            >
+              <DownloadSimple aria-hidden="true" weight="bold" size={14} />
+              <span>{exporting ? 'Preparing...' : 'Download Backup'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Content */}
+        {loading ? (
+          <div className="p-4 space-y-2.5">
+            <div className="h-9 crm-skeleton" />
+            <div className="h-9 crm-skeleton" />
+            <div className="h-9 crm-skeleton" />
+          </div>
+        ) : activeTab === 'audit' ? (
+          filteredLogs.length === 0 ? (
+            <div className="crm-empty">
+              <h3 className="text-sm font-semibold text-slate-900">No history records found</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                {searchQuery || actionFilter !== 'all'
+                  ? 'No records match your current filters.'
+                  : 'Changes across records will appear here automatically.'}
               </p>
+              {(searchQuery || actionFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setActionFilter('all');
+                  }}
+                  className="crm-btn-secondary mt-3"
+                >
+                  Reset filters
+                </button>
+              )}
             </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="crm-table">
+                <thead>
+                  <tr>
+                    <th>Action</th>
+                    <th>Record Type</th>
+                    <th>User</th>
+                    <th>Time</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredLogs.map((log) => {
+                    let badgeVariant = 'crm-badge-neutral';
+                    if (log.action === 'INSERT' || log.action === 'RESTORE') badgeVariant = 'crm-badge-emerald';
+                    if (log.action === 'UPDATE' || log.action === 'TRANSFER') badgeVariant = 'crm-badge-blue';
+                    if (log.action === 'DELETE') badgeVariant = 'crm-badge-rose';
+                    if (log.action === 'EXPORT') badgeVariant = 'crm-badge-amber';
 
-            {totalDeletedCount === 0 ? (
-              <div className="p-12 text-center text-xs text-slate-700">
-                The trash bin is empty. No soft-deleted records.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {/* Deleted Clients */}
+                    const summary = summarizeLogDetails(log);
+
+                    return (
+                      <tr key={log.id}>
+                        <td>
+                          <span className={`crm-badge ${badgeVariant}`}>{log.action}</span>
+                        </td>
+                        <td className="font-mono text-[11px] font-medium text-slate-800 uppercase">
+                          {log.entityType || log.table_name}
+                        </td>
+                        <td className="font-medium text-slate-800">
+                          {log.userName || log.actor_name || log.actor_id || 'System'}
+                        </td>
+                        <td className="font-mono text-[11px] tabular-nums text-slate-500 whitespace-nowrap">
+                          {new Date(log.createdAt || log.created_at).toLocaleString()}
+                        </td>
+                        <td className="max-w-md truncate text-slate-600" title={summary}>
+                          {summary}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : totalDeletedCount === 0 ? (
+          <div className="crm-empty">
+            <h3 className="text-sm font-semibold text-slate-900">No deleted items</h3>
+            <p className="mt-1 text-xs text-slate-500">
+              Deleted clients, deals, and tasks will appear here for recovery.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="crm-table">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Item</th>
+                  <th>Info</th>
+                  <th className="text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody>
                 {deletedRecords.clients.map((c) => (
-                  <div key={c.id} className="flex items-center justify-between p-4 hover:bg-slate-50">
-                    <div>
-                      <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-700 mr-2">
-                        Client
-                      </span>
-                      <span className="font-bold text-slate-900 text-xs">{c.name}</span>
-                      <span className="text-slate-500 text-xs ml-2">({c.phone})</span>
-                    </div>
-                    <button
-                      onClick={() => handleRestore('clients', c.id)}
-                      className="flex items-center gap-1 rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
-                    >
-                      <ArrowClockwise weight="bold" size={12} />
-                      <span>Restore Record</span>
-                    </button>
-                  </div>
+                  <tr key={`client-${c.id}`}>
+                    <td><span className="crm-badge crm-badge-rose">Client</span></td>
+                    <td className="font-semibold text-slate-900">{c.name || c.contact_name}</td>
+                    <td className="font-mono tabular-nums text-slate-500">{c.phone || c.company || '—'}</td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleRestore('clients', c.id)}
+                        className="crm-btn-secondary h-7 px-2.5"
+                      >
+                        <ArrowClockwise aria-hidden="true" weight="bold" size={12} />
+                        <span>Restore</span>
+                      </button>
+                    </td>
+                  </tr>
                 ))}
 
-                {/* Deleted Deals */}
                 {deletedRecords.deals.map((d) => (
-                  <div key={d.id} className="flex items-center justify-between p-4 hover:bg-slate-50">
-                    <div>
-                      <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-700 mr-2">
-                        Deal
-                      </span>
-                      <span className="font-bold text-slate-900 text-xs">{d.title}</span>
-                      <span className="text-slate-500 font-mono text-xs ml-2">({d.currency} {d.value})</span>
-                    </div>
-                    <button
-                      onClick={() => handleRestore('deals', d.id)}
-                      className="flex items-center gap-1 rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
-                    >
-                      <ArrowClockwise weight="bold" size={12} />
-                      <span>Restore Record</span>
-                    </button>
-                  </div>
+                  <tr key={`deal-${d.id}`}>
+                    <td><span className="crm-badge crm-badge-rose">Deal</span></td>
+                    <td className="font-semibold text-slate-900">{d.title}</td>
+                    <td className="font-mono tabular-nums text-slate-500">
+                      {d.currency} {d.value ?? d.deal_value ?? 0}
+                    </td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleRestore('deals', d.id)}
+                        className="crm-btn-secondary h-7 px-2.5"
+                      >
+                        <ArrowClockwise aria-hidden="true" weight="bold" size={12} />
+                        <span>Restore</span>
+                      </button>
+                    </td>
+                  </tr>
                 ))}
-              </div>
-            )}
+
+                {deletedRecords.activities.map((a) => (
+                  <tr key={`act-${a.id}`}>
+                    <td><span className="crm-badge crm-badge-rose">Activity</span></td>
+                    <td className="font-semibold text-slate-900">{a.title || a.summary}</td>
+                    <td className="text-slate-500 capitalize">{a.type}</td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleRestore('activities', a.id)}
+                        className="crm-btn-secondary h-7 px-2.5"
+                      >
+                        <ArrowClockwise aria-hidden="true" weight="bold" size={12} />
+                        <span>Restore</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

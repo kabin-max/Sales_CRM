@@ -1,21 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
-  ChartPieSlice,
-  TrendUp,
-  CalendarBlank,
-  Users,
-  Handshake,
-  Clock,
   CaretLeft,
   CaretRight,
-  PencilSimple,
-  CheckCircle,
   X,
   Check,
-  ChartBar,
+  ArrowRight,
+  ArrowUpRight,
 } from '@phosphor-icons/react';
 import { crmStore } from '../lib/crmStore';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { normalizeDepartmentCode } from '../lib/rbac';
 import {
   CalendarEventStatus,
   CalendarScheduleEvent,
@@ -28,7 +24,7 @@ import { formatCurrency, getKathmanduDateString } from '../lib/formatters';
 import { toBikramSambat } from '../lib/nepalCalendar';
 import { SalesPerformanceStrip } from '../components/dashboard/SalesPerformanceStrip';
 
-const PIE_COLORS = ['#2563eb', '#10b981', '#7c3aed', '#f59e0b', '#ec4899', '#06b6d4'];
+const PIE_COLORS = ['#2563eb', '#059669', '#64748b', '#d97706', '#0284c7', '#475569'];
 
 interface PieSliceItem {
   label: string;
@@ -47,17 +43,17 @@ const SvgDonutPieChart: React.FC<{
 
   if (total <= 0) {
     return (
-      <div className="flex h-48 items-center justify-center text-xs text-slate-400">
-        No data yet
+      <div className="flex h-44 w-full items-center justify-center text-xs text-slate-400">
+        No records available
       </div>
     );
   }
 
   let cumulativeAngle = -Math.PI / 2;
-  const cx = 90;
-  const cy = 90;
-  const outerR = 76;
-  const innerR = 44;
+  const cx = 80;
+  const cy = 80;
+  const outerR = 68;
+  const innerR = 42;
 
   const paths = slices.map((slice, idx) => {
     const fraction = slice.value / total;
@@ -66,7 +62,6 @@ const SvgDonutPieChart: React.FC<{
     const endAngle = cumulativeAngle + angle;
     cumulativeAngle = endAngle;
 
-    // Handle 100% single slice cleanly
     if (fraction >= 0.9999) {
       return {
         idx,
@@ -109,9 +104,9 @@ const SvgDonutPieChart: React.FC<{
   const activeItem = hoveredIdx !== null ? paths[hoveredIdx] : null;
 
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-6">
+    <div className="flex flex-col sm:flex-row items-center gap-5 w-full">
       <div className="relative shrink-0">
-        <svg width={180} height={180} viewBox="0 0 180 180" className="overflow-visible">
+        <svg width={160} height={160} viewBox="0 0 160 160" className="overflow-visible" aria-hidden="true">
           {paths.map((p) =>
             p.isFullCircle ? (
               <circle
@@ -132,47 +127,45 @@ const SvgDonutPieChart: React.FC<{
                 strokeWidth={2}
                 onMouseEnter={() => setHoveredIdx(p.idx)}
                 onMouseLeave={() => setHoveredIdx(null)}
-                className="cursor-pointer transition-transform duration-200 origin-center hover:scale-[1.04]"
+                className="cursor-pointer transition-opacity duration-150 hover:opacity-90"
               />
             )
           )}
         </svg>
 
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-3">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate max-w-[80px]">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate max-w-[72px]">
             {activeItem ? activeItem.slice.label : centerLabel}
           </span>
-          <span className="font-mono text-sm font-extrabold text-slate-900">
+          <span className="text-sm font-bold tabular-nums text-slate-900 mt-0.5">
             {activeItem ? `${activeItem.pct}%` : centerValue}
           </span>
         </div>
       </div>
 
-      <div className="flex-1 w-full space-y-2">
+      <div className="flex-1 w-full divide-y divide-slate-100">
         {paths.map((p) => (
           <div
             key={p.idx}
             onMouseEnter={() => setHoveredIdx(p.idx)}
             onMouseLeave={() => setHoveredIdx(null)}
-            className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
-              hoveredIdx === p.idx ? 'bg-slate-100' : 'hover:bg-slate-50'
+            className={`grid grid-cols-[minmax(0,1fr)_auto_2.5rem] items-center gap-3 px-2 py-1.5 text-xs transition-colors ${
+              hoveredIdx === p.idx ? 'bg-slate-50 rounded-md' : ''
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 text-left">
               <span
-                className="h-3 w-3 rounded-full shrink-0"
+                className="h-2 w-2 rounded-full shrink-0"
                 style={{ backgroundColor: p.slice.color }}
               />
-              <span className="font-medium text-slate-800 truncate">{p.slice.label}</span>
+              <span className="font-medium text-slate-700 truncate">{p.slice.label}</span>
             </div>
-            <div className="flex items-center gap-2 shrink-0 ml-2 font-mono">
-              <span className="font-bold text-slate-900">
-                {p.slice.subtext || p.slice.value}
-              </span>
-              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                {p.pct}%
-              </span>
-            </div>
+            <span className="text-right font-semibold tabular-nums text-slate-900">
+              {p.slice.subtext || p.slice.value}
+            </span>
+            <span className="text-right tabular-nums text-[11px] text-slate-400">
+              {p.pct}%
+            </span>
           </div>
         ))}
       </div>
@@ -184,20 +177,20 @@ const STATUS_BADGE_META: Record<
   CalendarEventStatus,
   { label: string; badgeClass: string }
 > = {
-  scheduled: { label: 'Scheduled', badgeClass: 'bg-blue-50 text-blue-700 border-blue-200' },
-  done: { label: 'Done', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  postponed: { label: 'Postponed', badgeClass: 'bg-purple-50 text-purple-700 border-purple-200' },
-  lead: { label: 'Lead Follow-up', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
-  waiting_client: {
-    label: 'Waiting on Client',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
-  },
-  cancelled: { label: 'Cancelled', badgeClass: 'bg-slate-100 text-slate-600 border-slate-200' },
-  other: { label: 'Other Status', badgeClass: 'bg-teal-50 text-teal-700 border-teal-200' },
+  scheduled: { label: 'Scheduled', badgeClass: 'crm-badge-blue' },
+  done: { label: 'Done', badgeClass: 'crm-badge-emerald' },
+  postponed: { label: 'Postponed', badgeClass: 'crm-badge-amber' },
+  lead: { label: 'Lead', badgeClass: 'crm-badge-blue' },
+  waiting_client: { label: 'Waiting on Client', badgeClass: 'crm-badge-amber' },
+  cancelled: { label: 'Cancelled', badgeClass: 'crm-badge-neutral' },
+  other: { label: 'Other', badgeClass: 'crm-badge-neutral' },
 };
 
 export const DashboardPage: React.FC = () => {
+  const { user, profile } = useAuth();
   const { showToast } = useToast();
+  const location = useLocation();
+  const isAdmin = normalizeDepartmentCode(profile?.role) === 'admin';
 
   const [clients, setClients] = useState<Client[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -214,21 +207,20 @@ export const DashboardPage: React.FC = () => {
   const [calendarEvents, setCalendarEvents] = useState<CalendarScheduleEvent[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Chart view toggles
-  const [clientPieMode, setClientPieMode] = useState<'salesperson' | 'source'>('salesperson');
+  const [clientPieMode, setClientPieMode] = useState<'salesperson' | 'source'>(
+    isAdmin ? 'salesperson' : 'source',
+  );
   const [salesChartMode, setSalesChartMode] = useState<'bars' | 'pie'>('bars');
+  const [isExploreTargetsOpen, setIsExploreTargetsOpen] = useState<boolean>(false);
 
-  // Calendar month navigation
   const todayStr = getKathmanduDateString();
   const [calendarMonthDate, setCalendarMonthDate] = useState<Date>(() => {
     const [y, m] = todayStr.split('-').map(Number);
     return new Date(y, m - 1, 1);
   });
 
-  // Clicked date popup state
   const [selectedPopupDate, setSelectedPopupDate] = useState<string | null>(null);
 
-  // Event edit form state inside popup
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [editStatus, setEditStatus] = useState<CalendarEventStatus>('done');
   const [editPostponedDate, setEditPostponedDate] = useState<string>('');
@@ -262,15 +254,37 @@ export const DashboardPage: React.FC = () => {
   };
 
   useEffect(() => {
+    setClientPieMode(isAdmin ? 'salesperson' : 'source');
     loadDashboard();
     const handleUpdate = () => loadDashboard();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
-  }, []);
+  }, [user?.id, isAdmin]);
+
+  useEffect(() => {
+    if (location.hash === '#schedule-calendar') {
+      const el = document.getElementById('schedule-calendar');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }, [location.hash, loading]);
+
+  useEffect(() => {
+    if (!isExploreTargetsOpen && !selectedPopupDate) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingEvent) {
+        setIsExploreTargetsOpen(false);
+        setSelectedPopupDate(null);
+        setEditingEventId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isExploreTargetsOpen, selectedPopupDate, savingEvent]);
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
 
-  // 1. Client Onboarding Pie Slices
   const clientPieSlices: PieSliceItem[] = useMemo(() => {
     if (clientPieMode === 'salesperson') {
       const counts = new Map<string, number>();
@@ -285,7 +299,7 @@ export const DashboardPage: React.FC = () => {
       return Array.from(counts.entries()).map(([label, value], i) => ({
         label,
         value,
-        subtext: `${value} ${value === 1 ? 'client' : 'clients'}`,
+        subtext: String(value),
         color: PIE_COLORS[i % PIE_COLORS.length],
       }));
     }
@@ -299,22 +313,20 @@ export const DashboardPage: React.FC = () => {
     return Array.from(sourceCounts.entries()).map(([label, value], i) => ({
       label,
       value,
-      subtext: `${value} ${value === 1 ? 'client' : 'clients'}`,
+      subtext: String(value),
       color: PIE_COLORS[i % PIE_COLORS.length],
     }));
   }, [clients, clientPieMode, profileMap]);
 
-  // 2. Monthly Sales Improvement Pie Slices
   const monthlyPieSlices: PieSliceItem[] = useMemo(() => {
     return monthlyHistory.map((m, i) => ({
-      label: m.monthLabel,
+      label: m.monthLabel.split(' ')[0],
       value: m.simulatedNpr,
-      subtext: formatCurrency(m.simulatedNpr, CurrencyCode.NPR),
+      subtext: `Rs. ${(m.simulatedNpr / 100000).toFixed(1)}L`,
       color: PIE_COLORS[i % PIE_COLORS.length],
     }));
   }, [monthlyHistory]);
 
-  // Aggregate KPIs
   const totalConfirmedSales = useMemo(
     () => salesPerf.reduce((s, p) => s + p.confirmedEarningNpr, 0),
     [salesPerf]
@@ -326,7 +338,6 @@ export const DashboardPage: React.FC = () => {
   const latestGrowthPct =
     monthlyHistory.length > 0 ? monthlyHistory[monthlyHistory.length - 1].growthPct : null;
 
-  // Group Calendar Events by YYYY-MM-DD
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarScheduleEvent[]>();
     for (const ev of calendarEvents) {
@@ -337,10 +348,9 @@ export const DashboardPage: React.FC = () => {
     return map;
   }, [calendarEvents]);
 
-  // Calendar grid generation
   const calendarCells = useMemo(() => {
     const year = calendarMonthDate.getFullYear();
-    const month = calendarMonthDate.getMonth(); // 0-11
+    const month = calendarMonthDate.getMonth();
     const firstDayOfWeek = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
@@ -355,32 +365,32 @@ export const DashboardPage: React.FC = () => {
     return cells;
   }, [calendarMonthDate]);
 
-  // Determine date highlight color strictly by event status/type (no clutter text inside cells)
   const getDateHighlightClass = (dateStr: string): string => {
     const dayEvents = eventsByDate.get(dateStr);
     if (!dayEvents || dayEvents.length === 0) {
-      return 'bg-white text-slate-700 border-slate-200/80 hover:bg-slate-50 hover:border-slate-300';
+      return 'bg-white text-slate-700 border-slate-200/70 hover:bg-slate-50 hover:border-slate-300';
     }
 
-    const allDone = dayEvents.every((e) => e.status === 'done');
-    if (allDone) {
-      return 'bg-emerald-100 text-emerald-900 border-emerald-300 font-bold shadow-2xs hover:bg-emerald-200/70';
+    if (dayEvents.every((e) => e.status === 'done')) {
+      return 'bg-emerald-50 text-emerald-800 border-emerald-300 font-semibold hover:bg-emerald-100/80';
     }
 
-    const hasPastPending = dateStr < todayStr && dayEvents.some((e) => e.status !== 'done' && e.status !== 'cancelled');
+    const hasPastPending =
+      dateStr < todayStr &&
+      dayEvents.some((e) => e.status !== 'done' && e.status !== 'cancelled');
     if (hasPastPending) {
-      return 'bg-rose-100 text-rose-900 border-rose-300 font-bold shadow-2xs hover:bg-rose-200/70';
+      return 'bg-rose-50 text-rose-800 border-rose-300 font-semibold hover:bg-rose-100/80';
     }
 
     if (dayEvents.some((e) => e.status === 'postponed')) {
-      return 'bg-purple-100 text-purple-900 border-purple-300 font-bold shadow-2xs hover:bg-purple-200/70';
+      return 'bg-amber-50 text-amber-900 border-amber-300 font-semibold hover:bg-amber-100/80';
     }
 
     if (dayEvents.some((e) => e.sourceType === 'deal')) {
-      return 'bg-blue-100 text-blue-900 border-blue-300 font-bold shadow-2xs hover:bg-blue-200/70';
+      return 'bg-blue-50 text-blue-800 border-blue-300 font-semibold hover:bg-blue-100/80';
     }
 
-    return 'bg-amber-100 text-amber-900 border-amber-300 font-bold shadow-2xs hover:bg-amber-200/70';
+    return 'bg-amber-50 text-amber-900 border-amber-300 font-semibold hover:bg-amber-100/80';
   };
 
   const openEditEventForm = (ev: CalendarScheduleEvent) => {
@@ -402,15 +412,15 @@ export const DashboardPage: React.FC = () => {
       return;
     }
     if (editStatus === 'postponed' && !editPostponedDate) {
-      setEditError('Please choose the new date for this postponed item.');
+      setEditError('Choose the new date.');
       return;
     }
     if (editStatus === 'lead' && !editLeadText.trim()) {
-      setEditError('Please enter lead text details.');
+      setEditError('Enter lead details.');
       return;
     }
     if (editStatus === 'other' && !editOtherLabel.trim()) {
-      setEditError('Please enter the status name.');
+      setEditError('Enter the status name.');
       return;
     }
 
@@ -426,7 +436,7 @@ export const DashboardPage: React.FC = () => {
       });
 
       window.dispatchEvent(new CustomEvent('crm-data-updated'));
-      showToast('Schedule status updated!', 'success');
+      showToast('Schedule updated', 'success');
       setEditingEventId(null);
       await loadDashboard();
     } catch (err: unknown) {
@@ -437,7 +447,6 @@ export const DashboardPage: React.FC = () => {
     }
   };
 
-  // Events for the popup modal (Selected Date + Upcoming Events from selected date onward)
   const selectedDateEvents = useMemo(
     () => (selectedPopupDate ? eventsByDate.get(selectedPopupDate) || [] : []),
     [selectedPopupDate, eventsByDate]
@@ -451,7 +460,12 @@ export const DashboardPage: React.FC = () => {
   }, [selectedPopupDate, calendarEvents]);
 
   const calendarHeaderBs = useMemo(
-    () => toBikramSambat(new Date(Date.UTC(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth(), 15, 12))),
+    () =>
+      toBikramSambat(
+        new Date(
+          Date.UTC(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth(), 15, 12)
+        )
+      ),
     [calendarMonthDate]
   );
 
@@ -460,457 +474,571 @@ export const DashboardPage: React.FC = () => {
     [monthlyHistory]
   );
 
+  const upcomingEventsFromToday = useMemo(
+    () =>
+      calendarEvents.filter(
+        (e) => e.date >= todayStr && e.status !== 'done' && e.status !== 'cancelled'
+      ),
+    [calendarEvents, todayStr]
+  );
+
+  const plannedCalendarEvents = useMemo(
+    () =>
+      calendarEvents
+        .filter((e) => e.status !== 'done' && e.status !== 'cancelled')
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [calendarEvents]
+  );
+
+  const nextUpcomingEvent = upcomingEventsFromToday[0] || plannedCalendarEvents[0] || null;
+
   return (
-    <div className="p-6 space-y-6">
-      {/* Top KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Onboarded Clients
-            </span>
-            <Users weight="duotone" className="h-5 w-5 text-emerald-600" />
+    <div className="crm-page">
+      {/* 1. Top KPI Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Link to="/clients" className="crm-kpi-card group">
+          <span className="crm-kpi-label">Confirmed Sales</span>
+          <div className="mt-2 w-full">
+            <div className="crm-kpi-value">
+              {formatCurrency(totalConfirmedSales, CurrencyCode.NPR)}
+            </div>
+            <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
+              <span>Won deals</span>
+              <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                Clients <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+              </span>
+            </div>
           </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900">{clients.length}</div>
-          <div className="mt-1 text-[11px] text-slate-500">Active clients across sales team</div>
-        </div>
+        </Link>
 
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Confirmed Sales
-            </span>
-            <Handshake weight="duotone" className="h-5 w-5 text-blue-600" />
+        <Link to="/leads" className="crm-kpi-card group">
+          <span className="crm-kpi-label">Simulated Earnings</span>
+          <div className="mt-2 w-full">
+            <div className="crm-kpi-value">
+              {formatCurrency(totalSimulatedEarnings, CurrencyCode.NPR)}
+            </div>
+            <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
+              <span>
+                Clients &amp; leads
+                {latestGrowthPct !== null && latestGrowthPct >= 0 && (
+                  <span className="ml-1.5 font-semibold tabular-nums text-emerald-600">
+                    +{latestGrowthPct}%
+                  </span>
+                )}
+              </span>
+              <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                Leads <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+              </span>
+            </div>
           </div>
-          <div className="mt-2 font-mono text-xl font-bold text-slate-900">
-            {formatCurrency(totalConfirmedSales, CurrencyCode.NPR)}
-          </div>
-          <div className="mt-1 text-[11px] text-emerald-700 font-medium">
-            Deals won &amp; confirmed
-          </div>
-        </div>
+        </Link>
 
-        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-indigo-900">
-              Simulated Earnings
-            </span>
-            <TrendUp weight="bold" className="h-5 w-5 text-indigo-600" />
+        <Link to="/tasks" className="crm-kpi-card group">
+          <span className="crm-kpi-label">Upcoming Events</span>
+          <div className="mt-2 w-full">
+            <div className="crm-kpi-value">{plannedCalendarEvents.length}</div>
+            <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+              <span className="truncate">
+                {nextUpcomingEvent
+                  ? `Next: ${nextUpcomingEvent.clientOrCompany}`
+                  : 'No scheduled events'}
+              </span>
+              <span className="inline-flex items-center gap-0.5 shrink-0 font-medium text-blue-600">
+                Tasks <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+              </span>
+            </div>
           </div>
-          <div className="mt-2 font-mono text-xl font-bold text-indigo-700">
-            {formatCurrency(totalSimulatedEarnings, CurrencyCode.NPR)}
-          </div>
-          <div className="mt-1 text-[11px] text-slate-600">
-            {latestGrowthPct !== null && latestGrowthPct >= 0
-              ? `+${latestGrowthPct}% improvement vs last month`
-              : 'Combined from leads & onboarded clients'}
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Scheduled Dates
-            </span>
-            <Clock weight="duotone" className="h-5 w-5 text-amber-500" />
-          </div>
-          <div className="mt-2 font-mono text-2xl font-bold text-slate-900">
-            {calendarEvents.filter((e) => e.status !== 'done' && e.status !== 'cancelled').length}
-          </div>
-          <div className="mt-1 text-[11px] text-slate-500">
-            Click any highlighted calendar date below
-          </div>
-        </div>
+        </Link>
       </div>
 
-      {/* Per-Salesperson Targets & Simulated Earnings */}
-      <SalesPerformanceStrip />
+      {/* 2. 2-Column Charts Section */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Left: Client Onboarding */}
+        <div className="crm-card p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
+            <h2 className="crm-section-title">
+              {isAdmin ? 'Client Onboarding' : 'My Client Onboarding'}
+            </h2>
 
-      {/* Charts Section: Client Onboard Pie Chart + Monthly Sales Improvement Chart */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* 1. Client Onboard Pie Chart */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-100">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <ChartPieSlice weight="duotone" className="h-5 w-5 text-emerald-600" />
-                <span>Client Onboarding Breakdown</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Share of onboarded clients across your team and sources
-              </p>
-            </div>
-
-            <div className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setClientPieMode('salesperson')}
-                className={`rounded-lg px-2.5 py-1 font-semibold transition-all ${
-                  clientPieMode === 'salesperson'
-                    ? 'bg-white text-blue-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                By Sales Person
-              </button>
-              <button
-                type="button"
-                onClick={() => setClientPieMode('source')}
-                className={`rounded-lg px-2.5 py-1 font-semibold transition-all ${
-                  clientPieMode === 'source'
-                    ? 'bg-white text-blue-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                By Source
-              </button>
-            </div>
+            {isAdmin ? (
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setClientPieMode('salesperson')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                    clientPieMode === 'salesperson'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Sales Person
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClientPieMode('source')}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                    clientPieMode === 'source'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Source
+                </button>
+              </div>
+            ) : (
+              <span className="crm-badge crm-badge-neutral">By Source</span>
+            )}
           </div>
 
-          {loading ? (
-            <div className="h-48 flex items-center justify-center text-xs text-slate-400">
-              Loading chart...
-            </div>
-          ) : (
-            <SvgDonutPieChart
-              slices={clientPieSlices}
-              centerLabel="Clients"
-              centerValue={String(clients.length)}
-            />
-          )}
+          <div className="my-4 min-h-[180px] flex items-center">
+            {loading ? (
+              <div className="w-full h-36 crm-skeleton" />
+            ) : (
+              <SvgDonutPieChart
+                slices={clientPieSlices}
+                centerLabel="Total"
+                centerValue={String(clients.length)}
+              />
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+            <span className="text-xs text-slate-500">
+              <strong className="font-mono tabular-nums text-slate-800">{clients.length}</strong> clients
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsExploreTargetsOpen(true)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
+            >
+              <span>View Targets</span>
+              <ArrowRight aria-hidden="true" weight="bold" size={12} />
+            </button>
+          </div>
         </div>
 
-        {/* 2. Sales Improvement Across Months */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-100">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <TrendUp weight="bold" className="h-5 w-5 text-blue-600" />
-                <span>Monthly Sales Improvement</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Month-by-month sales growth across recent Nepali BS months
-              </p>
-            </div>
+        {/* Right: Monthly Sales Growth */}
+        <div className="crm-card p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
+            <h2 className="crm-section-title">
+              {isAdmin ? 'Monthly Sales Growth' : 'My Monthly Sales Growth'}
+            </h2>
 
-            <div className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs">
+            <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setSalesChartMode('bars')}
-                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition-all ${
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                   salesChartMode === 'bars'
-                    ? 'bg-white text-blue-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <ChartBar weight="bold" size={13} />
-                <span>Growth Bars</span>
+                Bars
               </button>
               <button
                 type="button"
                 onClick={() => setSalesChartMode('pie')}
-                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition-all ${
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                   salesChartMode === 'pie'
-                    ? 'bg-white text-blue-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <ChartPieSlice weight="bold" size={13} />
-                <span>Pie View</span>
+                Pie
               </button>
             </div>
           </div>
 
-          {salesChartMode === 'pie' ? (
-            <SvgDonutPieChart
-              slices={monthlyPieSlices}
-              centerLabel="5 Months"
-              centerValue={
-                latestGrowthPct !== null && latestGrowthPct >= 0
-                  ? `+${latestGrowthPct}%`
-                  : 'Growth'
-              }
-            />
-          ) : (
-            <div className="space-y-3">
-              <div className="grid grid-cols-5 gap-3 items-end h-44 pt-6 px-2">
+          <div className="my-4 min-h-[180px] flex items-center">
+            {loading ? (
+              <div className="w-full h-36 crm-skeleton" />
+            ) : salesChartMode === 'pie' ? (
+              <SvgDonutPieChart
+                slices={monthlyPieSlices}
+                centerLabel="Growth"
+                centerValue={
+                  latestGrowthPct !== null && latestGrowthPct >= 0
+                    ? `+${latestGrowthPct}%`
+                    : '5 Mo'
+                }
+              />
+            ) : (
+              <div className="grid grid-cols-5 gap-3 sm:gap-4 w-full px-1">
                 {monthlyHistory.map((m, idx) => {
                   const barHeightPct = Math.max(
-                    18,
+                    20,
                     Math.round((m.simulatedNpr / maxMonthlyValue) * 100)
                   );
                   const confirmedHeightPct = Math.max(
-                    10,
+                    12,
                     Math.round((m.confirmedNpr / maxMonthlyValue) * 100)
                   );
                   const isCurrent = idx === monthlyHistory.length - 1;
 
                   return (
-                    <div
-                      key={m.monthLabel}
-                      className="flex flex-col items-center h-full justify-end group"
-                    >
-                      {m.growthPct !== null && (
+                    <div key={m.monthLabel} className="flex flex-col items-center">
+                      <div className="flex flex-col items-center justify-end h-32 w-full">
                         <span
-                          className={`mb-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-                            m.growthPct >= 0
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-rose-50 text-rose-700'
+                          className={`mb-1 text-[10px] font-semibold tabular-nums ${
+                            m.growthPct === null
+                              ? 'invisible'
+                              : m.growthPct >= 0
+                                ? 'text-emerald-600'
+                                : 'text-rose-600'
                           }`}
                         >
-                          {m.growthPct >= 0 ? `+${m.growthPct}%` : `${m.growthPct}%`}
+                          {m.growthPct === null
+                            ? '0%'
+                            : m.growthPct >= 0
+                              ? `+${m.growthPct}%`
+                              : `${m.growthPct}%`}
                         </span>
-                      )}
-                      <div
-                        className="w-full max-w-[46px] rounded-t-xl bg-blue-100 relative overflow-hidden transition-all duration-300 group-hover:ring-2 group-hover:ring-blue-400"
-                        style={{ height: `${barHeightPct}%` }}
-                        title={`${m.monthLabel}: ${formatCurrency(m.simulatedNpr, CurrencyCode.NPR)} (${m.clientsOnboarded} clients)`}
-                      >
                         <div
-                          className={`absolute bottom-0 left-0 right-0 rounded-t-lg transition-all ${
-                            isCurrent ? 'bg-indigo-600' : 'bg-blue-600'
-                          }`}
-                          style={{ height: `${Math.min(100, Math.round((confirmedHeightPct / barHeightPct) * 100))}%` }}
-                        />
+                          className="w-full max-w-[36px] rounded-t-md bg-slate-100 relative overflow-hidden"
+                          style={{ height: `${barHeightPct}%` }}
+                          title={`${m.monthLabel}: ${formatCurrency(m.simulatedNpr, CurrencyCode.NPR)}`}
+                        >
+                          <div
+                            className={`absolute bottom-0 left-0 right-0 rounded-t-md ${
+                              isCurrent ? 'bg-blue-600' : 'bg-slate-700'
+                            }`}
+                            style={{
+                              height: `${Math.min(
+                                100,
+                                Math.round((confirmedHeightPct / barHeightPct) * 100)
+                              )}%`,
+                            }}
+                          />
+                        </div>
                       </div>
-                      <span className="mt-2 text-[11px] font-semibold text-slate-700 text-center leading-tight">
-                        {m.monthLabel.split(' ')[0]}
-                      </span>
-                      <span className="font-mono text-[10px] text-slate-500">
-                        Rs. {(m.simulatedNpr / 100000).toFixed(1)}L
-                      </span>
+
+                      <div className="pt-2 text-center w-full border-t border-slate-100">
+                        <div className="text-xs font-medium text-slate-700 leading-tight">
+                          {m.monthLabel.split(' ')[0]}
+                        </div>
+                        <div className="mt-0.5 text-[11px] tabular-nums text-slate-400">
+                          {(m.simulatedNpr / 100000).toFixed(1)}L
+                        </div>
+                      </div>
                     </div>
                   );
                 })}
               </div>
+            )}
+          </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                <div className="flex items-center gap-4">
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-xs bg-blue-600" /> Confirmed Sales
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-xs bg-blue-100 border border-blue-300" /> Total Simulated Earning
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+            <div className="flex items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-blue-600" /> Confirmed
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-slate-300" /> Simulated
+              </span>
+            </div>
+            {latestGrowthPct !== null && latestGrowthPct >= 0 && (
+              <span className="font-medium tabular-nums text-emerald-600">
+                +{latestGrowthPct}% MoM
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Schedule Calendar & Upcoming Events */}
+      <div
+        id="schedule-calendar"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch scroll-mt-16"
+      >
+        {/* Schedule Calendar */}
+        <div className="lg:col-span-7 xl:col-span-8 crm-card p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex flex-col gap-2.5 pb-3.5 mb-3.5 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2">
+                  <h2 className="crm-section-title">Schedule Calendar</h2>
+                  <span className="crm-badge crm-badge-neutral tabular-nums">
+                    {calendarHeaderBs.year} {calendarHeaderBs.monthNameEn} BS
                   </span>
                 </div>
-                <span className="font-medium text-emerald-700">
-                  Steady month-over-month sales growth
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCalendarMonthDate(
+                        new Date(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth() - 1, 1)
+                      )
+                    }
+                    className="crm-icon-btn border border-slate-200"
+                    aria-label="Previous month"
+                  >
+                    <CaretLeft weight="bold" size={13} />
+                  </button>
+                  <span className="min-w-[116px] text-center text-xs font-semibold text-slate-800">
+                    {calendarMonthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCalendarMonthDate(
+                        new Date(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth() + 1, 1)
+                      )
+                    }
+                    className="crm-icon-btn border border-slate-200"
+                    aria-label="Next month"
+                  >
+                    <CaretRight weight="bold" size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const [y, m] = todayStr.split('-').map(Number);
+                      setCalendarMonthDate(new Date(y, m - 1, 1));
+                    }}
+                    className="crm-btn-secondary h-8 px-2.5 ml-1"
+                  >
+                    Today
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-blue-500" /> Deal
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-amber-500" /> Follow-up
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" /> Overdue
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" /> Done
                 </span>
               </div>
             </div>
-          )}
-        </div>
-      </div>
 
-      {/* Interactive Schedule, Client Deal & Follow-up Calendar (Date Color Highlight Only) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-4 mb-4 border-b border-slate-100">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <CalendarBlank weight="duotone" className="h-5 w-5 text-blue-600" />
-              <span>Schedule, Client Deals &amp; Follow-up Calendar</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Dates with tasks, client deals, or follow-ups are highlighted in color — click any date to view upcoming events and update status
-            </p>
+            <div className="grid grid-cols-7 gap-1.5 mb-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="py-1">Sun</div>
+              <div className="py-1">Mon</div>
+              <div className="py-1">Tue</div>
+              <div className="py-1">Wed</div>
+              <div className="py-1">Thu</div>
+              <div className="py-1">Fri</div>
+              <div className="py-1 text-rose-500">Sat</div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1.5">
+              {calendarCells.map((cell, idx) => {
+                if (!cell.dateStr || !cell.dayNum) {
+                  return <div key={`empty-${idx}`} className="h-10" />;
+                }
+                const isToday = cell.dateStr === todayStr;
+                const highlightClass = getDateHighlightClass(cell.dateStr);
+                return (
+                  <button
+                    key={cell.dateStr}
+                    type="button"
+                    aria-label={`View schedule for ${cell.dateStr}`}
+                    onClick={() => {
+                      setSelectedPopupDate(cell.dateStr);
+                      setEditingEventId(null);
+                      setEditError('');
+                    }}
+                    className={`flex h-10 items-center justify-center rounded-lg border text-xs tabular-nums transition-colors ${highlightClass} ${
+                      isToday ? 'ring-2 ring-blue-600 font-bold' : ''
+                    }`}
+                  >
+                    {cell.dayNum}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+        </div>
 
-          {/* Month Navigation */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                setCalendarMonthDate(
-                  new Date(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth() - 1, 1)
-                )
-              }
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-              aria-label="Previous month"
-            >
-              <CaretLeft weight="bold" size={14} />
-            </button>
-            <div className="min-w-[190px] text-center">
-              <div className="text-xs font-bold text-slate-900">
-                {calendarMonthDate.toLocaleDateString('en-US', {
-                  month: 'long',
-                  year: 'numeric',
-                })}
-              </div>
-              <div className="text-[10px] font-semibold text-blue-600">
-                ~ {calendarHeaderBs.year} {calendarHeaderBs.monthNameEn} BS
-              </div>
+        {/* Upcoming Events */}
+        <div className="lg:col-span-5 xl:col-span-4 crm-card flex flex-col overflow-hidden">
+          <div className="crm-section-header">
+            <div className="flex items-center gap-2">
+              <h2 className="crm-section-title">Upcoming</h2>
+              <span className="crm-badge crm-badge-neutral tabular-nums">
+                {plannedCalendarEvents.length}
+              </span>
             </div>
             <button
               type="button"
-              onClick={() =>
-                setCalendarMonthDate(
-                  new Date(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth() + 1, 1)
-                )
-              }
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-              aria-label="Next month"
+              onClick={() => window.dispatchEvent(new CustomEvent('open-ai-briefing'))}
+              className="crm-btn-secondary h-7 px-2.5 text-[11px]"
             >
-              <CaretRight weight="bold" size={14} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const [y, m] = todayStr.split('-').map(Number);
-                setCalendarMonthDate(new Date(y, m - 1, 1));
-              }}
-              className="ml-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              Today
+              Daily Briefing
             </button>
           </div>
-        </div>
 
-        {/* Color Legend */}
-        <div className="flex flex-wrap items-center gap-3 mb-4 text-[11px] font-medium text-slate-600">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded bg-blue-200 border border-blue-400" /> Deal with Client
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded bg-amber-200 border border-amber-400" /> Scheduled Task / Follow-up
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded bg-purple-200 border border-purple-400" /> Postponed
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded bg-rose-200 border border-rose-400" /> Past Pending
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded bg-emerald-200 border border-emerald-400" /> Completed (Done)
-          </span>
-        </div>
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[360px]">
+            {plannedCalendarEvents.length === 0 ? (
+              <div className="crm-empty py-10">
+                <p className="text-xs text-slate-500">No upcoming events planned.</p>
+              </div>
+            ) : (
+              plannedCalendarEvents.map((ev) => {
+                const meta = STATUS_BADGE_META[ev.status] ?? STATUS_BADGE_META.scheduled;
+                const evDateObj = new Date(`${ev.date}T12:00:00Z`);
+                return (
+                  <div
+                    key={ev.id}
+                    className="flex items-start justify-between gap-3 px-4 py-3 hover:bg-slate-50/70 transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedPopupDate(ev.date);
+                        setEditingEventId(null);
+                        setEditError('');
+                      }}
+                      className="flex items-start gap-3 text-left min-w-0 flex-1 focus:outline-none group"
+                    >
+                      <div className="flex flex-col items-center justify-center rounded-md border border-slate-200 bg-slate-50 px-2 py-1 min-w-[40px] shrink-0">
+                        <span className="text-[10px] font-semibold text-slate-500 uppercase leading-none">
+                          {evDateObj.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })}
+                        </span>
+                        <span className="text-xs font-bold tabular-nums text-slate-900 leading-tight mt-0.5">
+                          {evDateObj.getUTCDate()}
+                        </span>
+                      </div>
 
-        {/* Weekday Headers */}
-        <div className="grid grid-cols-7 gap-2 mb-2 text-center text-[11px] font-bold uppercase tracking-wider text-slate-500">
-          <div>Sun</div>
-          <div>Mon</div>
-          <div>Tue</div>
-          <div>Wed</div>
-          <div>Thu</div>
-          <div>Fri</div>
-          <div className="text-rose-500">Sat</div>
-        </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-1 text-xs font-semibold text-slate-900 group-hover:text-blue-600">
+                          {ev.title}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className={`crm-badge ${meta.badgeClass}`}>
+                            {ev.status === 'other' && ev.otherStatusLabel
+                              ? ev.otherStatusLabel
+                              : meta.label}
+                          </span>
+                          <span className="text-[11px] text-slate-500 truncate">
+                            {ev.ownerName}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
 
-        {/* Highlight-Only Date Grid */}
-        <div className="grid grid-cols-7 gap-2">
-          {calendarCells.map((cell, idx) => {
-            if (!cell.dateStr || !cell.dayNum) {
-              return <div key={`empty-${idx}`} className="h-12 rounded-xl bg-slate-50/40" />;
-            }
-
-            const dayEvents = eventsByDate.get(cell.dateStr) || [];
-            const isToday = cell.dateStr === todayStr;
-            const highlightClass = getDateHighlightClass(cell.dateStr);
-
-            return (
-              <button
-                key={cell.dateStr}
-                type="button"
-                onClick={() => {
-                  setSelectedPopupDate(cell.dateStr);
-                  setEditingEventId(null);
-                  setEditError('');
-                }}
-                title={
-                  dayEvents.length > 0
-                    ? `${dayEvents.length} scheduled item(s) — click to open`
-                    : 'Click to view upcoming schedule'
-                }
-                className={`relative flex h-12 items-center justify-center rounded-xl border text-sm transition-all cursor-pointer ${highlightClass} ${
-                  isToday ? 'ring-2 ring-blue-600 ring-offset-1' : ''
-                }`}
-              >
-                <span>{cell.dayNum}</span>
-                {dayEvents.length > 0 && (
-                  <span className="absolute top-1 right-1.5 text-[9px] font-mono opacity-75">
-                    {dayEvents.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedPopupDate(ev.date);
+                        openEditEventForm(ev);
+                      }}
+                      className="crm-btn-ghost h-7 px-2 text-[11px] shrink-0"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Calendar Date Click Popup Modal: Selected Date & Upcoming Event List + Edit Form */}
+      {/* Targets Modal */}
+      {isExploreTargetsOpen && (
+        <div
+          className="crm-modal-backdrop"
+          onClick={() => setIsExploreTargetsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="targets-modal-title"
+            className="crm-modal max-w-4xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="crm-modal-header">
+              <h3 id="targets-modal-title" className="text-sm font-semibold text-slate-900">
+                {isAdmin ? 'Team Targets & Simulated Earnings' : 'My Targets & Simulated Earnings'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsExploreTargetsOpen(false)}
+                className="crm-icon-btn"
+                aria-label="Close targets modal"
+              >
+                <X weight="bold" size={16} />
+              </button>
+            </div>
+            <div className="crm-modal-body">
+              <SalesPerformanceStrip />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Calendar Date Modal */}
       {selectedPopupDate && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+          className="crm-modal-backdrop"
           onClick={() => {
-            setSelectedPopupDate(null);
-            setEditingEventId(null);
+            if (!savingEvent) {
+              setSelectedPopupDate(null);
+              setEditingEventId(null);
+            }
           }}
         >
           <div
-            className="relative w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="calendar-date-title"
+            className="crm-modal max-w-xl"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white">
-                  <CalendarBlank weight="bold" size={20} />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {toBikramSambat(new Date(`${selectedPopupDate}T12:00:00Z`)).topBarDateEn}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    English Date: {selectedPopupDate} • Click Edit on any item to update status
-                  </p>
-                </div>
-              </div>
+            <div className="crm-modal-header">
+              <h3 id="calendar-date-title" className="text-sm font-semibold text-slate-900">
+                {toBikramSambat(new Date(`${selectedPopupDate}T12:00:00Z`)).topBarDateEn}
+              </h3>
               <button
                 type="button"
                 onClick={() => {
                   setSelectedPopupDate(null);
                   setEditingEventId(null);
                 }}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                aria-label="Close schedule modal"
+                className="crm-icon-btn"
               >
-                <X weight="bold" size={18} />
+                <X weight="bold" size={16} />
               </button>
             </div>
 
-            {/* Scrollable Event List & Inline Edit Box */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
-              {/* 1. Events on Clicked Date */}
+            <div className="crm-modal-body space-y-5">
               <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
-                  Scheduled on This Date ({selectedDateEvents.length})
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                  On This Date ({selectedDateEvents.length})
                 </h4>
 
                 {selectedDateEvents.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-4 text-center text-xs text-slate-500">
-                    No tasks, deals, or follow-ups scheduled directly on {selectedPopupDate}. See upcoming schedule below.
+                  <div className="rounded-lg border border-dashed border-slate-200 p-3.5 text-center text-xs text-slate-500">
+                    No events scheduled on this date.
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     {selectedDateEvents.map((ev) => renderEventCard(ev))}
                   </div>
                 )}
               </div>
 
-              {/* 2. Upcoming Event List */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3">
-                  Upcoming Event List ({upcomingPopupEvents.length})
-                </h4>
-
-                {upcomingPopupEvents.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
-                    No upcoming pending events after this date.
+              {upcomingPopupEvents.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                    Next Upcoming ({upcomingPopupEvents.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {upcomingPopupEvents.map((ev) => renderEventCard(ev))}
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    {upcomingPopupEvents.map((ev) => renderEventCard(ev, true))}
-                  </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -918,168 +1046,126 @@ export const DashboardPage: React.FC = () => {
     </div>
   );
 
-  function renderEventCard(ev: CalendarScheduleEvent, showDateBadge = false) {
+  function renderEventCard(ev: CalendarScheduleEvent) {
     const isEditing = editingEventId === ev.id;
     const statusMeta = STATUS_BADGE_META[ev.status] || STATUS_BADGE_META.scheduled;
-    const typeLabel =
-      ev.sourceType === 'deal'
-        ? 'Deal with Client'
-        : ev.sourceType === 'followup'
-        ? 'Follow-up Date'
-        : 'Scheduled Task';
 
     return (
       <div
         key={ev.id}
-        className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3"
+        className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5"
       >
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
-                  ev.sourceType === 'deal'
-                    ? 'bg-blue-100 text-blue-800'
-                    : ev.sourceType === 'followup'
-                    ? 'bg-amber-100 text-amber-800'
-                    : 'bg-slate-100 text-slate-700'
-                }`}
-              >
-                {typeLabel}
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-900 truncate">
+                {ev.title}
               </span>
-
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusMeta.badgeClass}`}
-              >
+              <span className={`crm-badge ${statusMeta.badgeClass}`}>
                 {ev.status === 'other' && ev.otherStatusLabel
                   ? ev.otherStatusLabel
                   : statusMeta.label}
               </span>
-
-              {showDateBadge && (
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
-                  {ev.date}
-                </span>
-              )}
             </div>
 
-            <div className="text-sm font-bold text-slate-900">{ev.title}</div>
-            <div className="text-xs text-slate-600">
-              Client / Company: <strong className="text-slate-800">{ev.clientOrCompany}</strong> •
-              Sales Person: <span className="font-medium text-slate-800">{ev.ownerName}</span>
-              {ev.dealValueNpr ? (
-                <>
-                  {' '}
-                  • Value:{' '}
-                  <strong className="font-mono text-blue-700">
-                    {formatCurrency(ev.dealValueNpr, CurrencyCode.NPR)}
-                  </strong>
-                </>
-              ) : null}
+            <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+              {ev.ownerName} · {ev.date}
             </div>
-
-            {ev.leadText && (
-              <div className="text-xs text-indigo-700 font-medium">
-                Lead Note: {ev.leadText}
-              </div>
-            )}
-            {ev.description && (
-              <div className="text-xs text-slate-500 bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-100">
-                {ev.description}
-              </div>
-            )}
           </div>
 
           {!isEditing && (
             <button
               type="button"
               onClick={() => openEditEventForm(ev)}
-              className="flex items-center gap-1.5 shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-colors"
+              className="crm-btn-secondary h-7 px-2.5"
             >
-              <PencilSimple weight="bold" size={13} />
-              <span>Edit</span>
+              Edit
             </button>
           )}
         </div>
 
-        {/* Inline Edit Status Form with Required Description */}
         {isEditing && (
           <form
             onSubmit={handleSaveEventUpdate}
-            className="mt-3 pt-3 border-t border-slate-200 space-y-3 bg-slate-50/70 -mx-4 -mb-4 p-4 rounded-b-xl"
+            className="mt-3 pt-3 border-t border-slate-100 space-y-3"
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Update Status <span className="text-rose-500">*</span>
+                <label htmlFor={`ev-status-${ev.id}`} className="crm-label">
+                  Status <span className="text-rose-500">*</span>
                 </label>
                 <select
+                  id={`ev-status-${ev.id}`}
                   value={editStatus}
                   onChange={(e) => setEditStatus(e.target.value as CalendarEventStatus)}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-none"
+                  className="crm-select w-full"
                 >
                   <option value="done">Done</option>
                   <option value="postponed">Postponed</option>
-                  <option value="lead">Lead (Add Text)</option>
+                  <option value="lead">Lead</option>
                   <option value="waiting_client">Waiting on Client</option>
                   <option value="cancelled">Cancelled</option>
-                  <option value="other">Other Status</option>
+                  <option value="other">Other</option>
                 </select>
               </div>
 
               {editStatus === 'postponed' && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    New Date (Postponed To) <span className="text-rose-500">*</span>
+                  <label htmlFor={`ev-date-${ev.id}`} className="crm-label">
+                    New Date <span className="text-rose-500">*</span>
                   </label>
                   <input
+                    id={`ev-date-${ev.id}`}
                     type="date"
                     required
                     value={editPostponedDate}
                     onChange={(e) => setEditPostponedDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+                    className="crm-input w-full tabular-nums"
                   />
                 </div>
               )}
 
               {editStatus === 'lead' && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Lead Details (Text) <span className="text-rose-500">*</span>
+                  <label htmlFor={`ev-lead-${ev.id}`} className="crm-label">
+                    Lead Note <span className="text-rose-500">*</span>
                   </label>
                   <input
+                    id={`ev-lead-${ev.id}`}
                     type="text"
                     required
                     value={editLeadText}
                     onChange={(e) => setEditLeadText(e.target.value)}
-                    placeholder="e.g. Interested in cloud setup, send quote"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+                    placeholder="Next step..."
+                    className="crm-input w-full"
                   />
                 </div>
               )}
 
               {editStatus === 'other' && (
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Other Status Name <span className="text-rose-500">*</span>
+                  <label htmlFor={`ev-other-${ev.id}`} className="crm-label">
+                    Status Label <span className="text-rose-500">*</span>
                   </label>
                   <input
+                    id={`ev-other-${ev.id}`}
                     type="text"
                     required
                     value={editOtherLabel}
                     onChange={(e) => setEditOtherLabel(e.target.value)}
-                    placeholder="e.g. Under Review"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+                    placeholder="Specify status"
+                    className="crm-input w-full"
                   />
                 </div>
               )}
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Description <span className="text-rose-500">* (Required)</span>
+              <label htmlFor={`ev-desc-${ev.id}`} className="crm-label">
+                Notes <span className="text-rose-500">*</span>
               </label>
               <textarea
+                id={`ev-desc-${ev.id}`}
                 rows={2}
                 required
                 value={editDescription}
@@ -1087,13 +1173,15 @@ export const DashboardPage: React.FC = () => {
                   setEditDescription(e.target.value);
                   if (editError) setEditError('');
                 }}
-                placeholder="Write a clear note explaining what was done, postponed, or discussed..."
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none resize-none"
+                placeholder="Update summary..."
+                className="crm-textarea"
               />
             </div>
 
             {editError && (
-              <div className="text-xs font-semibold text-rose-600">{editError}</div>
+              <div role="alert" className="text-xs font-medium text-rose-600">
+                {editError}
+              </div>
             )}
 
             <div className="flex items-center justify-end gap-2">
@@ -1104,21 +1192,21 @@ export const DashboardPage: React.FC = () => {
                   setEditError('');
                 }}
                 disabled={savingEvent}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                className="crm-btn-secondary h-8"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEvent}
-                className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                className="crm-btn-primary h-8"
               >
                 {savingEvent ? (
                   <span>Saving...</span>
                 ) : (
                   <>
-                    <Check weight="bold" size={13} />
-                    <span>Save Status</span>
+                    <Check aria-hidden="true" weight="bold" size={12} />
+                    <span>Save</span>
                   </>
                 )}
               </button>

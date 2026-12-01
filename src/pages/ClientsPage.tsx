@@ -1,19 +1,17 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  Users,
   Plus,
   MagnifyingGlass,
-  Phone,
-  EnvelopeSimple,
-  Buildings,
-  ShieldCheck,
-  Funnel,
-  CheckCircle,
   LockKey,
+  X,
+  ArrowUpRight,
+  DotsThree,
 } from '@phosphor-icons/react';
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { PERMISSIONS, hasPermission, resolvePermissions } from '../lib/rbac';
 import { Client, Deal, Profile, LEAD_SOURCES, UserRole } from '../types/crm';
 import { CreateClientModal } from '../components/clients/CreateClientModal';
 import { ClientDrawer } from '../components/clients/ClientDrawer';
@@ -21,22 +19,27 @@ import { ClientDrawer } from '../components/clients/ClientDrawer';
 export const ClientsPage: React.FC = () => {
   const { user, profile } = useAuth();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [clients, setClients] = useState<Client[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Filters
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState<string>('all');
-  const [selectedOwnerId, setSelectedOwnerId] = useState<string>('all');
+  const [selectedOwnerId, setSelectedOwnerId] = useState<string>(() =>
+    searchParams.get('owner') === 'mine' && user?.id ? user.id : 'all'
+  );
 
-  // Modals
   const [isCreateClientOpen, setIsCreateClientOpen] = useState(false);
   const [selectedClientForDrawer, setSelectedClientForDrawer] = useState<Client | null>(null);
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = profile?.role === UserRole.ADMIN;
+  const canViewSalesDashboard =
+    isAdmin || hasPermission(resolvePermissions(profile), PERMISSIONS.LEAD_MANAGE, 'any');
 
   const loadData = async () => {
     try {
@@ -50,7 +53,7 @@ export const ClientsPage: React.FC = () => {
       setDeals(allDeals);
       setProfiles(allProfiles);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to load client directory';
+      const message = err instanceof Error ? err.message : 'Failed to load clients';
       showToast(message, 'error');
     } finally {
       setLoading(false);
@@ -58,18 +61,35 @@ export const ClientsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
+    setSelectedOwnerId(searchParams.get('owner') === 'mine' && user?.id ? user.id : 'all');
+  }, [searchParams, user?.id]);
 
+  useEffect(() => {
+    loadData();
     const handleUpdate = () => loadData();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
+  }, [user?.id]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setShowActionsMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowActionsMenu(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
   }, []);
 
-  const profileMap = useMemo(() => {
-    return new Map(profiles.map((p) => [p.id, p]));
-  }, [profiles]);
+  const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
 
-  // Count deals per client
   const dealCountByClient = useMemo(() => {
     const map = new Map<string, number>();
     deals.forEach((d) => {
@@ -80,6 +100,21 @@ export const ClientsPage: React.FC = () => {
     });
     return map;
   }, [deals]);
+
+  const myClientsCount = useMemo(
+    () => clients.filter((c) => (c.ownerId ?? c.owner_id) === user?.id).length,
+    [clients, user?.id]
+  );
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 || selectedSource !== 'all' || selectedOwnerId !== 'all';
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setSelectedSource('all');
+    setSelectedOwnerId('all');
+    setSearchParams({});
+  };
 
   const filteredClients = useMemo(() => {
     return clients.filter((client) => {
@@ -96,11 +131,12 @@ export const ClientsPage: React.FC = () => {
         const clientCompany = client.company || client.company_name || '';
         const clientPhone = client.phone || '';
         const clientEmail = client.email || '';
-        const matchesName = clientName.toLowerCase().includes(q);
-        const matchesCompany = clientCompany.toLowerCase().includes(q);
-        const matchesPhone = clientPhone.includes(q);
-        const matchesEmail = clientEmail.toLowerCase().includes(q);
-        if (!matchesName && !matchesCompany && !matchesPhone && !matchesEmail) {
+        if (
+          !clientName.toLowerCase().includes(q) &&
+          !clientCompany.toLowerCase().includes(q) &&
+          !clientPhone.includes(q) &&
+          !clientEmail.toLowerCase().includes(q)
+        ) {
           return false;
         }
       }
@@ -108,47 +144,114 @@ export const ClientsPage: React.FC = () => {
     });
   }, [clients, selectedSource, selectedOwnerId, searchQuery]);
 
-  return (
-    <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
-      {/* Top Banner: Metrics & Controls */}
-      <div className="border-b border-slate-200 bg-white px-6 py-4 shadow-2xs">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <p className="caption-5 text-slate-600">
-            All onboarded clients and their sales history (contact details are private to the onboarding sales person)
-          </p>
+  const handleDownloadContacts = async () => {
+    try {
+      await crmStore.exportContactList(user?.id);
+    } catch {
+      showToast(
+        'Contact list downloads are disabled to protect client privacy.',
+        'error'
+      );
+    }
+  };
 
-          <div className="flex items-center gap-6 divide-x divide-slate-100">
-            <div className="text-right">
-              <span className="caption-5 text-slate-700 uppercase tracking-wider">Onboarded Clients</span>
-              <div className="font-mono text-base font-bold text-slate-900">{clients.length}</div>
+  return (
+    <div className="crm-page">
+      {/* KPI Row */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedOwnerId('all');
+            setSearchParams({});
+          }}
+          className={`crm-kpi-card ${selectedOwnerId === 'all' ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">All Clients</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className="crm-kpi-value">{clients.length}</span>
+            <span className="text-xs font-medium text-blue-600">View all</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (user?.id && selectedOwnerId === user.id) {
+              setSelectedOwnerId('all');
+              setSearchParams({});
+            } else if (user?.id) {
+              setSelectedOwnerId(user.id);
+              setSearchParams({ owner: 'mine' });
+            }
+          }}
+          className={`crm-kpi-card ${user?.id && selectedOwnerId === user.id ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">My Clients</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className="crm-kpi-value">{myClientsCount}</span>
+            <span className="text-xs font-medium text-slate-500">
+              {user?.id && selectedOwnerId === user.id ? 'Filtered' : 'Filter'}
+            </span>
+          </div>
+        </button>
+
+        {canViewSalesDashboard ? (
+          <Link to="/dashboard" className="crm-kpi-card group">
+            <span className="crm-kpi-label">Linked Deals</span>
+            <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+              <span className="crm-kpi-value">{deals.length}</span>
+              <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600">
+                Dashboard <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+              </span>
             </div>
-            <div className="pl-6 text-right">
-              <span className="caption-5 text-slate-700 uppercase tracking-wider">Total Deals</span>
-              <div className="font-mono text-base font-bold text-blue-600">{deals.length}</div>
+          </Link>
+        ) : (
+          <div className="crm-kpi-card">
+            <span className="crm-kpi-label">Linked Deals</span>
+            <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+              <span className="crm-kpi-value">{deals.length}</span>
+              <span className="text-xs text-slate-500">Active pipeline</span>
             </div>
           </div>
-        </div>
+        )}
+      </div>
 
-        {/* Action & Filter Toolbar */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-          <div className="flex items-center gap-2 flex-1 max-w-xl">
-            {/* Search */}
-            <div className="relative flex-1">
-              <MagnifyingGlass weight="bold" className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+      {/* Toolbar & Clients Table */}
+      <div className="crm-card overflow-visible">
+        <div className="crm-toolbar">
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-60">
+              <MagnifyingGlass
+                aria-hidden="true"
+                weight="bold"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400"
+              />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by client name or company..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
+                aria-label="Search clients"
+                placeholder="Search client or company..."
+                className="crm-input w-full pl-8 pr-8"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X weight="bold" className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
 
-            {/* Lead Source Filter */}
             <select
               value={selectedSource}
               onChange={(e) => setSelectedSource(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
+              aria-label="Filter by source"
+              className="crm-select"
             >
               <option value="all">All Sources</option>
               {LEAD_SOURCES.map((source) => (
@@ -158,150 +261,215 @@ export const ClientsPage: React.FC = () => {
               ))}
             </select>
 
-            {/* Owner Filter */}
-            <select
-              value={selectedOwnerId}
-              onChange={(e) => setSelectedOwnerId(e.target.value)}
-              className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
-            >
-              <option value="all">All Sales Persons</option>
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.fullName} {p.id === user?.id ? '(You)' : ''}
-                </option>
-              ))}
-            </select>
+            {(isAdmin || profile?.role === UserRole.ACCOUNTS || profile?.role === UserRole.FINANCE) && (
+              <select
+                value={selectedOwnerId}
+                onChange={(e) => setSelectedOwnerId(e.target.value)}
+                aria-label="Filter by owner"
+                className="crm-select"
+              >
+                <option value="all">All Owners</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.fullName || p.full_name} {p.id === user?.id ? '(You)' : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {hasActiveFilters && (
+              <button type="button" onClick={clearFilters} className="crm-btn-ghost">
+                Reset
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                try {
-                  await crmStore.exportContactList(user?.id);
-                } catch {
-                  showToast(
-                    'Download Denied: Downloading the contact list is strictly not allowed to protect client privacy.',
-                    'error'
-                  );
-                }
-              }}
-              className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/60 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100/70 transition-colors"
-              title="Downloading client contact lists is strictly restricted"
-            >
-              <LockKey weight="bold" size={14} />
-              <span>Download Contact List</span>
-            </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {isAdmin && (
+              <div ref={actionsMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowActionsMenu((prev) => !prev)}
+                  aria-label="More client actions"
+                  aria-expanded={showActionsMenu}
+                  aria-haspopup="menu"
+                  className="crm-btn-secondary px-2.5"
+                >
+                  <DotsThree aria-hidden="true" weight="bold" size={18} />
+                </button>
+
+                {showActionsMenu && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-1.5 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-lg z-30"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowActionsMenu(false);
+                        handleDownloadContacts();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50"
+                    >
+                      <LockKey aria-hidden="true" size={14} className="text-slate-400" />
+                      <span>Export Contacts</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
+              type="button"
               onClick={() => setIsCreateClientOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 transition-colors"
+              className="crm-btn-primary"
             >
-              <Plus weight="bold" size={14} />
+              <Plus aria-hidden="true" weight="bold" size={14} />
               <span>Add Client</span>
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Table Container */}
-      <div className="flex-1 overflow-y-auto p-6">
-        <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
-          {loading ? (
-            <div className="p-12 text-center text-xs text-slate-500">Loading client directory...</div>
-          ) : filteredClients.length === 0 ? (
-            <div className="p-12 text-center text-xs text-slate-700">
-              No clients match the selected search or filter criteria.
-            </div>
-          ) : (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase text-slate-700">
+        {loading ? (
+          <div className="p-4 space-y-2.5">
+            <div className="h-10 crm-skeleton" />
+            <div className="h-10 crm-skeleton" />
+            <div className="h-10 crm-skeleton" />
+            <div className="h-10 crm-skeleton" />
+          </div>
+        ) : filteredClients.length === 0 ? (
+          <div className="crm-empty">
+            <h3 className="text-sm font-semibold text-slate-900">No clients found</h3>
+            <p className="mt-1 max-w-xs text-xs text-slate-500">
+              {hasActiveFilters
+                ? 'No clients match your current filters.'
+                : 'Add a client or convert an open lead to start tracking deals.'}
+            </p>
+            {hasActiveFilters ? (
+              <button type="button" onClick={clearFilters} className="crm-btn-secondary mt-3">
+                Clear filters
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsCreateClientOpen(true)}
+                className="crm-btn-primary mt-3"
+              >
+                <Plus aria-hidden="true" weight="bold" size={13} />
+                <span>Add Client</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="crm-table">
+              <thead>
                 <tr>
-                  <th className="px-4 py-3">Client &amp; Company</th>
-                  <th className="px-4 py-3">Phone Number</th>
-                  <th className="px-4 py-3">Email Address</th>
-                  <th className="px-4 py-3">How They Found Us</th>
-                  <th className="px-4 py-3">Onboarded By</th>
-                  <th className="px-4 py-3">Deals</th>
-                  <th className="px-4 py-3">Last Contacted</th>
+                  <th>Client &amp; Company</th>
+                  <th>Phone</th>
+                  <th>Email</th>
+                  <th>Source</th>
+                  <th>Owner</th>
+                  <th className="text-right">Deals</th>
+                  <th className="text-right">Last Contacted</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {filteredClients.map((client) => {
                   const clientOwnerId = client.ownerId ?? client.owner_id ?? '';
                   const owner = profileMap.get(clientOwnerId);
-                  const ownerFirstName = (owner?.fullName || owner?.full_name || 'Team').split(' ')[0];
+                  const ownerName = owner?.fullName || owner?.full_name || 'Assigned';
+                  const ownerFirstName = ownerName.split(' ')[0];
                   const dealCount = dealCountByClient.get(client.id) || 0;
                   const isHiddenContact = Boolean(
-                    client.is_contact_hidden || (!isAdmin && clientOwnerId && clientOwnerId !== user?.id)
+                    client.is_contact_hidden ||
+                      (!isAdmin && clientOwnerId && clientOwnerId !== user?.id)
                   );
+                  const lastContact = client.lastContactedAt || client.last_contacted_at;
 
                   return (
                     <tr
                       key={client.id}
                       onClick={() => setSelectedClientForDrawer(client)}
-                      className="hover:bg-blue-50/40 cursor-pointer transition-colors"
+                      className="cursor-pointer"
                     >
-                      <td className="px-4 py-3.5">
-                        <div className="font-bold text-slate-900">{client.name || client.contact_name || 'Unnamed Client'}</div>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedClientForDrawer(client);
+                          }}
+                          className="text-left font-semibold text-slate-900 hover:text-blue-600 focus:outline-none"
+                        >
+                          {client.name || client.contact_name || 'Unnamed Client'}
+                        </button>
                         {(client.company || client.company_name) && (
-                          <div className="text-[11px] text-slate-700 flex items-center gap-1 mt-0.5">
-                            <Buildings weight="duotone" size={12} className="text-slate-400" />
-                            <span>{client.company || client.company_name}</span>
+                          <div className="mt-0.5 truncate max-w-[230px] text-xs text-slate-500">
+                            {client.company || client.company_name}
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3.5 font-mono font-medium text-slate-800">
+
+                      <td>
                         {isHiddenContact ? (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-sans text-[11px] font-medium text-slate-500">
-                            <LockKey weight="fill" size={12} className="text-slate-400" />
-                            Private ({ownerFirstName})
+                          <span className="crm-badge crm-badge-neutral">
+                            <LockKey aria-hidden="true" weight="fill" size={11} className="text-slate-400" />
+                            <span>Private ({ownerFirstName})</span>
                           </span>
                         ) : (
-                          client.phone
+                          <span className="font-mono font-medium tabular-nums text-slate-800">
+                            {client.phone || '—'}
+                          </span>
                         )}
                       </td>
-                      <td className="px-4 py-3.5 text-slate-600">
+
+                      <td>
                         {isHiddenContact ? (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
-                            <LockKey weight="fill" size={12} className="text-slate-400" />
-                            Private ({ownerFirstName})
+                          <span className="crm-badge crm-badge-neutral">
+                            <LockKey aria-hidden="true" weight="fill" size={11} className="text-slate-400" />
+                            <span>Private ({ownerFirstName})</span>
                           </span>
                         ) : (
-                          client.email || <span className="text-slate-400">Not provided</span>
+                          <span className="block truncate max-w-[190px] text-slate-600">
+                            {client.email || <span className="text-slate-400">—</span>}
+                          </span>
                         )}
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 capitalize">
+
+                      <td>
+                        <span className="crm-badge crm-badge-neutral capitalize">
                           {(client.leadSource || client.source || 'Direct').replace('_', ' ')}
                         </span>
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span className="inline-flex items-center gap-1.5 text-slate-700">
-                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-slate-800 text-[10px] text-white">
-                            {owner?.fullName?.slice(0, 1) || owner?.full_name?.slice(0, 1) || 'U'}
-                          </span>
-                          <span className="font-medium text-slate-900">{owner?.fullName || owner?.full_name || 'Assigned'}</span>
-                        </span>
+
+                      <td className="font-medium text-slate-700 whitespace-nowrap">
+                        {ownerName}
                       </td>
-                      <td className="px-4 py-3.5">
-                        <span className="font-mono font-bold text-blue-600">{dealCount} deals</span>
+
+                      <td className="text-right font-mono font-semibold tabular-nums text-blue-600">
+                        {dealCount}
                       </td>
-                      <td className="px-4 py-3.5 font-mono text-slate-500">
-                        {(client.lastContactedAt || client.last_contacted_at)
-                          ? new Date(client.lastContactedAt || client.last_contacted_at || '').toLocaleDateString()
-                          : 'Not contacted'}
+
+                      <td className="text-right tabular-nums text-slate-500 whitespace-nowrap">
+                        {lastContact
+                          ? new Date(lastContact).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })
+                          : '—'}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Drawers & Modals */}
       <CreateClientModal
         isOpen={isCreateClientOpen}
         onClose={() => setIsCreateClientOpen(false)}

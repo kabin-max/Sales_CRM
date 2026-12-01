@@ -1,26 +1,42 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  CheckSquare,
-  Clock,
-  Warning,
-  CheckCircle,
   Plus,
-  CalendarBlank,
-  ArrowClockwise,
-  PhoneCall,
-  Buildings,
-  Handshake,
   Check,
+  X,
+  ArrowUpRight,
+  CaretLeft,
+  CaretRight,
 } from '@phosphor-icons/react';
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { Activity, Client, Deal, ActivityType } from '../types/crm';
+import { Activity, ActivityType, Client, Deal } from '../types/crm';
 import { LogActivityModal } from '../components/activities/LogActivityModal';
+import { getKathmanduDateString } from '../lib/formatters';
+import { toBikramSambat } from '../lib/nepalCalendar';
 
 export const TasksPage: React.FC = () => {
   const { user } = useAuth();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const rawFilter = searchParams.get('filter');
+  const activeFilter: 'all' | 'overdue' | 'today' | 'upcoming' | 'completed' =
+    rawFilter === 'overdue' ||
+    rawFilter === 'today' ||
+    rawFilter === 'upcoming' ||
+    rawFilter === 'completed'
+      ? rawFilter
+      : 'all';
+
+  const selectTaskFilter = (next: 'overdue' | 'today' | 'upcoming' | 'completed') => {
+    if (activeFilter === next) {
+      setSearchParams({});
+    } else {
+      setSearchParams({ filter: next });
+    }
+  };
 
   const [activities, setActivities] = useState<Activity[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
@@ -29,9 +45,15 @@ export const TasksPage: React.FC = () => {
 
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
 
-  // Quick Complete Dialog State
   const [completingTask, setCompletingTask] = useState<Activity | null>(null);
   const [outcomeNote, setOutcomeNote] = useState('');
+
+  const todayStr = getKathmanduDateString();
+  const [calendarMonthDate, setCalendarMonthDate] = useState<Date>(() => {
+    const [y, m] = todayStr.split('-').map(Number);
+    return new Date(y, m - 1, 1);
+  });
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
 
   const loadData = async () => {
     try {
@@ -54,18 +76,24 @@ export const TasksPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
-
     const handleUpdate = () => loadData();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
-  }, []);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!completingTask) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCompletingTask(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [completingTask]);
 
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
   const dealMap = useMemo(() => new Map(deals.map((d) => [d.id, d])), [deals]);
 
-  // Group into Overdue, Today, Upcoming, and Completed
   const { overdue, today, upcoming, completed } = useMemo(() => {
-    const todayStr = new Date().toISOString().split('T')[0];
     const overdueList: Activity[] = [];
     const todayList: Activity[] = [];
     const upcomingList: Activity[] = [];
@@ -75,8 +103,8 @@ export const TasksPage: React.FC = () => {
       if (act.isCompleted) {
         completedList.push(act);
       } else {
-        const actDateStr = act.activityDate ? act.activityDate.split('T')[0] : '';
-        if (actDateStr < todayStr) {
+        const actDateStr = (act.due_at || act.activityDate || act.occurred_at || '').slice(0, 10);
+        if (actDateStr && actDateStr < todayStr) {
           overdueList.push(act);
         } else if (actDateStr === todayStr) {
           todayList.push(act);
@@ -90,15 +118,57 @@ export const TasksPage: React.FC = () => {
       overdue: overdueList,
       today: todayList,
       upcoming: upcomingList,
-      completed: completedList.slice(0, 10), // Show latest 10 completed
+      completed: completedList.slice(0, 10),
     };
+  }, [activities, todayStr]);
+
+  const tasksByDate = useMemo(() => {
+    const map = new Map<string, Activity[]>();
+    for (const act of activities) {
+      const dateStr = (act.due_at || act.activityDate || act.occurred_at || '').slice(0, 10);
+      if (!dateStr) continue;
+      const list = map.get(dateStr) || [];
+      list.push(act);
+      map.set(dateStr, list);
+    }
+    return map;
   }, [activities]);
+
+  const miniCalendarCells = useMemo(() => {
+    const year = calendarMonthDate.getFullYear();
+    const month = calendarMonthDate.getMonth();
+    const firstDayOfWeek = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const cells: Array<{ dateStr: string | null; dayNum: number | null }> = [];
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cells.push({ dateStr: null, dayNum: null });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      cells.push({ dateStr, dayNum: d });
+    }
+    return cells;
+  }, [calendarMonthDate]);
+
+  const miniCalendarBs = useMemo(
+    () =>
+      toBikramSambat(
+        new Date(Date.UTC(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth(), 15, 12))
+      ),
+    [calendarMonthDate]
+  );
+
+  const selectedDateTasks = useMemo(
+    () => (selectedCalendarDate ? tasksByDate.get(selectedCalendarDate) || [] : []),
+    [selectedCalendarDate, tasksByDate]
+  );
 
   const handleConfirmComplete = async () => {
     if (!completingTask) return;
     try {
       await crmStore.completeActivity(completingTask.id, outcomeNote);
-      showToast('Task marked as completed', 'success');
+      showToast('Task completed', 'success');
       setCompletingTask(null);
       setOutcomeNote('');
       loadData();
@@ -114,7 +184,7 @@ export const TasksPage: React.FC = () => {
       const currentDate = new Date(actDate);
       currentDate.setDate(currentDate.getDate() + 2);
       await crmStore.rescheduleActivity(act.id, currentDate.toISOString());
-      showToast('Task pushed by +2 days', 'info');
+      showToast('Moved forward by 2 days', 'info');
       loadData();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to reschedule';
@@ -124,248 +194,513 @@ export const TasksPage: React.FC = () => {
 
   const renderTaskItem = (act: Activity, isOverdue: boolean = false) => {
     const client = clientMap.get(act.clientId || act.client_id);
-    const deal = (act.dealId || act.deal_id) ? dealMap.get(act.dealId || act.deal_id || '') : null;
+    const deal =
+      act.dealId || act.deal_id ? dealMap.get(act.dealId || act.deal_id || '') : null;
 
     return (
       <div
         key={act.id}
-        className={`flex items-start justify-between rounded-xl border p-3.5 transition-all ${
-          isOverdue
-            ? 'border-rose-200 bg-rose-50/40 hover:border-rose-300'
-            : 'border-slate-200 bg-white hover:border-slate-300 shadow-2xs'
+        className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors ${
+          isOverdue ? 'bg-rose-50/30 hover:bg-rose-50/50' : 'hover:bg-slate-50/70'
         }`}
       >
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3 min-w-0">
           <button
+            type="button"
+            aria-label={`Mark "${act.title}" as done`}
             onClick={() => {
               if (act.isCompleted) return;
               setCompletingTask(act);
               setOutcomeNote('');
             }}
             disabled={act.isCompleted}
-            className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
               act.isCompleted
-                ? 'border-emerald-500 bg-emerald-500 text-white'
+                ? 'border-emerald-600 bg-emerald-600 text-white'
                 : isOverdue
-                ? 'border-rose-300 hover:bg-rose-100'
-                : 'border-slate-300 hover:border-blue-500 hover:bg-blue-50'
+                  ? 'border-rose-400 bg-white hover:bg-rose-50'
+                  : 'border-slate-300 bg-white hover:border-blue-500'
             }`}
           >
-            {act.isCompleted && <Check weight="bold" size={12} />}
+            {act.isCompleted && <Check aria-hidden="true" weight="bold" size={11} />}
           </button>
 
-          <div>
-            <div className={`text-xs font-bold ${act.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+          <div className="min-w-0">
+            <div
+              className={`text-xs font-semibold ${
+                act.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
+              }`}
+            >
               {act.title}
             </div>
 
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-              <span className="flex items-center gap-1 font-medium text-slate-700">
-                <Buildings weight="duotone" size={12} />
-                <span>{client?.name || client?.contact_name || 'Client'}</span>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+              <span className="font-medium text-slate-700">
+                {client?.name || client?.contact_name || 'Client'}
               </span>
-
               {deal && (
                 <>
-                  <span>•</span>
-                  <span className="flex items-center gap-1 text-blue-600">
-                    <Handshake weight="duotone" size={12} />
-                    <span>{deal.title}</span>
-                  </span>
+                  <span>·</span>
+                  <span className="truncate max-w-[180px]">{deal.title}</span>
                 </>
               )}
-
-              <span>•</span>
-              <span className={`font-mono ${isOverdue ? 'font-bold text-rose-600' : 'text-slate-600'}`}>
-                {new Date(act.activityDate || act.occurred_at || new Date().toISOString()).toLocaleDateString()}
+              <span>·</span>
+              <span
+                className={`tabular-nums ${
+                  isOverdue ? 'font-semibold text-rose-600' : 'text-slate-400'
+                }`}
+              >
+                {new Date(
+                  act.activityDate || act.occurred_at || new Date().toISOString()
+                ).toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                })}
               </span>
             </div>
 
             {act.description && (
-              <p className="mt-1.5 text-xs text-slate-600 leading-relaxed bg-white/70 p-1.5 rounded border border-slate-100">
-                {act.description}
-              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">{act.description}</p>
             )}
           </div>
         </div>
 
         {!act.isCompleted && (
-          <div className="flex items-center gap-1.5 shrink-0 ml-3">
-            <button
-              onClick={() => handlePostpone(act)}
-              className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
-              title="Postpone by 2 days"
-            >
-              <ArrowClockwise weight="bold" size={12} />
-              <span>+2 Days</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => handlePostpone(act)}
+            className="crm-btn-secondary h-7 px-2 text-[11px] shrink-0"
+            title="Postpone by 2 days"
+          >
+            +2d
+          </button>
         )}
       </div>
     );
   };
 
   return (
-    <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
-      {/* Top Banner */}
-      <div className="border-b border-slate-200 bg-white px-6 py-4 shadow-2xs">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <p className="caption-5 text-slate-600">
-            Never miss a scheduled client follow-up, quotation call, or contract review
-          </p>
+    <div className="crm-page">
+      {/* 1. Summary KPI Row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <button
+          type="button"
+          onClick={() => selectTaskFilter('overdue')}
+          className={`crm-kpi-card ${activeFilter === 'overdue' ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">Overdue</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className={`crm-kpi-value ${overdue.length > 0 ? 'text-rose-600' : 'text-slate-900'}`}>
+              {overdue.length}
+            </span>
+            <span className="text-xs font-medium text-slate-500">
+              {activeFilter === 'overdue' ? 'Filtered' : 'Filter'}
+            </span>
+          </div>
+        </button>
 
-          <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => selectTaskFilter('today')}
+          className={`crm-kpi-card ${activeFilter === 'today' ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">Due Today</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className="crm-kpi-value">{today.length}</span>
+            <span className="text-xs font-medium text-slate-500">
+              {activeFilter === 'today' ? 'Filtered' : 'Filter'}
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectTaskFilter('upcoming')}
+          className={`crm-kpi-card ${activeFilter === 'upcoming' ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">Upcoming</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className="crm-kpi-value">{upcoming.length}</span>
+            <span className="text-xs font-medium text-slate-500">
+              {activeFilter === 'upcoming' ? 'Filtered' : 'Filter'}
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectTaskFilter('completed')}
+          className={`crm-kpi-card ${activeFilter === 'completed' ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">Completed</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className="crm-kpi-value">{completed.length}</span>
+            <span className="text-xs font-medium text-slate-500">
+              {activeFilter === 'completed' ? 'Filtered' : 'Filter'}
+            </span>
+          </div>
+        </button>
+      </div>
+
+      {/* 2. Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {activeFilter !== 'all' && (
             <button
-              onClick={() => setIsLogModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors"
+              type="button"
+              onClick={() => setSearchParams({})}
+              className="crm-badge crm-badge-blue hover:bg-blue-100 transition-colors"
             >
-              <Plus weight="bold" size={14} />
-              <span>Create Task / Follow-up</span>
+              <span className="capitalize">Filter: {activeFilter}</span>
+              <X aria-hidden="true" weight="bold" size={11} />
             </button>
-          </div>
+          )}
+          {selectedCalendarDate && (
+            <button
+              type="button"
+              onClick={() => setSelectedCalendarDate(null)}
+              className="crm-badge crm-badge-blue hover:bg-blue-100 transition-colors"
+            >
+              <span className="tabular-nums">Date: {selectedCalendarDate}</span>
+              <X aria-hidden="true" weight="bold" size={11} />
+            </button>
+          )}
         </div>
 
-        {/* Task Counters */}
-        <div className="mt-4 grid grid-cols-3 gap-4 pt-3 border-t border-slate-100">
-          <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-2.5 text-center">
-            <span className="caption-5 text-rose-700 uppercase tracking-wider font-bold">Overdue Action</span>
-            <div className="font-mono text-lg font-bold text-rose-600 mt-0.5">{overdue.length}</div>
-          </div>
-          <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-2.5 text-center">
-            <span className="caption-5 text-amber-700 uppercase tracking-wider font-bold">Due Today</span>
-            <div className="font-mono text-lg font-bold text-amber-600 mt-0.5">{today.length}</div>
-          </div>
-          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 text-center">
-            <span className="caption-5 text-blue-700 uppercase tracking-wider font-bold">Upcoming</span>
-            <div className="font-mono text-lg font-bold text-blue-600 mt-0.5">{upcoming.length}</div>
-          </div>
+        <button
+          type="button"
+          onClick={() => setIsLogModalOpen(true)}
+          className="crm-btn-primary ml-auto"
+        >
+          <Plus aria-hidden="true" weight="bold" size={14} />
+          <span>Add Follow-up</span>
+        </button>
+      </div>
+
+      {/* 3. Main Layout: Task Lists + Compact Calendar */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_296px] gap-5 items-start">
+        <div className="space-y-4 min-w-0">
+          {loading ? (
+            <div className="crm-card p-4 space-y-2.5">
+              <div className="h-10 crm-skeleton" />
+              <div className="h-10 crm-skeleton" />
+              <div className="h-10 crm-skeleton" />
+            </div>
+          ) : selectedCalendarDate ? (
+            <div className="crm-card overflow-hidden">
+              <div className="crm-section-header">
+                <span className="text-xs font-semibold text-slate-900 tabular-nums">
+                  {selectedCalendarDate} ({selectedDateTasks.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCalendarDate(null)}
+                  className="crm-btn-ghost h-7 px-2"
+                >
+                  Show all dates
+                </button>
+              </div>
+              {selectedDateTasks.length === 0 ? (
+                <div className="crm-empty py-10">
+                  <p className="text-xs text-slate-500">No tasks scheduled for {selectedCalendarDate}.</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {selectedDateTasks.map((act) =>
+                    renderTaskItem(
+                      act,
+                      !act.isCompleted &&
+                        (act.due_at || act.activityDate || '').slice(0, 10) < todayStr
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {(activeFilter === 'overdue' || (activeFilter === 'all' && overdue.length > 0)) && (
+                <div className="crm-card overflow-hidden">
+                  <div className="crm-section-header bg-rose-50/40">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-rose-700">
+                      Overdue ({overdue.length})
+                    </span>
+                  </div>
+                  {overdue.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-400">
+                      No overdue tasks.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {overdue.map((act) => renderTaskItem(act, true))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(activeFilter === 'all' || activeFilter === 'today') && (
+                <div className="crm-card overflow-hidden">
+                  <div className="crm-section-header">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                      Due Today ({today.length})
+                    </span>
+                  </div>
+                  {today.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-400">
+                      No tasks due today.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {today.map((act) => renderTaskItem(act, false))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(activeFilter === 'all' || activeFilter === 'upcoming') && (
+                <div className="crm-card overflow-hidden">
+                  <div className="crm-section-header">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                      Upcoming ({upcoming.length})
+                    </span>
+                  </div>
+                  {upcoming.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-400">
+                      No upcoming tasks scheduled.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {upcoming.map((act) => renderTaskItem(act, false))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(activeFilter === 'completed' || (activeFilter === 'all' && completed.length > 0)) && (
+                <div className="crm-card overflow-hidden">
+                  <div className="crm-section-header">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Completed ({completed.length})
+                    </span>
+                  </div>
+                  {completed.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-400">
+                      No completed tasks yet.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 opacity-80">
+                      {completed.map((act) => renderTaskItem(act, false))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      </div>
 
-      {/* Main Task List Content */}
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
-        {loading ? (
-          <div className="p-12 text-center text-xs text-slate-500">Loading scheduled tasks...</div>
-        ) : (
-          <>
-            {/* Overdue Section */}
-            {overdue.length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 mb-3">
-                  <Warning weight="fill" className="h-4 w-4 text-rose-600" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-rose-800">
-                    Overdue Actions ({overdue.length})
-                  </h3>
-                </div>
-                <div className="space-y-2">
-                  {overdue.map((act) => renderTaskItem(act, true))}
-                </div>
-              </div>
-            )}
-
-            {/* Today Section */}
+        {/* Right: Compact Date Filter Calendar */}
+        <aside className="crm-card p-4 space-y-3 xl:sticky xl:top-20" aria-label="Task calendar">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
             <div>
-              <div className="flex items-center gap-2 mb-3">
-                <Clock weight="fill" className="h-4 w-4 text-amber-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                  Due Today ({today.length})
-                </h3>
-              </div>
-              <div className="space-y-2">
-                {today.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-700">
-                    No tasks due today. You are all caught up!
-                  </div>
-                ) : (
-                  today.map((act) => renderTaskItem(act, false))
-                )}
-              </div>
+              <h2 className="text-xs font-semibold text-slate-900">Calendar</h2>
+              <p className="text-[11px] tabular-nums text-slate-400">
+                {miniCalendarBs.year} {miniCalendarBs.monthNameEn} BS
+              </p>
             </div>
+            <Link
+              to="/dashboard#schedule-calendar"
+              className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600 hover:text-blue-700"
+            >
+              Full view <ArrowUpRight aria-hidden="true" weight="bold" size={11} />
+            </Link>
+          </div>
 
-            {/* Upcoming Section */}
-            <div>
-              <div className="flex items-center gap-2 mb-3">
-                <CalendarBlank weight="bold" className="h-4 w-4 text-blue-600" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                  Upcoming Actions ({upcoming.length})
-                </h3>
-              </div>
-              <div className="space-y-2">
-                {upcoming.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-700">
-                    No upcoming tasks scheduled.
-                  </div>
-                ) : (
-                  upcoming.map((act) => renderTaskItem(act, false))
-                )}
-              </div>
-            </div>
-
-            {/* Completed Section */}
-            {completed.length > 0 && (
-              <div className="pt-4 border-t border-slate-200">
-                <div className="flex items-center gap-2 mb-3">
-                  <CheckCircle weight="fill" className="h-4 w-4 text-emerald-600" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Recently Completed ({completed.length})
-                  </h3>
-                </div>
-                <div className="space-y-2 opacity-75">
-                  {completed.map((act) => renderTaskItem(act, false))}
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* Completion Modal */}
-      {completingTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
-            <h3 className="text-base font-bold text-slate-900">Complete Follow-up Task</h3>
-            <p className="caption-5 text-slate-700 mt-0.5">Record key outcome for the client account history</p>
-
-            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-              <span className="font-semibold text-slate-900">{completingTask.title}</span>
-            </div>
-
-            <div className="mt-4">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Outcome Note / Next Steps
-              </label>
-              <textarea
-                rows={3}
-                value={outcomeNote}
-                onChange={(e) => setOutcomeNote(e.target.value)}
-                placeholder="Spoke with client, requested updated quotation by Thursday..."
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none resize-none"
-              />
-            </div>
-
-            <div className="mt-5 flex items-center justify-end gap-3">
+          <div className="flex items-center justify-between gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                setCalendarMonthDate(
+                  new Date(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth() - 1, 1)
+                )
+              }
+              aria-label="Previous month"
+              className="crm-icon-btn h-7 w-7 border border-slate-200"
+            >
+              <CaretLeft weight="bold" size={12} />
+            </button>
+            <span className="text-xs font-semibold text-slate-800">
+              {calendarMonthDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+            </span>
+            <div className="flex items-center gap-1">
               <button
+                type="button"
+                onClick={() => {
+                  const [y, m] = todayStr.split('-').map(Number);
+                  setCalendarMonthDate(new Date(y, m - 1, 1));
+                  setSelectedCalendarDate(todayStr);
+                }}
+                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setCalendarMonthDate(
+                    new Date(calendarMonthDate.getFullYear(), calendarMonthDate.getMonth() + 1, 1)
+                  )
+                }
+                aria-label="Next month"
+                className="crm-icon-btn h-7 w-7 border border-slate-200"
+              >
+                <CaretRight weight="bold" size={12} />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold uppercase text-slate-400">
+            <div>S</div>
+            <div>M</div>
+            <div>T</div>
+            <div>W</div>
+            <div>T</div>
+            <div>F</div>
+            <div className="text-rose-500">S</div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1">
+            {miniCalendarCells.map((cell, idx) => {
+              if (!cell.dateStr || !cell.dayNum) {
+                return <div key={`mini-empty-${idx}`} className="h-8" />;
+              }
+              const dayTasks = tasksByDate.get(cell.dateStr) || [];
+              const isToday = cell.dateStr === todayStr;
+              const isSelected = cell.dateStr === selectedCalendarDate;
+              const hasOverdue =
+                cell.dateStr < todayStr && dayTasks.some((t) => !t.isCompleted);
+              const hasPending = dayTasks.some((t) => !t.isCompleted);
+              const allDone = dayTasks.length > 0 && dayTasks.every((t) => t.isCompleted);
+
+              let cellStyle = 'border-transparent bg-white text-slate-700 hover:bg-slate-100';
+              if (isSelected) {
+                cellStyle = 'border-blue-600 bg-blue-600 text-white font-semibold';
+              } else if (hasOverdue) {
+                cellStyle = 'border-rose-200 bg-rose-50 text-rose-700 font-semibold';
+              } else if (hasPending) {
+                cellStyle =
+                  cell.dateStr === todayStr
+                    ? 'border-amber-300 bg-amber-50 text-amber-800 font-semibold'
+                    : 'border-blue-200 bg-blue-50 text-blue-700 font-semibold';
+              } else if (allDone) {
+                cellStyle = 'border-emerald-200 bg-emerald-50 text-emerald-700 font-semibold';
+              }
+
+              return (
+                <button
+                  key={cell.dateStr}
+                  type="button"
+                  aria-label={`Filter tasks on ${cell.dateStr}`}
+                  onClick={() =>
+                    setSelectedCalendarDate((prev) =>
+                      prev === cell.dateStr ? null : cell.dateStr
+                    )
+                  }
+                  className={`relative flex h-8 flex-col items-center justify-center rounded-md border text-[11px] tabular-nums transition-colors ${cellStyle} ${
+                    isToday && !isSelected ? 'ring-1 ring-blue-500 font-bold' : ''
+                  }`}
+                >
+                  <span className="leading-none">{cell.dayNum}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> Overdue
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" /> Today
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-blue-500" /> Planned
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Done
+            </span>
+          </div>
+        </aside>
+      </div>
+
+      {/* Complete Task Modal */}
+      {completingTask && (
+        <div className="crm-modal-backdrop" onClick={() => setCompletingTask(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="complete-task-title"
+            className="crm-modal max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="crm-modal-header">
+              <h3 id="complete-task-title" className="text-sm font-semibold text-slate-900">
+                Complete Follow-up
+              </h3>
+              <button
+                type="button"
                 onClick={() => setCompletingTask(null)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                aria-label="Close modal"
+                className="crm-icon-btn"
+              >
+                <X weight="bold" size={16} />
+              </button>
+            </div>
+
+            <div className="crm-modal-body space-y-3.5">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-900">
+                {completingTask.title}
+              </div>
+
+              <div>
+                <label htmlFor="task-outcome" className="crm-label">
+                  Outcome / Next Steps
+                </label>
+                <textarea
+                  id="task-outcome"
+                  rows={3}
+                  value={outcomeNote}
+                  onChange={(e) => setOutcomeNote(e.target.value)}
+                  placeholder="Spoke with client, sending revised quote by Thursday..."
+                  className="crm-textarea"
+                />
+              </div>
+            </div>
+
+            <div className="crm-modal-footer">
+              <button
+                type="button"
+                onClick={() => setCompletingTask(null)}
+                className="crm-btn-secondary"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleConfirmComplete}
-                className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 shadow-sm"
+                className="crm-btn-primary"
               >
-                <Check weight="bold" size={14} />
-                <span>Mark as Done</span>
+                <Check aria-hidden="true" weight="bold" size={14} />
+                <span>Mark Done</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Quick Create Modal */}
       <LogActivityModal
         isOpen={isLogModalOpen}
         onClose={() => setIsLogModalOpen(false)}
+        defaultType={ActivityType.FOLLOW_UP}
+        defaultDate={selectedCalendarDate || todayStr}
         onLogged={() => {
           setIsLogModalOpen(false);
           loadData();

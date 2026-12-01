@@ -1,23 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import {
-  X,
-  Users,
-  Phone,
-  EnvelopeSimple,
-  Buildings,
-  MapPin,
-  CalendarBlank,
-  Handshake,
-  PhoneCall,
-  Plus,
-  Clock,
-  CheckCircle,
-  LockKey,
-} from '@phosphor-icons/react';
+import { X, Phone, EnvelopeSimple, Plus, LockKey } from '@phosphor-icons/react';
 import { Client, Deal, Activity, Profile, UserRole } from '../../types/crm';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
-import { formatCurrency, formatDurationDays } from '../../lib/formatters';
+import { formatCurrency } from '../../lib/formatters';
 import { LogActivityModal } from '../activities/LogActivityModal';
 import { CreateDealModal } from '../deals/CreateDealModal';
 
@@ -45,212 +31,230 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
       crmStore.getDeals({ clientId: client.id }).then(setDeals);
       crmStore.getActivities({ clientId: client.id }).then(setActivities);
       crmStore.getProfiles().then((profiles) => {
-        const found = profiles.find((p) => p.id === client.ownerId);
+        const found = profiles.find((p) => p.id === (client.ownerId || client.owner_id));
         setOwner(found || null);
       });
     }
   }, [client]);
 
+  useEffect(() => {
+    if (!client || isLogActivityOpen || isCreateDealOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [client, isLogActivityOpen, isCreateDealOpen, onClose]);
+
   if (!client) return null;
 
+  const ownerId = client.ownerId || client.owner_id;
+  const ownerName = owner?.fullName || owner?.full_name || 'Assigned';
+  const isHiddenContact = Boolean(
+    client.is_contact_hidden ||
+      (profile?.role !== UserRole.ADMIN && ownerId && ownerId !== user?.id)
+  );
+
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-slate-900/40 backdrop-blur-2xs animate-in fade-in duration-150">
+    <div
+      className="fixed inset-0 z-50 overflow-hidden bg-slate-900/45"
+      onClick={onClose}
+    >
       <div className="absolute inset-y-0 right-0 flex max-w-full pl-10">
-        <div className="w-screen max-w-xl border-l border-slate-200 bg-white shadow-2xl flex flex-col">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="client-drawer-title"
+          className="w-screen max-w-xl border-l border-slate-200 bg-white shadow-2xl flex flex-col"
+          onClick={(e) => e.stopPropagation()}
+        >
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50/70">
-            <div className="flex items-center gap-3 truncate">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
-                <Users weight="bold" size={24} />
-              </div>
-              <div className="truncate">
-                <h2 className="text-base font-bold text-slate-900 truncate">{client.name}</h2>
-                <div className="text-xs text-slate-600 truncate">
-                  {client.company ? `${client.company} • ` : ''}
-                  Owner: <span className="font-semibold text-slate-800">{owner?.fullName || owner?.full_name || 'Assigned'}</span>
-                </div>
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+            <div className="min-w-0">
+              <h2 id="client-drawer-title" className="text-base font-semibold text-slate-900 truncate">
+                {client.name || client.contact_name}
+              </h2>
+              <div className="mt-0.5 text-xs text-slate-500 truncate">
+                {(client.company || client.company_name) ? `${client.company || client.company_name} · ` : ''}
+                Owner: <span className="font-medium text-slate-700">{ownerName}</span>
               </div>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
+              aria-label="Close client details"
+              className="crm-icon-btn"
             >
-              <X weight="bold" size={18} />
+              <X weight="bold" size={16} />
             </button>
           </div>
 
-          {/* Quick Contact & Action Bar */}
-          {(() => {
-            const ownerId = client.ownerId || client.owner_id;
-            const isHiddenContact = Boolean(
-              client.is_contact_hidden ||
-                (profile?.role !== UserRole.ADMIN && ownerId && ownerId !== user?.id)
-            );
-
-            return (
-              <div className="border-b border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-2">
-                {isHiddenContact ? (
-                  <div className="flex items-center gap-1.5 rounded-lg border border-amber-200/80 bg-amber-50/80 px-3 py-1.5 text-xs font-medium text-amber-900">
-                    <LockKey weight="fill" size={14} className="text-amber-600 shrink-0" />
-                    <span>
-                      Phone number and email are private to{' '}
-                      <strong>{owner?.fullName || owner?.full_name || 'the onboarding sales person'}</strong>
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-4 text-xs">
-                    <a
-                      href={`tel:${client.phone}`}
-                      className="flex items-center gap-1.5 font-mono font-medium text-blue-600 hover:underline"
-                    >
-                      <Phone weight="bold" size={14} />
-                      <span>{client.phone}</span>
-                    </a>
-                    {client.email && (
-                      <a
-                        href={`mailto:${client.email}`}
-                        className="flex items-center gap-1.5 text-slate-600 hover:text-slate-900 truncate max-w-48"
-                      >
-                        <EnvelopeSimple weight="bold" size={14} />
-                        <span className="truncate">{client.email}</span>
-                      </a>
-                    )}
-                  </div>
+          {/* Contact & Actions Bar */}
+          <div className="border-b border-slate-100 bg-slate-50/50 px-5 py-3 flex flex-wrap items-center justify-between gap-2.5">
+            {isHiddenContact ? (
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600">
+                <LockKey aria-hidden="true" weight="fill" size={13} className="text-slate-400 shrink-0" />
+                <span>Contact private to <strong>{ownerName}</strong></span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3.5 text-xs">
+                {client.phone && (
+                  <a
+                    href={`tel:${client.phone}`}
+                    className="inline-flex items-center gap-1.5 font-mono font-medium tabular-nums text-blue-600 hover:underline"
+                  >
+                    <Phone aria-hidden="true" weight="bold" size={13} />
+                    <span>{client.phone}</span>
+                  </a>
                 )}
-
-                {!isHiddenContact && (
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setIsLogActivityOpen(true)}
-                      className="flex items-center gap-1 rounded-xl bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
-                    >
-                      <PhoneCall weight="bold" size={12} />
-                      <span>Log Call</span>
-                    </button>
-                    <button
-                      onClick={() => setIsCreateDealOpen(true)}
-                      className="flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
-                    >
-                      <Plus weight="bold" size={12} />
-                      <span>Add Deal</span>
-                    </button>
-                  </div>
+                {client.email && (
+                  <a
+                    href={`mailto:${client.email}`}
+                    className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 truncate max-w-52"
+                  >
+                    <EnvelopeSimple aria-hidden="true" weight="bold" size={13} />
+                    <span className="truncate">{client.email}</span>
+                  </a>
                 )}
               </div>
-            );
-          })()}
+            )}
 
-          {/* Scrollable 360 View */}
-          <div className="flex-1 overflow-y-auto p-6 space-y-6">
-            {/* Account Details Card */}
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">Account Profile</h4>
+            {!isHiddenContact && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsLogActivityOpen(true)}
+                  className="crm-btn-secondary h-8"
+                >
+                  Log Activity
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsCreateDealOpen(true)}
+                  className="crm-btn-primary h-8"
+                >
+                  <Plus aria-hidden="true" weight="bold" size={13} />
+                  <span>Add Deal</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Scrollable Body */}
+          <div className="flex-1 overflow-y-auto p-5 space-y-5">
+            {/* Account Profile */}
+            <div className="crm-card p-4 space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Account Details
+              </h3>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
-                  <span className="text-slate-700 block text-[11px]">Lead Source</span>
-                  <span className="font-semibold text-slate-900">{client.leadSource || 'Organic'}</span>
-                </div>
-                <div>
-                  <span className="text-slate-700 block text-[11px]">City / Location</span>
-                  <span className="font-semibold text-slate-900">{client.address || 'Kathmandu, Nepal'}</span>
-                </div>
-                <div>
-                  <span className="text-slate-700 block text-[11px]">Last Contacted</span>
-                  <span className="font-semibold text-slate-900">
-                    {client.lastContactedAt ? new Date(client.lastContactedAt).toLocaleDateString() : 'Never'}
+                  <span className="text-[11px] text-slate-500 block">Source</span>
+                  <span className="font-medium text-slate-900 capitalize">
+                    {(client.leadSource || client.source || 'Direct').replace('_', ' ')}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-700 block text-[11px]">Account Created</span>
-                  <span className="font-semibold text-slate-900">
+                  <span className="text-[11px] text-slate-500 block">Location</span>
+                  <span className="font-medium text-slate-900">
+                    {client.address || 'Kathmandu'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[11px] text-slate-500 block">Last Contacted</span>
+                  <span className="font-medium tabular-nums text-slate-900">
+                    {client.lastContactedAt || client.last_contacted_at
+                      ? new Date((client.lastContactedAt || client.last_contacted_at)!).toLocaleDateString()
+                      : 'Never'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[11px] text-slate-500 block">Created</span>
+                  <span className="font-medium tabular-nums text-slate-900">
                     {new Date(client.createdAt || client.created_at).toLocaleDateString()}
                   </span>
                 </div>
               </div>
 
               {client.notes && (
-                <div className="pt-2 border-t border-slate-200/60 text-xs text-slate-700 leading-relaxed">
-                  <span className="font-semibold text-slate-900 block mb-1">Internal Notes:</span>
+                <div className="pt-2.5 border-t border-slate-100 text-xs text-slate-600 leading-relaxed">
+                  <span className="text-[11px] font-medium text-slate-500 block mb-0.5">Notes</span>
                   {client.notes}
                 </div>
               )}
             </div>
 
-            {/* Linked Opportunities (Deals) */}
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                  <Handshake weight="bold" className="text-blue-600" />
-                  <span>Linked Deals ({deals.length})</span>
-                </h4>
+            {/* Linked Deals */}
+            <div className="crm-card overflow-hidden">
+              <div className="crm-section-header">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Deals ({deals.length})
+                </h3>
               </div>
 
-              <div className="space-y-2">
-                {deals.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-700">
-                    No active deals associated with this client.
-                  </div>
-                ) : (
-                  deals.map((deal) => (
+              {deals.length === 0 ? (
+                <div className="p-5 text-center text-xs text-slate-500">
+                  No deals linked to this client yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {deals.map((deal) => (
                     <div
                       key={deal.id}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:border-slate-300 transition-all"
+                      className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
                     >
-                      <div>
-                        <div className="text-xs font-bold text-slate-900">{deal.title}</div>
-                        <div className="text-[11px] text-slate-700 capitalize mt-0.5">
-                          Stage: {deal.stage.replace('_', ' ')}
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 truncate">{deal.title}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500 capitalize">
+                          {deal.stage.replace('_', ' ')}
                         </div>
                       </div>
-                      <div className="font-mono text-xs font-bold text-slate-900">
+                      <div className="font-mono font-semibold tabular-nums text-slate-900 shrink-0">
                         {formatCurrency(deal.value || deal.deal_value || 0, deal.currency)}
                       </div>
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Activity History Timeline */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-3 flex items-center gap-1.5">
-                <Clock weight="bold" className="text-purple-600" />
-                <span>Interaction Timeline ({activities.length})</span>
-              </h4>
+            {/* Activity Timeline */}
+            <div className="crm-card overflow-hidden">
+              <div className="crm-section-header">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Activity ({activities.length})
+                </h3>
+              </div>
 
-              <div className="space-y-2.5">
-                {activities.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-700">
-                    No calls or interactions recorded yet. Click "Log Call" above to record client engagement.
-                  </div>
-                ) : (
-                  activities.map((act) => (
-                    <div
-                      key={act.id}
-                      className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs"
-                    >
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <span className="font-semibold text-slate-900 flex items-center gap-1.5">
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+              {activities.length === 0 ? (
+                <div className="p-5 text-center text-xs text-slate-500">
+                  No calls or interactions logged yet.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {activities.map((act) => (
+                    <div key={act.id} className="px-4 py-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-900 flex items-center gap-1.5 min-w-0">
+                          <span className="crm-badge crm-badge-neutral uppercase text-[10px]">
                             {act.type}
                           </span>
-                          {act.title}
+                          <span className="truncate">{act.title}</span>
                         </span>
-                        <span className="text-[11px] font-mono text-slate-700">
+                        <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
                           {new Date(act.activityDate || act.occurred_at || act.created_at).toLocaleDateString()}
                         </span>
                       </div>
                       {act.description && (
-                        <p className="text-xs text-slate-600 mt-1 leading-relaxed">{act.description}</p>
+                        <p className="mt-1 text-xs text-slate-600 leading-relaxed">{act.description}</p>
                       )}
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Child Modals */}
           <LogActivityModal
             isOpen={isLogActivityOpen}
             onClose={() => setIsLogActivityOpen(false)}

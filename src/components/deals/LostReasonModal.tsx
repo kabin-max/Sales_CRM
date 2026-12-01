@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { X, WarningCircle, CircleNotch, Check } from '@phosphor-icons/react';
+import React, { useState, useEffect } from 'react';
+import { X, CircleNotch } from '@phosphor-icons/react';
 
 interface LostReasonModalProps {
   isOpen: boolean;
@@ -12,9 +12,9 @@ const COMMON_LOST_REASONS = [
   'Budget canceled or postponed',
   'Price too high / competitor discount',
   'Competitor chosen (Local/Offshore)',
-  'Client unresponsive / ghosted',
+  'Client unresponsive',
   'Scope or technical mismatch',
-  'Internal political decision / restructure',
+  'Internal restructure',
 ];
 
 export const LostReasonModal: React.FC<LostReasonModalProps> = ({
@@ -27,111 +27,111 @@ export const LostReasonModal: React.FC<LostReasonModalProps> = ({
   const [customReason, setCustomReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setIsSubmitting(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const finalReason = customReason.trim() ? `${selectedReason}: ${customReason.trim()}` : selectedReason;
+    const finalReason = customReason.trim()
+      ? `${selectedReason}: ${customReason.trim()}`
+      : selectedReason;
     setIsSubmitting(true);
     onConfirm(finalReason);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+    <div className="crm-modal-backdrop" onClick={() => !isSubmitting && onClose()}>
       <div
-        className="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="lost-deal-title"
+        className="crm-modal max-w-md"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
-              <WarningCircle weight="bold" size={20} />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Mark Deal as Lost</h3>
-              <p className="caption-5 text-slate-700">Required reason for pipeline analytics</p>
-            </div>
+        <div className="crm-modal-header">
+          <div>
+            <h3 id="lost-deal-title" className="text-sm font-semibold text-slate-900">
+              Mark Deal as Lost
+            </h3>
+            <p className="text-xs text-slate-500 truncate max-w-xs">{dealTitle}</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+            disabled={isSubmitting}
+            aria-label="Close modal"
+            className="crm-icon-btn"
           >
             <X weight="bold" size={16} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <span className="caption-5 text-slate-700 uppercase tracking-wider">Deal Opportunity:</span>
-            <div className="text-xs font-bold text-slate-900 mt-0.5">{dealTitle}</div>
-          </div>
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="crm-modal-body space-y-3.5">
+            <fieldset>
+              <legend className="crm-label">
+                Reason <span className="text-rose-500">*</span>
+              </legend>
+              <div className="space-y-1.5">
+                {COMMON_LOST_REASONS.map((reason) => (
+                  <label
+                    key={reason}
+                    className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-xs cursor-pointer transition-colors ${
+                      selectedReason === reason
+                        ? 'border-rose-400 bg-rose-50/50 font-medium text-rose-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="lostReason"
+                      value={reason}
+                      checked={selectedReason === reason}
+                      onChange={() => setSelectedReason(reason)}
+                      className="h-4 w-4 text-rose-600 focus:ring-rose-500"
+                    />
+                    <span>{reason}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              Primary Reason for Loss <span className="text-rose-500">*</span>
-            </label>
-            <div className="space-y-1.5">
-              {COMMON_LOST_REASONS.map((reason) => (
-                <label
-                  key={reason}
-                  className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-xs cursor-pointer transition-all ${
-                    selectedReason === reason
-                      ? 'border-rose-400 bg-rose-50/50 font-semibold text-rose-900'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="lostReason"
-                    value={reason}
-                    checked={selectedReason === reason}
-                    onChange={() => setSelectedReason(reason)}
-                    className="text-rose-600 focus:ring-rose-500 h-4 w-4"
-                  />
-                  <span>{reason}</span>
-                </label>
-              ))}
+            <div>
+              <label htmlFor="lost-notes" className="crm-label">Notes</label>
+              <textarea
+                id="lost-notes"
+                rows={2}
+                value={customReason}
+                onChange={(e) => setCustomReason(e.target.value)}
+                placeholder="Optional context..."
+                className="crm-textarea"
+              />
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Additional Details / Learnings
-            </label>
-            <textarea
-              rows={2}
-              value={customReason}
-              onChange={(e) => setCustomReason(e.target.value)}
-              placeholder="e.g. Decided to re-evaluate next fiscal year in Shrawan..."
-              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-500/20 resize-none"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+          <div className="crm-modal-footer">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors"
+              className="crm-btn-secondary"
             >
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-rose-700 transition-colors"
-            >
-              {isSubmitting ? (
-                <>
-                  <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
-                  <span>Recording...</span>
-                </>
-              ) : (
-                <>
-                  <Check weight="bold" size={14} />
-                  <span>Confirm Lost Deal</span>
-                </>
+            <button type="submit" disabled={isSubmitting} className="crm-btn-danger">
+              {isSubmitting && (
+                <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />
               )}
+              <span>{isSubmitting ? 'Saving...' : 'Mark as Lost'}</span>
             </button>
           </div>
         </form>

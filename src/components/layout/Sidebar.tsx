@@ -1,8 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { NavLink } from 'react-router-dom';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
   SquaresFour,
-  Kanban,
   Users,
   CheckSquare,
   ChartBar,
@@ -13,64 +12,160 @@ import {
   FileText,
   UserPlus,
   ClipboardText,
+  Article,
+  Briefcase,
+  Handshake,
+  Receipt,
+  Lifebuoy,
+  ChatCircleText,
+  CalendarCheck,
+  Question,
+  PaperPlaneTilt,
+  Sparkle,
+  X,
+  type IconProps,
 } from '@phosphor-icons/react';
 import { useAuth } from '../../context/AuthContext';
-import { UserRole } from '../../types/crm';
+import {
+  departmentDisplayName,
+  departmentHomePath,
+  getVisibleNavItems,
+  normalizeDepartmentCode,
+  resolvePermissions,
+  type NavItem,
+  type NavSection,
+} from '../../lib/rbac';
 
 interface SidebarProps {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = () => {
+type IconComponent = React.ComponentType<IconProps>;
+
+const NAV_ICON_MAP: Record<string, IconComponent> = {
+  'admin-overview': ShieldCheck,
+  'admin-employees': Users,
+  'admin-permissions': LockKey,
+  'admin-audit': FileText,
+  'sales-dashboard': SquaresFour,
+  'sales-leads': UserPlus,
+  'sales-clients': Users,
+  'sales-tasks': CheckSquare,
+  'sales-daily': ChartBar,
+  'sales-partners': Handshake,
+  'mkt-dashboard': Sparkle,
+  'mkt-blogs': Article,
+  'mkt-careers': Briefcase,
+  'mkt-partners': Handshake,
+  'hr-dashboard': Users,
+  'hr-applications': Briefcase,
+  'hr-leave': CalendarCheck,
+  'fin-dashboard': Receipt,
+  'fin-handoff': ClipboardText,
+  'fin-invoices': Receipt,
+  'fin-aws': FileText,
+  'sup-dashboard': Lifebuoy,
+  'sup-handoff': ClipboardText,
+  'sup-tickets': Lifebuoy,
+  'sup-inquiries': ChatCircleText,
+  'sup-consultations': CalendarCheck,
+  'sup-queries': Question,
+  'common-leave': CalendarCheck,
+  'common-requests': PaperPlaneTilt,
+};
+
+const SECTION_LABELS: Record<NavSection, string> = {
+  admin: 'Management',
+  sales: 'Sales',
+  marketing: 'Marketing',
+  hr: 'Human Resources',
+  finance: 'Finance',
+  support: 'Support',
+  common: 'My Workspace',
+};
+
+const SECTION_ORDER: readonly NavSection[] = [
+  'admin',
+  'sales',
+  'marketing',
+  'hr',
+  'finance',
+  'support',
+  'common',
+];
+
+export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen = false, onCloseMobile }) => {
+  const navigate = useNavigate();
   const { user, profile, impersonatePersona, personaList } = useAuth();
   const [isHovered, setIsHovered] = useState(false);
+  const [isFocusedWithin, setIsFocusedWithin] = useState(false);
   const [showPersonaMenu, setShowPersonaMenu] = useState(false);
   const personaMenuRef = useRef<HTMLDivElement>(null);
 
-  const isAdmin = profile?.role === UserRole.ADMIN;
+  const deptCode = normalizeDepartmentCode(profile?.role);
+  const isAdmin = deptCode === 'admin';
+  const roleLabel = departmentDisplayName(deptCode);
+  const homePath = departmentHomePath(deptCode);
+  const isExpanded = isHovered || isFocusedWithin || mobileOpen;
 
-  // Close persona menu when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (personaMenuRef.current && !personaMenuRef.current.contains(event.target as Node)) {
         setShowPersonaMenu(false);
       }
     };
-    if (showPersonaMenu) {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowPersonaMenu(false);
+        onCloseMobile?.();
+      }
+    };
+    if (showPersonaMenu || mobileOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('keydown', handleKeyDown);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showPersonaMenu]);
+  }, [showPersonaMenu, mobileOpen, onCloseMobile]);
 
-  const navItems = [
-    { name: 'Dashboard', path: '/dashboard', icon: SquaresFour, badge: null },
-    { name: 'Leads', path: '/leads', icon: UserPlus, badge: null },
-    { name: 'Deals', path: '/pipeline', icon: Kanban, badge: null },
-    { name: 'Clients', path: '/clients', icon: Users, badge: null },
-    { name: 'Price Quotes', path: '/quotations', icon: FileText, badge: null },
-    { name: 'Follow-ups & Tasks', path: '/tasks', icon: CheckSquare, badge: null },
-    { name: 'Delivery & Billing', path: '/handoff', icon: ClipboardText, badge: null },
-    { name: 'Daily Report', path: '/daily-progress', icon: ChartBar, badge: null },
-    { name: 'Sales Team & Targets', path: '/admin/team', icon: ShieldCheck, badge: null },
-  ];
+  const groupedSections = useMemo(() => {
+    const granted = resolvePermissions(profile);
+    const items = getVisibleNavItems(granted, { isAdmin });
+    const groups = new Map<NavSection, NavItem[]>();
 
-  const adminItems = [
-    { name: 'History & Backup', path: '/admin/audit-security', icon: LockKey, badge: 'Manager' },
-  ];
+    for (const item of items) {
+      const targetSection: NavSection = isAdmin
+        ? item.section === 'admin'
+          ? 'admin'
+          : 'sales'
+        : item.section !== 'common'
+          ? deptCode
+          : item.section;
+      const list = groups.get(targetSection) || [];
+      list.push(item);
+      groups.set(targetSection, list);
+    }
 
-  const roleLabel =
-    profile?.role === UserRole.ADMIN
-      ? 'Manager (Admin)'
-      : profile?.role === UserRole.OPS
-      ? 'Delivery Team'
-      : profile?.role === UserRole.ACCOUNTS
-      ? 'Accounts & Billing'
-      : 'Sales Person';
+    return SECTION_ORDER.filter((sec) => (groups.get(sec)?.length || 0) > 0).map((sec) => ({
+      section: sec,
+      label: isAdmin
+        ? sec === 'admin'
+          ? 'Management'
+          : 'Department Dashboards'
+        : sec === deptCode
+          ? roleLabel
+          : SECTION_LABELS[sec],
+      items: groups.get(sec)!,
+    }));
+  }, [profile, isAdmin, deptCode, roleLabel]);
 
-  const userInitials = (profile?.fullName || profile?.full_name || 'DU')
+  const displayName = profile?.fullName || profile?.full_name || 'User';
+  const userInitials = displayName
     .split(' ')
     .map((n) => n[0])
     .join('')
@@ -78,268 +173,271 @@ export const Sidebar: React.FC<SidebarProps> = () => {
     .toUpperCase();
 
   return (
-    <aside
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => {
-        setIsHovered(false);
-        setShowPersonaMenu(false);
-      }}
-      className={`fixed left-0 top-0 h-screen flex flex-col py-4 z-50 bg-white border-r border-slate-200 text-slate-600 transition-all duration-300 ease-in-out ${
-        isHovered ? 'w-72 px-4 shadow-2xl shadow-slate-900/10' : 'w-[72px] px-2.5 shadow-sm'
-      }`}
-    >
-      {/* Brand Header */}
-      <NavLink
-        to="/dashboard"
-        className={`flex items-center mb-6 px-1 transition-all duration-300 overflow-hidden cursor-pointer ${
-          isHovered ? 'gap-3 justify-start' : 'justify-center'
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/40 md:hidden"
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => {
+          setIsHovered(false);
+          setShowPersonaMenu(false);
+        }}
+        onFocusCapture={() => setIsFocusedWithin(true)}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setIsFocusedWithin(false);
+            setShowPersonaMenu(false);
+          }
+        }}
+        aria-label="Primary navigation"
+        className={`fixed left-0 top-0 z-40 flex h-dvh flex-col border-r border-slate-200 bg-white py-3 text-slate-600 transition-transform md:transition-[width,padding,box-shadow] duration-150 ease-out ${
+          mobileOpen ? 'translate-x-0 w-64 px-3.5 shadow-xl' : '-translate-x-full md:translate-x-0'
+        } ${
+          !mobileOpen
+            ? isExpanded
+              ? 'md:w-64 md:px-3.5 md:shadow-xl md:shadow-slate-900/10'
+              : 'md:w-[72px] md:px-2.5'
+            : ''
         }`}
       >
-        <img
-          src="/logo.png"
-          alt="Digo Logo"
-          className="w-10 h-10 object-contain shrink-0 transition-transform duration-300 hover:scale-105"
-        />
-        <div
-          className={`flex flex-col whitespace-nowrap transition-all duration-300 ${
-            isHovered
-              ? 'opacity-100 max-w-[200px] translate-x-0'
-              : 'opacity-0 max-w-0 -translate-x-3 pointer-events-none'
-          }`}
-        >
-          <h1 className="text-base font-extrabold text-slate-900 tracking-tight leading-tight">
-            Digo Solution
-          </h1>
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            Sales &amp; Client Portal
-          </p>
-        </div>
-      </NavLink>
-
-      {/* Navigation List */}
-      <nav className="flex-1 flex flex-col gap-1.5 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-        {/* Section Heading */}
-        <div
-          className={`px-2 mb-1 transition-all duration-300 overflow-hidden ${
-            isHovered ? 'opacity-100 max-h-6' : 'opacity-0 max-h-0 pointer-events-none'
-          }`}
-        >
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest whitespace-nowrap">
-            Main Menu
-          </p>
-        </div>
-
-        {navItems.map((item) => (
+        {/* Brand Header */}
+        <div className="mb-4 flex h-10 shrink-0 items-center justify-between px-1">
           <NavLink
-            key={item.path}
-            to={item.path}
-            title={!isHovered ? item.name : undefined}
-            className={({ isActive }) =>
-              `relative flex items-center h-11 transition-all duration-200 rounded-xl group/item ${
-                isHovered ? 'px-3 gap-3.5 justify-start' : 'justify-center px-0'
-              } ${
-                isActive
-                  ? 'bg-blue-600 text-white shadow-md shadow-blue-500/25 font-semibold'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`
-            }
+            to={homePath}
+            onClick={onCloseMobile}
+            className={`flex h-10 items-center overflow-hidden rounded-lg transition-colors duration-150 ${
+              isExpanded ? 'gap-2.5 justify-start' : 'w-full justify-center'
+            }`}
           >
-            {({ isActive }) => (
-              <>
-                <item.icon
-                  weight={isActive ? 'fill' : 'duotone'}
-                  className={`text-[22px] h-[22px] w-[22px] shrink-0 transition-transform duration-200 ${
-                    isActive ? 'scale-105 text-white' : 'group-hover/item:scale-110 text-slate-500 group-hover/item:text-slate-900'
-                  }`}
-                />
-
-                <span
-                  className={`whitespace-nowrap text-sm font-medium transition-all duration-300 ${
-                    isHovered
-                      ? 'opacity-100 max-w-[200px] translate-x-0'
-                      : 'opacity-0 max-w-0 -translate-x-2 pointer-events-none'
-                  }`}
-                >
-                  {item.name}
-                </span>
-
-                {/* Floating tooltip when collapsed and hovered */}
-                {!isHovered && (
-                  <span className="absolute left-full ml-3 px-2.5 py-1 bg-slate-900 text-white text-xs font-medium rounded-lg shadow-xl border border-slate-700 whitespace-nowrap opacity-0 group-hover/item:opacity-100 transition-opacity duration-200 pointer-events-none z-50">
-                    {item.name}
-                  </span>
-                )}
-              </>
-            )}
-          </NavLink>
-        ))}
-
-        {/* Admin Section */}
-        {isAdmin && (
-          <>
+            <img
+              src="/logo.png"
+              alt="Digo Solution"
+              width={32}
+              height={32}
+              className="h-8 w-8 shrink-0 object-contain"
+            />
             <div
-              className={`px-2 mt-4 mb-1 transition-all duration-300 overflow-hidden ${
-                isHovered ? 'opacity-100 max-h-6' : 'opacity-0 max-h-0 pointer-events-none'
+              className={`flex flex-col whitespace-nowrap transition-opacity duration-150 ${
+                isExpanded ? 'opacity-100' : 'opacity-0 w-0 pointer-events-none'
               }`}
             >
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest whitespace-nowrap">
-                Admin Governance
-              </p>
+              <span className="font-display text-sm font-bold tracking-tight text-slate-900 leading-tight">
+                Digo Solution
+              </span>
+              <span className="text-[10px] font-medium text-slate-500">
+                {roleLabel}
+              </span>
             </div>
+          </NavLink>
 
-            {adminItems.map((item) => (
+          {mobileOpen && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close navigation menu"
+              className="crm-icon-btn md:hidden"
+            >
+              <X weight="bold" size={16} />
+            </button>
+          )}
+        </div>
+
+        {/* Department-Aware Navigation List */}
+        <nav className="flex-1 flex flex-col gap-0.5 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+          {groupedSections.map((group, groupIdx) => (
+            <React.Fragment key={group.section}>
+              <div
+                className={`shrink-0 flex items-center px-2.5 overflow-hidden transition-all duration-150 ${
+                  isExpanded
+                    ? `${groupIdx > 0 ? 'mt-3' : ''} mb-1 h-6 opacity-100`
+                    : 'h-0 my-0 opacity-0 pointer-events-none'
+                }`}
+              >
+                <span className="block text-[10px] font-semibold uppercase tracking-wider leading-none text-slate-400 whitespace-nowrap">
+                  {group.label}
+                </span>
+              </div>
+
+              {group.items.map((item) => {
+                const Icon = NAV_ICON_MAP[item.id] || SquaresFour;
+                return (
+                  <NavLink
+                    key={item.id}
+                    to={item.path}
+                    onClick={onCloseMobile}
+                    end={
+                      item.path === '/admin' ||
+                      item.path === '/marketing' ||
+                      item.path === '/hr' ||
+                      item.path === '/finance' ||
+                      item.path === '/support'
+                    }
+                    aria-label={item.label}
+                    className={({ isActive }) =>
+                      `shrink-0 relative flex h-9 items-center rounded-lg transition-colors duration-150 group/item ${
+                        isExpanded ? 'px-2.5 gap-2.5 justify-start' : 'justify-center px-0'
+                      } ${
+                        isActive
+                          ? 'bg-blue-600 text-white font-semibold'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <Icon
+                          aria-hidden="true"
+                          weight={isActive ? 'fill' : 'duotone'}
+                          className={`h-[18px] w-[18px] shrink-0 transition-colors duration-150 ${
+                            isActive ? 'text-white' : 'text-slate-500 group-hover/item:text-slate-900'
+                          }`}
+                        />
+
+                        <span
+                          className={`whitespace-nowrap text-xs transition-opacity duration-150 ${
+                            isExpanded
+                              ? 'opacity-100 truncate'
+                              : 'opacity-0 w-0 overflow-hidden pointer-events-none'
+                          }`}
+                        >
+                          {item.label}
+                        </span>
+
+                        {isExpanded && group.section === 'admin' && (
+                          <span
+                            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              isActive ? 'bg-white/20 text-white' : 'bg-amber-50 text-amber-700'
+                            }`}
+                          >
+                            Admin
+                          </span>
+                        )}
+
+                        {!isExpanded && (
+                          <span className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-xs font-medium text-white opacity-0 shadow-md transition-opacity duration-150 group-hover/item:opacity-100">
+                            {item.label}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </NavLink>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </nav>
+
+        {/* User Profile Link & View-As Switcher Footer */}
+        <div ref={personaMenuRef} className="relative mt-auto shrink-0 border-t border-slate-200 pt-2.5">
+          {isExpanded ? (
+            <div className="flex flex-col gap-2">
+              {!import.meta.env.PROD && (
+                <button
+                  type="button"
+                  onClick={() => setShowPersonaMenu(!showPersonaMenu)}
+                  className="flex h-9 w-full items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors duration-150"
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <UserSwitch aria-hidden="true" weight="bold" className="h-4 w-4 text-blue-600 shrink-0" />
+                    <span className="truncate">View As: {displayName.split(' ')[0]}</span>
+                  </span>
+                  <span className="text-[11px] font-medium text-blue-600">Switch</span>
+                </button>
+              )}
+
               <NavLink
-                key={item.path}
-                to={item.path}
-                title={!isHovered ? item.name : undefined}
+                to="/profile"
+                onClick={onCloseMobile}
+                title={`Open ${displayName}'s profile`}
                 className={({ isActive }) =>
-                  `relative flex items-center h-11 transition-all duration-200 rounded-xl group/item ${
-                    isHovered ? 'px-3 gap-3.5 justify-start' : 'justify-center px-0'
-                  } ${
-                    isActive
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/25 font-semibold'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  `flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 transition-colors duration-150 group/profile ${
+                    isActive ? 'bg-blue-50 ring-1 ring-blue-200' : 'hover:bg-slate-100'
                   }`
                 }
               >
-                {({ isActive }) => (
-                  <>
-                    <item.icon
-                      weight={isActive ? 'fill' : 'duotone'}
-                      className={`text-[22px] h-[22px] w-[22px] shrink-0 transition-transform duration-200 ${
-                        isActive ? 'scale-105 text-white' : 'group-hover/item:scale-110 text-slate-500 group-hover/item:text-slate-900'
-                      }`}
-                    />
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-semibold text-white">
+                  {userInitials}
+                </div>
+                <div className="min-w-0 flex-1 text-left">
+                  <div className="truncate text-xs font-semibold text-slate-900 group-hover/profile:text-blue-600">
+                    {displayName}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500">{roleLabel}</div>
+                </div>
+              </NavLink>
+            </div>
+          ) : (
+            <div className="relative flex justify-center group/user">
+              <NavLink
+                to="/profile"
+                aria-label={`Open profile for ${displayName} (${roleLabel})`}
+                className={({ isActive }) =>
+                  `flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-semibold text-white transition-colors duration-150 ${
+                    isActive ? 'bg-blue-600' : 'bg-slate-900 hover:bg-slate-800'
+                  }`
+                }
+              >
+                {userInitials}
+              </NavLink>
 
-                    <span
-                      className={`whitespace-nowrap text-sm font-medium transition-all duration-300 ${
-                        isHovered
-                          ? 'opacity-100 max-w-[200px] translate-x-0'
-                          : 'opacity-0 max-w-0 -translate-x-2 pointer-events-none'
+              <span className="pointer-events-none absolute left-full ml-2.5 z-50 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-xs font-medium text-white opacity-0 shadow-md transition-opacity duration-150 group-hover/user:opacity-100">
+                {displayName} · {roleLabel}
+              </span>
+            </div>
+          )}
+
+          {showPersonaMenu && !import.meta.env.PROD && (
+            <div
+              aria-label="Switch department view"
+              className={`absolute z-50 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl ${
+                isExpanded ? 'bottom-full mb-2 left-0 right-0' : 'left-full bottom-0 ml-2.5 w-60'
+              }`}
+            >
+              <div className="mb-1 border-b border-slate-100 px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                View As
+              </div>
+              <div className="max-h-72 overflow-y-auto space-y-0.5">
+                {personaList.map((p) => {
+                  const isCurrent = user?.id === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        impersonatePersona(p.id);
+                        setShowPersonaMenu(false);
+                        onCloseMobile?.();
+                        navigate(departmentHomePath(p.role));
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors duration-150 ${
+                        isCurrent
+                          ? 'bg-blue-50 font-semibold text-blue-700'
+                          : 'text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      {item.name}
-                    </span>
-
-                    {isHovered && (
-                      <span className="ml-auto rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                        Admin
-                      </span>
-                    )}
-
-                    {!isHovered && (
-                      <span className="absolute left-full ml-3 px-2.5 py-1 bg-slate-900 text-white text-xs font-medium rounded-lg shadow-xl border border-slate-700 whitespace-nowrap opacity-0 group-hover/item:opacity-100 transition-opacity duration-200 pointer-events-none z-50">
-                        {item.name} (Admin)
-                      </span>
-                    )}
-                  </>
-                )}
-              </NavLink>
-            ))}
-          </>
-        )}
-      </nav>
-
-      {/* User & Persona Switcher Footer */}
-      <div ref={personaMenuRef} className="mt-auto pt-3 border-t border-slate-200 flex flex-col relative">
-        {/* Expanded Persona Switcher */}
-        {isHovered ? (
-          <div className="flex flex-col gap-2">
-            <button
-              onClick={() => setShowPersonaMenu(!showPersonaMenu)}
-              className="w-full flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100/90 px-3 py-2 text-xs font-medium text-slate-700 transition-all duration-150 cursor-pointer"
-              title="Switch Team Member View"
-            >
-              <div className="flex items-center gap-2 truncate">
-                <UserSwitch weight="bold" className="h-4 w-4 text-blue-600 shrink-0" />
-                <span className="truncate">View As: {(profile?.fullName || profile?.full_name || 'User').split(' ')[0]}</span>
-              </div>
-              <span className="text-[10px] font-bold rounded-md bg-white border border-slate-200 px-1.5 py-0.5 text-slate-700 shadow-2xs">
-                Change
-              </span>
-            </button>
-
-            {/* Current User Card */}
-            <div className="flex items-center gap-3 px-1 py-1">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 font-bold text-xs text-white shadow-sm">
-                {userInitials}
-              </div>
-              <div className="flex flex-col truncate">
-                <span className="text-xs font-bold text-slate-900 truncate">
-                  {profile?.fullName || profile?.full_name || 'Active User'}
-                </span>
-                <span className="text-[11px] font-medium text-slate-500 truncate">
-                  {roleLabel}
-                </span>
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* Collapsed User Avatar with Tooltip and Click Switch */
-          <div className="flex justify-center relative group/user">
-            <button
-              onClick={() => setShowPersonaMenu(!showPersonaMenu)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 font-bold text-xs text-white shadow-sm hover:ring-2 hover:ring-blue-500 transition-all cursor-pointer"
-              title={`Active: ${profile?.fullName || 'User'} (${roleLabel})`}
-            >
-              {userInitials}
-            </button>
-
-            <span className="absolute left-full ml-3 px-2.5 py-1.5 bg-slate-900 text-white text-xs font-medium rounded-lg shadow-xl border border-slate-700 whitespace-nowrap opacity-0 group-hover/user:opacity-100 transition-opacity duration-200 pointer-events-none z-50">
-              {profile?.fullName || 'User'} • {roleLabel} (Click to switch)
-            </span>
-          </div>
-        )}
-
-        {/* Persona Switch Menu Popover */}
-        {showPersonaMenu && (
-          <div
-            className={`absolute z-[60] rounded-xl border border-slate-200 bg-white p-2 shadow-2xl ${
-              isHovered
-                ? 'bottom-full mb-2 left-0 right-0'
-                : 'left-full bottom-0 ml-3 w-64'
-            }`}
-          >
-            <div className="px-2 py-1.5 text-xs font-semibold text-slate-700 border-b border-slate-100 mb-1 flex items-center justify-between">
-              <span>Switch Team View</span>
-              <span className="text-[10px] text-slate-400 font-normal">Preview</span>
-            </div>
-            <div className="space-y-1">
-              {personaList.map((p) => {
-                const isCurrent = user?.id === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => {
-                      impersonatePersona(p.id);
-                      setShowPersonaMenu(false);
-                    }}
-                    className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs text-left transition-colors cursor-pointer ${
-                      isCurrent
-                        ? 'bg-blue-50 font-semibold text-blue-700'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="truncate pr-2">
-                      <div className="font-medium text-slate-900">{p.name}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {p.role === UserRole.ADMIN
-                          ? 'Manager (Admin)'
-                          : p.role === UserRole.OPS
-                          ? 'Delivery Team'
-                          : p.role === UserRole.ACCOUNTS
-                          ? 'Accounts & Billing'
-                          : 'Sales Person'}
+                      <div className="min-w-0 pr-2">
+                        <div className="truncate font-medium text-slate-900">{p.name}</div>
+                        <div className="truncate text-[11px] text-slate-500">
+                          {departmentDisplayName(p.role)}
+                        </div>
                       </div>
-                    </div>
-                    {isCurrent && <CheckCircle weight="fill" className="h-4 w-4 text-blue-600 shrink-0" />}
-                  </button>
-                );
-              })}
+                      {isCurrent && (
+                        <CheckCircle aria-hidden="true" weight="fill" className="h-4 w-4 shrink-0 text-blue-600" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
-      </div>
-    </aside>
+          )}
+        </div>
+      </aside>
+    </>
   );
 };

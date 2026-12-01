@@ -1,26 +1,17 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  UserPlus,
   MagnifyingGlass,
   Plus,
   UploadSimple,
-  Phone,
-  EnvelopeSimple,
-  Buildings,
   CheckCircle,
-  Clock,
-  WarningCircle,
-  ArrowRight,
-  Handshake,
-  Tag,
-  Funnel,
-  MapPin,
-  Sparkle,
   WhatsappLogo,
-  ShieldWarning,
   CircleNotch,
   X,
   LockKey,
+  ArrowUpRight,
+  DotsThree,
+  Globe,
 } from '@phosphor-icons/react';
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
@@ -38,34 +29,79 @@ import {
 import { CreateLeadModal } from '../components/leads/CreateLeadModal';
 import { ImportLeadsModal } from '../components/leads/ImportLeadsModal';
 import { WebsiteWebhookModal } from '../components/leads/WebsiteWebhookModal';
-import { SalesPerformanceStrip } from '../components/dashboard/SalesPerformanceStrip';
+
+const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
+  new: 'New',
+  contacted: 'Spoken To',
+  qualified: 'Interested',
+  converted: 'Onboarded',
+  disqualified: 'Not Interested',
+};
+
+const getStatusBadgeMeta = (
+  status: LeadStatus,
+  breached: boolean
+): { label: string; className: string } => {
+  if (status === 'converted') {
+    return { label: 'Onboarded', className: 'crm-badge-emerald' };
+  }
+  if (breached) {
+    return { label: 'Overdue (>24h)', className: 'crm-badge-rose' };
+  }
+  switch (status) {
+    case 'new':
+      return { label: 'Waiting Call', className: 'crm-badge-amber' };
+    case 'contacted':
+      return { label: 'Spoken To', className: 'crm-badge-blue' };
+    case 'qualified':
+      return { label: 'Interested', className: 'crm-badge-blue' };
+    case 'disqualified':
+      return { label: 'Not Interested', className: 'crm-badge-neutral' };
+    default:
+      return { label: status, className: 'crm-badge-neutral' };
+  }
+};
 
 export const LeadsPage: React.FC = () => {
   const { user, profile } = useAuth();
   const { showToast } = useToast();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [leads, setLeads] = useState<Lead[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>(() => {
+    const p = searchParams.get('status');
+    return p === 'new' || p === 'contacted' || p === 'qualified' || p === 'converted' || p === 'disqualified'
+      ? p
+      : 'all';
+  });
+  const [overdueOnly, setOverdueOnly] = useState<boolean>(() => searchParams.get('overdue') === '1');
   const [interestFilter, setInterestFilter] = useState<'all' | LeadInterest>('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | LeadSource>('all');
 
-  // Modals
+  useEffect(() => {
+    const p = searchParams.get('status');
+    const nextStatus: 'all' | LeadStatus =
+      p === 'new' || p === 'contacted' || p === 'qualified' || p === 'converted' || p === 'disqualified'
+        ? p
+        : 'all';
+    setStatusFilter(nextStatus);
+    setOverdueOnly(searchParams.get('overdue') === '1');
+  }, [searchParams]);
+
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isWebhookOpen, setIsWebhookOpen] = useState(false);
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
 
-  // 1-Click Convert Dialog State
   const [leadToConvert, setLeadToConvert] = useState<Lead | null>(null);
   const [convertDealTitle, setConvertDealTitle] = useState('');
   const [convertDealValue, setConvertDealValue] = useState<number>(250000);
   const [converting, setConverting] = useState(false);
-
-  const isAdmin = profile?.role === UserRole.ADMIN;
 
   const loadData = async () => {
     try {
@@ -86,24 +122,40 @@ export const LeadsPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
-
     const handleUpdate = () => loadData();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
-  }, []);
+  }, [user?.id]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setShowActionsMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowActionsMenu(false);
+        if (leadToConvert && !converting) setLeadToConvert(null);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [leadToConvert, converting]);
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
 
-  // SLA Calculation (24h SLA for new leads)
   const is24hSlaBreached = (lead: Lead) => {
     if (lead.status !== 'new') return false;
     const createdTime = new Date(lead.created_at).getTime();
-    const now = Date.now();
-    const hoursElapsed = (now - createdTime) / (1000 * 60 * 60);
+    const hoursElapsed = (Date.now() - createdTime) / (1000 * 60 * 60);
     return hoursElapsed > 24;
   };
 
-  // KPIs
   const kpis = useMemo(() => {
     const total = leads.length;
     const newLeads = leads.filter((l) => l.status === 'new').length;
@@ -113,35 +165,50 @@ export const LeadsPage: React.FC = () => {
     return { total, newLeads, breached, converted, conversionRate };
   }, [leads]);
 
-  // Filtered Leads
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    statusFilter !== 'all' ||
+    overdueOnly ||
+    interestFilter !== 'all' ||
+    sourceFilter !== 'all';
+
+  const clearFilters = () => {
+    setSearchQuery('');
+    setStatusFilter('all');
+    setOverdueOnly(false);
+    setInterestFilter('all');
+    setSourceFilter('all');
+    setSearchParams({});
+  };
+
   const filteredLeads = useMemo(() => {
     return leads.filter((lead) => {
+      if (overdueOnly && !is24hSlaBreached(lead)) return false;
       if (statusFilter !== 'all' && lead.status !== statusFilter) return false;
       if (interestFilter !== 'all' && !lead.interests.includes(interestFilter)) return false;
       if (sourceFilter !== 'all' && lead.source !== sourceFilter) return false;
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const matchesName = lead.name.toLowerCase().includes(q);
-        const matchesCompany = lead.company_name.toLowerCase().includes(q);
-        const matchesPhone = lead.phone.includes(q);
-        const matchesEmail = lead.email.toLowerCase().includes(q);
-        const matchesPan = lead.pan?.toLowerCase().includes(q) || false;
-        const matchesCity = lead.city.toLowerCase().includes(q);
-        return matchesName || matchesCompany || matchesPhone || matchesEmail || matchesPan || matchesCity;
+        return (
+          lead.name.toLowerCase().includes(q) ||
+          lead.company_name.toLowerCase().includes(q) ||
+          lead.phone.includes(q) ||
+          lead.email.toLowerCase().includes(q) ||
+          (lead.pan?.toLowerCase().includes(q) || false) ||
+          lead.city.toLowerCase().includes(q)
+        );
       }
       return true;
     });
-  }, [leads, statusFilter, interestFilter, sourceFilter, searchQuery]);
+  }, [leads, statusFilter, overdueOnly, interestFilter, sourceFilter, searchQuery]);
 
-  // Open Convert Dialog
   const handleOpenConvert = (lead: Lead) => {
     setLeadToConvert(lead);
     setConvertDealTitle(`${lead.company_name} - ${lead.interests[0] || 'Solution Engagement'}`);
     setConvertDealValue(250000);
   };
 
-  // Execute 1-Click Conversion
   const handleExecuteConvert = async () => {
     if (!leadToConvert) return;
     setConverting(true);
@@ -152,10 +219,7 @@ export const LeadsPage: React.FC = () => {
         currency: 'NPR',
       });
 
-      showToast(
-        `Lead converted into Client "${res.client.company_name}" & Deal "${res.deal.title}"!`,
-        'success'
-      );
+      showToast(`Converted "${res.client.company_name}" to client & deal.`, 'success');
       setLeadToConvert(null);
       window.dispatchEvent(new CustomEvent('crm-data-updated'));
       loadData();
@@ -167,11 +231,10 @@ export const LeadsPage: React.FC = () => {
     }
   };
 
-  // Quick Status Update
   const handleUpdateStatus = async (leadId: string, newStatus: LeadStatus) => {
     try {
       await crmStore.updateLead(leadId, { status: newStatus });
-      showToast(`Lead status updated to ${newStatus}`, 'success');
+      showToast(`Status updated to ${LEAD_STATUS_LABELS[newStatus]}`, 'success');
       window.dispatchEvent(new CustomEvent('crm-data-updated'));
       loadData();
     } catch (err: unknown) {
@@ -180,364 +243,432 @@ export const LeadsPage: React.FC = () => {
     }
   };
 
+  const handleDownloadContacts = async () => {
+    try {
+      await crmStore.exportContactList(user?.id);
+    } catch {
+      showToast(
+        'Contact list downloads are disabled to protect client privacy.',
+        'error'
+      );
+    }
+  };
+
   return (
-    <div className="p-6 space-y-6">
-      {/* Top Action Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 border border-blue-200">
-            {leads.length} Total
-          </span>
-          <p className="text-xs text-slate-600">
-            Save customer inquiries from phone calls, website, WhatsApp, and events in seconds.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await crmStore.exportContactList(user?.id);
-              } catch {
-                showToast(
-                  'Download Denied: Downloading the contact list is strictly not allowed to protect client privacy.',
-                  'error'
-                );
-              }
-            }}
-            className="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/60 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100/70 transition-colors"
-            title="Downloading lead contact lists is strictly restricted"
-          >
-            <LockKey weight="bold" className="h-4 w-4" />
-            <span>Download Contact List</span>
-          </button>
-          <button
-            onClick={() => setIsWebhookOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-2 text-xs font-semibold text-indigo-800 shadow-2xs hover:bg-indigo-100 transition-colors"
-            title="Add a sample inquiry from the website contact form"
-          >
-            <Sparkle weight="bold" className="h-4 w-4 text-indigo-600" />
-            <span>Add Website Inquiry</span>
-          </button>
-          <button
-            onClick={() => setIsImportOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 transition-colors"
-          >
-            <UploadSimple weight="bold" className="h-4 w-4 text-slate-500" />
-            <span>Upload List (Excel)</span>
-          </button>
-          <button
-            onClick={() => setIsCreateOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 hover:bg-blue-700 active:bg-blue-800 transition-all"
-          >
-            <Plus weight="bold" className="h-4 w-4" />
-            <span>Add New Lead</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Per-Salesperson Targets & Simulated Earnings */}
-      <SalesPerformanceStrip compact />
-
-      {/* KPI Stats Cards */}
+    <div className="crm-page">
+      {/* KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">Active Leads</span>
-            <UserPlus weight="duotone" className="h-5 w-5 text-blue-600" />
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter('all');
+            setOverdueOnly(false);
+            setSearchParams({});
+          }}
+          className={`crm-kpi-card ${statusFilter === 'all' && !overdueOnly ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">All Leads</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className="crm-kpi-value">{kpis.total}</span>
+            <span className="text-xs font-medium text-blue-600">View all</span>
           </div>
-          <div className="mt-2 text-2xl font-bold text-slate-900">{kpis.total}</div>
-          <div className="mt-1 text-[11px] text-slate-600">Open customer inquiries</div>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
-          <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">Waiting for First Call</span>
-            <Clock weight="duotone" className="h-5 w-5 text-amber-500" />
+        <button
+          type="button"
+          onClick={() => {
+            if (statusFilter === 'new' && !overdueOnly) {
+              setStatusFilter('all');
+              setSearchParams({});
+            } else {
+              setStatusFilter('new');
+              setOverdueOnly(false);
+              setSearchParams({ status: 'new' });
+            }
+          }}
+          className={`crm-kpi-card ${statusFilter === 'new' && !overdueOnly ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">Waiting Call</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className="crm-kpi-value">{kpis.newLeads}</span>
+            <span className="text-xs font-medium text-slate-500">
+              {statusFilter === 'new' && !overdueOnly ? 'Filtered' : 'Filter'}
+            </span>
           </div>
-          <div className="mt-2 text-2xl font-bold text-amber-600">{kpis.newLeads}</div>
-          <div className="mt-1 text-[11px] text-slate-600">Call within 24 hours</div>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-4 shadow-2xs">
-          <div className="flex items-center justify-between text-rose-600">
-            <span className="text-xs font-semibold uppercase tracking-wider text-rose-700">Late Follow-up (&gt;24 hrs)</span>
-            <ShieldWarning weight="fill" className="h-5 w-5 text-rose-600" />
+        <button
+          type="button"
+          onClick={() => {
+            if (overdueOnly) {
+              setOverdueOnly(false);
+              setSearchParams({});
+            } else {
+              setStatusFilter('all');
+              setOverdueOnly(true);
+              setSearchParams({ overdue: '1' });
+            }
+          }}
+          className={`crm-kpi-card ${overdueOnly ? 'crm-kpi-card-active' : ''}`}
+        >
+          <span className="crm-kpi-label">Overdue (&gt;24h)</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span
+              className={`crm-kpi-value ${kpis.breached > 0 ? 'text-rose-600' : 'text-slate-900'}`}
+            >
+              {kpis.breached}
+            </span>
+            <span className="text-xs font-medium text-slate-500">
+              {overdueOnly ? 'Filtered' : 'Filter'}
+            </span>
           </div>
-          <div className="mt-2 text-2xl font-bold text-rose-700">{kpis.breached}</div>
-          <div className="mt-1 text-[11px] text-rose-600">Needs urgent call today</div>
-        </div>
+        </button>
 
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-2xs">
-          <div className="flex items-center justify-between text-emerald-600">
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-700">Onboarded as Client</span>
-            <Handshake weight="duotone" className="h-5 w-5 text-emerald-600" />
+        <Link to="/clients" className="crm-kpi-card group">
+          <span className="crm-kpi-label">Onboarded</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <span className="crm-kpi-value">{kpis.converted}</span>
+            <span className="inline-flex items-center gap-0.5 text-xs font-medium tabular-nums text-emerald-700 group-hover:text-blue-600">
+              {kpis.conversionRate}% <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+            </span>
           </div>
-          <div className="mt-2 text-2xl font-bold text-emerald-800">{kpis.converted} ({kpis.conversionRate}%)</div>
-          <div className="mt-1 text-[11px] text-emerald-700">Moved to active deals</div>
-        </div>
+        </Link>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-white p-3.5 rounded-xl border border-slate-200 shadow-2xs">
-        {/* Search Input */}
-        <div className="relative flex-1 max-w-md">
-          <MagnifyingGlass weight="bold" className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search leads by name, company, phone, email, PAN..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition-all outline-hidden"
-          />
-        </div>
+      {/* Toolbar & Table Card */}
+      <div className="crm-card overflow-visible">
+        <div className="crm-toolbar">
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            <div className="relative w-full sm:w-60">
+              <MagnifyingGlass
+                aria-hidden="true"
+                weight="bold"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400"
+              />
+              <input
+                type="text"
+                aria-label="Search leads"
+                placeholder="Search name, company, or city..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="crm-input w-full pl-8 pr-8"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  aria-label="Clear search"
+                >
+                  <X weight="bold" className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
 
-        {/* Filter Dropdowns */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Status Filter */}
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | LeadStatus)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 outline-hidden"
-          >
-            <option value="all">All Statuses</option>
-            <option value="new">New</option>
-            <option value="contacted">Contacted</option>
-            <option value="qualified">Qualified</option>
-            <option value="converted">Converted</option>
-            <option value="disqualified">Disqualified</option>
-          </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | LeadStatus)}
+              aria-label="Filter by status"
+              className="crm-select"
+            >
+              <option value="all">All Statuses</option>
+              <option value="new">New</option>
+              <option value="contacted">Spoken To</option>
+              <option value="qualified">Interested</option>
+              <option value="converted">Onboarded</option>
+              <option value="disqualified">Not Interested</option>
+            </select>
 
-          {/* Interest Filter */}
-          <select
-            value={interestFilter}
-            onChange={(e) => setInterestFilter(e.target.value as 'all' | LeadInterest)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 outline-hidden"
-          >
-            <option value="all">All Interests</option>
-            {LEAD_INTERESTS.map((int) => (
-              <option key={int} value={int}>
-                {int}
-              </option>
-            ))}
-          </select>
+            <select
+              value={interestFilter}
+              onChange={(e) => setInterestFilter(e.target.value as 'all' | LeadInterest)}
+              aria-label="Filter by service"
+              className="crm-select"
+            >
+              <option value="all">All Services</option>
+              {LEAD_INTERESTS.map((int) => (
+                <option key={int} value={int}>
+                  {int}
+                </option>
+              ))}
+            </select>
 
-          {/* Source Filter */}
-          <select
-            value={sourceFilter}
-            onChange={(e) => setSourceFilter(e.target.value as 'all' | LeadSource)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 outline-hidden"
-          >
-            <option value="all">All Sources</option>
-            {Object.entries(LEAD_SOURCE_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+            <select
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value as 'all' | LeadSource)}
+              aria-label="Filter by source"
+              className="crm-select"
+            >
+              <option value="all">All Sources</option>
+              {Object.entries(LEAD_SOURCE_LABELS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
 
-      {/* Leads Table & Mobile Card View */}
-      {loading ? (
-        <div className="flex h-64 items-center justify-center rounded-xl border border-slate-200 bg-white">
-          <CircleNotch weight="bold" className="h-6 w-6 animate-spin text-blue-600" />
-        </div>
-      ) : filteredLeads.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 mb-3">
-            <UserPlus weight="bold" className="h-6 w-6" />
+            {hasActiveFilters && (
+              <button type="button" onClick={clearFilters} className="crm-btn-ghost">
+                Reset
+              </button>
+            )}
           </div>
-          <h3 className="text-sm font-bold text-slate-900">No leads found</h3>
-          <p className="mt-1 text-xs text-slate-500 max-w-sm">
-            {searchQuery || statusFilter !== 'all' || interestFilter !== 'all'
-              ? 'Try clearing active filters to see all company leads.'
-              : 'Add your first customer inquiry using the Quick Add button above.'}
-          </p>
+
+          {/* Single Primary CTA + Overflow Menu for Secondary Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div ref={actionsMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setShowActionsMenu((prev) => !prev)}
+                aria-label="More lead actions"
+                aria-expanded={showActionsMenu}
+                aria-haspopup="menu"
+                className="crm-btn-secondary px-2.5"
+              >
+                <DotsThree aria-hidden="true" weight="bold" size={18} />
+                <span className="hidden sm:inline">More</span>
+              </button>
+
+              {showActionsMenu && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-48 rounded-xl border border-slate-200 bg-white p-1 shadow-lg z-30"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowActionsMenu(false);
+                      setIsImportOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <UploadSimple aria-hidden="true" size={14} className="text-slate-400" />
+                    <span>Import from Excel</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowActionsMenu(false);
+                      setIsWebhookOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Globe aria-hidden="true" size={14} className="text-slate-400" />
+                    <span>Add Website Inquiry</span>
+                  </button>
+
+                  {profile?.role === UserRole.ADMIN && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowActionsMenu(false);
+                        handleDownloadContacts();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50"
+                    >
+                      <LockKey aria-hidden="true" size={14} className="text-slate-400" />
+                      <span>Export Contacts</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsCreateOpen(true)}
+              className="crm-btn-primary"
+            >
+              <Plus aria-hidden="true" weight="bold" className="h-3.5 w-3.5" />
+              <span>Add Lead</span>
+            </button>
+          </div>
         </div>
-      ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+
+        {/* Table Content */}
+        {loading ? (
+          <div className="p-4 space-y-2.5">
+            <div className="h-10 crm-skeleton" />
+            <div className="h-10 crm-skeleton" />
+            <div className="h-10 crm-skeleton" />
+            <div className="h-10 crm-skeleton" />
+          </div>
+        ) : filteredLeads.length === 0 ? (
+          <div className="crm-empty">
+            <h3 className="text-sm font-semibold text-slate-900">No leads found</h3>
+            <p className="mt-1 max-w-xs text-xs text-slate-500">
+              {hasActiveFilters
+                ? 'No leads match your current filters.'
+                : 'Add a lead to start tracking customer inquiries.'}
+            </p>
+            {hasActiveFilters ? (
+              <button type="button" onClick={clearFilters} className="crm-btn-secondary mt-3">
+                Clear filters
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsCreateOpen(true)}
+                className="crm-btn-primary mt-3"
+              >
+                <Plus aria-hidden="true" weight="bold" size={13} />
+                <span>Add Lead</span>
+              </button>
+            )}
+          </div>
+        ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/75 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
+            <table className="crm-table">
+              <thead>
                 <tr>
-                  <th className="px-4 py-3">Lead &amp; Company</th>
-                  <th className="px-4 py-3">Contact Details</th>
-                  <th className="px-4 py-3">Service Needed &amp; Source</th>
-                  <th className="px-4 py-3">Follow-up Status</th>
-                  <th className="px-4 py-3">Sales Person</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th>Lead &amp; Company</th>
+                  <th>Contact</th>
+                  <th>Services</th>
+                  <th>Status</th>
+                  <th>Owner</th>
+                  <th className="text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
+              <tbody>
                 {filteredLeads.map((lead) => {
                   const breached = is24hSlaBreached(lead);
+                  const statusMeta = getStatusBadgeMeta(lead.status, breached);
                   const owner = profileMap.get(lead.owner_id);
+                  const ownerName = owner?.full_name || 'Unassigned';
                   const ownerFirstName = (owner?.full_name || 'Team').split(' ')[0];
                   const isHiddenContact = Boolean(
                     lead.is_contact_hidden ||
-                      (profile?.role !== UserRole.ADMIN && lead.owner_id && lead.owner_id !== user?.id)
+                      (profile?.role !== UserRole.ADMIN &&
+                        lead.owner_id &&
+                        lead.owner_id !== user?.id)
                   );
                   const canManageLead =
-                    profile?.role === UserRole.ADMIN || !lead.owner_id || lead.owner_id === user?.id;
+                    profile?.role === UserRole.ADMIN ||
+                    !lead.owner_id ||
+                    lead.owner_id === user?.id;
                   const cleanPhone = (lead.phone || '').replace(/[^0-9]/g, '');
 
                   return (
-                    <tr key={lead.id} className="hover:bg-slate-50/70 transition-colors">
-                      {/* Name & Company */}
-                      <td className="px-4 py-3.5">
-                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                          <span>{lead.name}</span>
-                          {lead.pan && (
-                            <span className="text-[10px] rounded bg-slate-100 px-1 py-0.2 font-mono text-slate-600">
-                              PAN {lead.pan}
-                            </span>
-                          )}
+                    <tr key={lead.id}>
+                      <td>
+                        <div className="font-semibold text-slate-900">{lead.name}</div>
+                        <div className="mt-0.5 truncate max-w-[230px] text-xs text-slate-500">
+                          {lead.company_name}
+                          {lead.city ? ` · ${lead.city}` : ''}
                         </div>
-                        <div className="text-slate-500 flex items-center gap-1 mt-0.5">
-                          <Buildings className="h-3.5 w-3.5 text-slate-400" />
-                          <span>{lead.company_name}</span>
-                          <span className="text-slate-300">•</span>
-                          <span className="flex items-center gap-0.5 text-slate-400">
-                            <MapPin className="h-3 w-3" /> {lead.city}
-                          </span>
-                        </div>
-                        {lead.notes && (
-                          <div className="text-[11px] text-slate-600 mt-1 line-clamp-1 italic max-w-xs">
-                            "{lead.notes}"
-                          </div>
-                        )}
                       </td>
 
-                      {/* Contact Channels with cross-rep privacy */}
-                      <td className="px-4 py-3.5">
+                      <td>
                         {isHiddenContact ? (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-500">
-                            <LockKey weight="fill" className="h-3.5 w-3.5 text-slate-400" />
-                            Private ({ownerFirstName})
+                          <span className="crm-badge crm-badge-neutral">
+                            <LockKey aria-hidden="true" weight="fill" className="h-3 w-3 text-slate-400" />
+                            <span>Private ({ownerFirstName})</span>
                           </span>
                         ) : (
-                          <div className="flex flex-col gap-1">
+                          <div className="space-y-0.5">
                             {lead.phone && (
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-1.5">
                                 <a
                                   href={`tel:${lead.phone}`}
-                                  className="font-mono text-slate-700 hover:text-blue-600 flex items-center gap-1 transition-colors"
-                                  title="Click to call"
+                                  className="font-mono font-medium tabular-nums text-slate-800 hover:text-blue-600"
                                 >
-                                  <Phone className="h-3.5 w-3.5 text-blue-600" />
-                                  <span>{lead.phone}</span>
+                                  {lead.phone}
                                 </a>
                                 <a
                                   href={`https://wa.me/${cleanPhone}`}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="text-emerald-600 hover:text-emerald-700 p-0.5 rounded hover:bg-emerald-50"
-                                  title="Chat on WhatsApp"
+                                  aria-label={`Chat with ${lead.name} on WhatsApp`}
+                                  className="text-emerald-600 hover:text-emerald-700"
                                 >
-                                  <WhatsappLogo weight="fill" className="h-4 w-4" />
+                                  <WhatsappLogo aria-hidden="true" weight="fill" className="h-3.5 w-3.5" />
                                 </a>
                               </div>
                             )}
                             {lead.email && (
                               <a
                                 href={`mailto:${lead.email}`}
-                                className="font-mono text-slate-500 hover:text-blue-600 flex items-center gap-1 transition-colors truncate max-w-[180px]"
+                                className="block truncate max-w-[180px] text-[11px] text-slate-500 hover:text-blue-600"
                               >
-                                <EnvelopeSimple className="h-3.5 w-3.5 text-slate-400" />
-                                <span className="truncate">{lead.email}</span>
+                                {lead.email}
                               </a>
                             )}
                           </div>
                         )}
                       </td>
 
-                      {/* Interests & Source */}
-                      <td className="px-4 py-3.5">
-                        <div className="flex flex-wrap gap-1 mb-1">
-                          {lead.interests.map((int) => (
-                            <span
-                              key={int}
-                              className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 border border-blue-200"
-                            >
+                      <td>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {lead.interests.slice(0, 2).map((int) => (
+                            <span key={int} className="crm-badge crm-badge-neutral">
                               {int}
                             </span>
                           ))}
+                          {lead.interests.length > 2 && (
+                            <span className="crm-badge crm-badge-neutral">
+                              +{lead.interests.length - 2}
+                            </span>
+                          )}
                         </div>
-                        <span className="text-[11px] text-slate-500 capitalize">
-                          via {LEAD_SOURCE_LABELS[lead.source] || lead.source}
-                        </span>
+                        <div className="mt-0.5 text-[11px] text-slate-400">
+                          {LEAD_SOURCE_LABELS[lead.source] || lead.source}
+                        </div>
                       </td>
 
-                      {/* Follow-up Status Indicator */}
-                      <td className="px-4 py-3.5">
-                        {lead.status === 'converted' ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                            <CheckCircle weight="fill" className="h-3.5 w-3.5" /> Onboarded
-                          </span>
-                        ) : breached ? (
-                          <div className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 animate-pulse">
-                            <WarningCircle weight="fill" className="h-3.5 w-3.5" /> Late (&gt;24 hrs)
-                          </div>
-                        ) : lead.status === 'new' ? (
-                          <div className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 border border-amber-200">
-                            <Clock weight="fill" className="h-3.5 w-3.5" /> Waiting Call
-                          </div>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 capitalize">
-                            {lead.status}
-                          </span>
-                        )}
-                        <div className="text-[10px] text-slate-600 mt-1">
+                      <td>
+                        <span className={`crm-badge ${statusMeta.className}`}>
+                          {statusMeta.label}
+                        </span>
+                        <div className="mt-0.5 text-[11px] tabular-nums text-slate-400">
                           {new Date(lead.created_at).toLocaleDateString('en-US', {
                             month: 'short',
                             day: 'numeric',
-                            hour: 'numeric',
-                            minute: '2-digit',
                           })}
                         </div>
                       </td>
 
-                      {/* Owner Rep */}
-                      <td className="px-4 py-3.5">
-                        <span className="font-medium text-slate-800">
-                          {owner?.full_name || 'Unassigned'}
-                        </span>
+                      <td className="font-medium text-slate-700 whitespace-nowrap">
+                        {ownerName}
                       </td>
 
-                      {/* Actions */}
-                      <td className="px-4 py-3.5 text-right">
+                      <td className="text-right">
                         {lead.status !== 'converted' ? (
                           canManageLead ? (
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                onClick={() => handleOpenConvert(lead)}
-                                className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-2xs hover:bg-emerald-700 transition-colors"
-                                title="Move this lead to Onboarded Clients and create an active Deal"
-                              >
-                                <Handshake weight="bold" className="h-3.5 w-3.5" />
-                                <span>Make Client</span>
-                              </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               <select
                                 value={lead.status}
-                                onChange={(e) => handleUpdateStatus(lead.id, e.target.value as LeadStatus)}
-                                className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-600 hover:border-slate-300 outline-hidden"
+                                onChange={(e) =>
+                                  handleUpdateStatus(lead.id, e.target.value as LeadStatus)
+                                }
+                                aria-label={`Status for ${lead.name}`}
+                                className="crm-select h-7 px-2 text-[11px]"
                               >
                                 <option value="new">New</option>
                                 <option value="contacted">Spoken To</option>
                                 <option value="qualified">Interested</option>
                                 <option value="disqualified">Not Interested</option>
                               </select>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenConvert(lead)}
+                                className="crm-btn-secondary h-7 px-2.5 text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+                              >
+                                Convert
+                              </button>
                             </div>
                           ) : (
-                            <span className="text-[11px] text-slate-400">
-                              Handled by {ownerFirstName}
+                            <span className="text-xs text-slate-400 whitespace-nowrap">
+                              {ownerFirstName}
                             </span>
                           )
                         ) : (
-                          <span className="text-[11px] text-emerald-700 font-semibold flex items-center justify-end gap-1">
-                            <CheckCircle weight="fill" className="h-4 w-4" /> Onboarded
+                          <span className="inline-flex items-center justify-end gap-1 text-xs font-medium text-emerald-700">
+                            <CheckCircle aria-hidden="true" weight="fill" className="h-3.5 w-3.5" />
+                            <span>Client</span>
                           </span>
                         )}
                       </td>
@@ -547,82 +678,70 @@ export const LeadsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* 1-Click Convert Confirmation Modal */}
+      {/* Convert Lead Modal */}
       {leadToConvert && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
-          <div className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                  <Handshake weight="bold" className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">1-Click Lead Conversion</h3>
-                  <p className="text-xs text-slate-500">Converts to Company, Contact &amp; Deal</p>
-                </div>
+        <div className="crm-modal-backdrop" onClick={() => !converting && setLeadToConvert(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="convert-lead-title"
+            className="crm-modal max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="crm-modal-header">
+              <div>
+                <h3 id="convert-lead-title" className="text-sm font-semibold text-slate-900">
+                  Convert Lead to Client
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {leadToConvert.name} · {leadToConvert.company_name}
+                </p>
               </div>
               <button
+                type="button"
                 onClick={() => setLeadToConvert(null)}
-                className="text-slate-400 hover:text-slate-600 p-1"
+                disabled={converting}
+                aria-label="Close modal"
+                className="crm-icon-btn"
               >
                 <X weight="bold" className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="rounded-xl bg-slate-50 p-3.5 text-xs text-slate-700 space-y-1.5 border border-slate-200">
+            <div className="crm-modal-body space-y-3.5">
               <div>
-                <span className="text-slate-500">Company:</span>{' '}
-                <strong className="text-slate-900">{leadToConvert.company_name}</strong>
-              </div>
-              <div>
-                <span className="text-slate-500">Contact:</span>{' '}
-                <span className="text-slate-900">{leadToConvert.name} ({leadToConvert.phone})</span>
-              </div>
-              <div>
-                <span className="text-slate-500">Selected Interest:</span>{' '}
-                <span className="text-blue-700 font-semibold">{leadToConvert.interests.join(', ')}</span>
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Deal Pipeline Title
-                </label>
+                <label htmlFor="convert-deal-title" className="crm-label">Deal Title</label>
                 <input
+                  id="convert-deal-title"
                   type="text"
                   value={convertDealTitle}
                   onChange={(e) => setConvertDealTitle(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 outline-hidden"
+                  className="crm-input w-full"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Estimated Deal Value (NPR)
-                </label>
+                <label htmlFor="convert-deal-val" className="crm-label">Estimated Value (NPR)</label>
                 <input
+                  id="convert-deal-val"
                   type="number"
                   step="5000"
                   value={convertDealValue}
                   onChange={(e) => setConvertDealValue(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 outline-hidden"
+                  className="crm-input w-full font-mono tabular-nums"
                 />
-                <span className="text-[10px] text-slate-600 mt-1 block">
-                  Will appear in "Contacted" stage on Kanban pipeline
-                </span>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+            <div className="crm-modal-footer">
               <button
                 type="button"
                 onClick={() => setLeadToConvert(null)}
                 disabled={converting}
-                className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="crm-btn-secondary"
               >
                 Cancel
               </button>
@@ -630,40 +749,30 @@ export const LeadsPage: React.FC = () => {
                 type="button"
                 onClick={handleExecuteConvert}
                 disabled={converting}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 transition-colors"
+                className="crm-btn-primary"
               >
-                {converting ? (
-                  <>
-                    <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
-                    <span>Converting...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle weight="bold" className="h-4 w-4" />
-                    <span>Convert Now</span>
-                  </>
+                {converting && (
+                  <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />
                 )}
+                <span>{converting ? 'Converting...' : 'Convert Lead'}</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Quick Lead Capture Modal */}
       <CreateLeadModal
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
         onCreated={loadData}
       />
 
-      {/* Spreadsheet Import Modal */}
       <ImportLeadsModal
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
         onImported={loadData}
       />
 
-      {/* Website Webhook Simulation Modal */}
       <WebsiteWebhookModal
         isOpen={isWebhookOpen}
         onClose={() => setIsWebhookOpen(false)}

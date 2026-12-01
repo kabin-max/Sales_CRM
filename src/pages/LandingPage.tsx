@@ -124,7 +124,7 @@ export const LandingPage: React.FC = () => {
               Sign In
             </Link>
             <Link
-              to="/pipeline"
+              to="/dashboard"
               className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
             >
               <span>Live Pipeline</span>
@@ -157,7 +157,7 @@ export const LandingPage: React.FC = () => {
           {/* Dual CTAs */}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-4">
             <Link
-              to="/pipeline"
+              to="/dashboard"
               className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-semibold text-white shadow-md shadow-blue-500/20 hover:bg-blue-700 transition-all hover:shadow-lg"
             >
               <span>Open Sales Pipeline Demo</span>
@@ -312,7 +312,7 @@ export const LandingPage: React.FC = () => {
               {/* Bottom bar */}
               <div className="border-t border-slate-200 bg-slate-50 px-6 py-3 flex items-center justify-between text-xs text-slate-600">
                 <span>Displaying live seed accounts for Kathmandu enterprise sales</span>
-                <Link to="/pipeline" className="font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1">
+                <Link to="/dashboard" className="font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1">
                   Launch Full Interactive Board &rarr;
                 </Link>
               </div>
@@ -500,7 +500,7 @@ export const LandingPage: React.FC = () => {
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <Link
-              to="/pipeline"
+              to="/dashboard"
               className="w-full sm:w-auto rounded-xl bg-white px-6 py-3.5 text-sm font-semibold text-blue-700 shadow-lg hover:bg-blue-50 transition-colors"
             >
               Open Live Pipeline Board
@@ -524,7 +524,7 @@ export const LandingPage: React.FC = () => {
             <span>&copy; {new Date().getFullYear()} Digo Solutions Pvt. Ltd. Kathmandu, Nepal.</span>
           </div>
           <div className="flex items-center gap-6 text-slate-600">
-            <Link to="/pipeline" className="hover:text-slate-900">Pipeline</Link>
+            <Link to="/dashboard" className="hover:text-slate-900">Dashboard</Link>
             <Link to="/clients" className="hover:text-slate-900">Clients</Link>
             <Link to="/tasks" className="hover:text-slate-900">Tasks</Link>
             <Link to="/daily-progress" className="hover:text-slate-900">Daily Progress</Link>
