@@ -11,7 +11,7 @@ import {
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { normalizeDepartmentCode } from '../lib/rbac';
+import { resolveDepartmentCode } from '../lib/rbac';
 import {
   CalendarEventStatus,
   CalendarScheduleEvent,
@@ -190,7 +190,7 @@ export const DashboardPage: React.FC = () => {
   const { user, profile } = useAuth();
   const { showToast } = useToast();
   const location = useLocation();
-  const isAdmin = normalizeDepartmentCode(profile?.role) === 'admin';
+  const isAdmin = resolveDepartmentCode(profile) === 'admin';
 
   const [clients, setClients] = useState<Client[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -653,6 +653,11 @@ export const DashboardPage: React.FC = () => {
           <div className="my-4 min-h-[180px] flex items-center">
             {loading ? (
               <div className="w-full h-36 crm-skeleton" />
+            ) : monthlyHistory.length === 0 ||
+              monthlyHistory.every((m) => m.simulatedNpr <= 0 && m.confirmedNpr <= 0) ? (
+              <div className="flex h-44 w-full items-center justify-center text-xs text-slate-400">
+                No records available
+              </div>
             ) : salesChartMode === 'pie' ? (
               <SvgDonutPieChart
                 slices={monthlyPieSlices}

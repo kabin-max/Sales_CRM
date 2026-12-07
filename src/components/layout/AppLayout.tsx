@@ -5,11 +5,32 @@ import { Header } from './Header';
 import { CommandPalette } from './CommandPalette';
 import { AiDailyBriefingModal } from '../dashboard/AiDailyBriefingModal';
 
+const SIDEBAR_COLLAPSED_KEY = 'digo_crm_sidebar_collapsed_v1';
+
 export const AppLayout: React.FC = () => {
   const location = useLocation();
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isAiBriefingOpen, setIsAiBriefingOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage?.getItem(SIDEBAR_COLLAPSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleSidebar = () => {
+    setIsSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage?.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     setIsMobileNavOpen(false);
@@ -38,11 +59,17 @@ export const AppLayout: React.FC = () => {
       </a>
 
       <Sidebar
+        collapsed={isSidebarCollapsed}
+        onToggleCollapse={handleToggleSidebar}
         mobileOpen={isMobileNavOpen}
         onCloseMobile={() => setIsMobileNavOpen(false)}
       />
 
-      <div className="flex-1 ml-0 md:ml-[72px] flex flex-col h-dvh overflow-hidden min-w-0">
+      <div
+        className={`flex-1 ml-0 flex flex-col h-dvh overflow-hidden min-w-0 transition-[margin-left] duration-200 ease-out ${
+          isSidebarCollapsed ? 'md:ml-[72px]' : 'md:ml-64'
+        }`}
+      >
         <Header
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           onOpenMobileNav={() => setIsMobileNavOpen(true)}

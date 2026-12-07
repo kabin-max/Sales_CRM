@@ -6,10 +6,22 @@ export {
   departmentDisplayName,
   departmentHomePath,
   hasPermission,
+  isAdminProfile,
+  isEmployeeProfile,
+  isTeamLeadProfile,
   normalizeDepartmentCode,
+  orgRoleDisplayName,
+  profileRoleBadgeLabel,
+  resolveDepartmentCode,
+  resolveOrgRole,
   resolvePermissions,
+  EMPLOYEE_RESTRICTED_PERMISSIONS,
   type PermissionCode,
 } from './permissions';
 export { NAV_ITEMS, getVisibleNavItems, type NavItem, type NavSection } from './navConfig';
 export { RequirePermission } from './RequirePermission';
-export { rbacService, type RbacContextPayload } from './rbacService';
+export {
+  rbacService,
+  getEffectiveDepartmentPermissions,
+  type RbacContextPayload,
+} from './rbacService';

@@ -1,18 +1,24 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   MagnifyingGlass,
   CaretDown,
-  ArrowsClockwise,
   CalendarBlank,
   List,
   UserCircle,
+  Bell,
+  EnvelopeSimple,
+  FileText,
+  Article,
+  Lifebuoy,
+  SignOut,
 } from '@phosphor-icons/react';
 import { useAuth } from '../../context/AuthContext';
-import { useToast } from '../../context/ToastContext';
-import { crmStore } from '../../lib/crmStore';
-import { departmentDisplayName, normalizeDepartmentCode } from '../../lib/rbac';
+import { cmsService } from '../../lib/cmsService';
+import { supabase, isSupabaseConfigured, cmsRealtimeClient } from '../../lib/supabase';
+import { profileRoleBadgeLabel } from '../../lib/rbac';
 import { toBikramSambat, getKathmanduTodayBs } from '../../lib/nepalCalendar';
+import type { CmsNotificationItem } from '../../types/cms';
 
 interface HeaderProps {
   onOpenCommandPalette: () => void;
@@ -21,6 +27,7 @@ interface HeaderProps {
 
 const ROUTE_HEADINGS: Record<string, string> = {
   '/admin': 'Admin Overview',
+  '/overview': 'My Overview',
   '/admin/team': 'Employees & Invites',
   '/admin/permissions': 'Roles & Permissions',
   '/admin/audit-security': 'Audit & Security',
@@ -32,15 +39,16 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/daily-progress': 'Daily Report',
   '/sales/partner-onboarding': 'Partner Onboarding',
   '/marketing': 'Marketing Dashboard',
-  '/marketing/blogs': 'Blogs',
+  '/marketing/blogs': 'Blog Library',
   '/marketing/careers': 'Careers',
-  '/marketing/partners': 'Partner Listings',
+  '/marketing/partners': 'Partner Listings & Reviews',
   '/hr': 'HR Dashboard',
+  '/hr/employees': 'HR Employees',
   '/hr/applications': 'Job Applications',
   '/hr/leave': 'Leave Approvals',
   '/finance': 'Finance Dashboard',
   '/finance/billing': 'Invoices & Billing',
-  '/finance/aws-cleaner': 'AWS Invoice Cleaner',
+  '/finance/aws-cleaner': 'AWS Bill Cleaner',
   '/support': 'Support Dashboard',
   '/support/tickets': 'Support Tickets',
   '/support/inquiries': 'Inquiries',
@@ -49,14 +57,61 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/me/leave': 'My Leave',
   '/me/requests': 'My Requests',
   '/profile': 'My Profile',
+  '/team': 'Team & Targets',
+  '/blogs': 'Blog Library',
+  '/editor': 'New Blog Post',
+  '/careers': 'Careers',
+  '/career-editor': 'New Career Opening',
+  '/career-applications': 'Job Applications',
+  '/partners': 'Partner Listings & Reviews',
+  '/partner-onboarding': 'Partner Onboarding',
+  '/partner-announcements': 'Partner Announcements',
+  '/billing': 'Invoices & Billing',
+  '/aws-cleaner': 'AWS Bill Cleaner',
+  '/inquiries': 'Inquiries',
+  '/consultations': 'Consultations',
+  '/product-queries': 'Product Queries',
 };
+
+function resolvePageHeading(pathname: string): string {
+  if (ROUTE_HEADINGS[pathname]) return ROUTE_HEADINGS[pathname];
+  if (pathname === '/marketing/blogs/new' || pathname === '/editor') return 'New Blog Post';
+  if (pathname.startsWith('/marketing/blogs/') || pathname.startsWith('/editor/')) return 'Edit Blog Post';
+  if (pathname === '/marketing/careers/new' || pathname === '/career-editor') return 'New Career Opening';
+  if (pathname.startsWith('/marketing/careers/') || pathname.startsWith('/career-editor/')) return 'Edit Career Opening';
+  if (pathname.startsWith('/hr/applications/') || pathname.startsWith('/career-applications/')) return 'Role Applications';
+  if (
+    pathname.startsWith('/support/tickets/') ||
+    (pathname.startsWith('/support/') &&
+      ![
+        '/support/tickets',
+        '/support/inquiries',
+        '/support/consultations',
+        '/support/product-queries',
+      ].includes(pathname))
+  ) {
+    return 'Support Ticket Thread';
+  }
+  return 'Workspace';
+}
+
+const NOTIF_ICON_MAP = {
+  inquiry: EnvelopeSimple,
+  application: FileText,
+  blog: Article,
+  ticket: Lifebuoy,
+} as const;
 
 export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobileNav }) => {
   const location = useLocation();
-  const { profile } = useAuth();
-  const { showToast } = useToast();
+  const navigate = useNavigate();
+  const { profile, signOut } = useAuth();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const [notifications, setNotifications] = useState<CmsNotificationItem[]>([]);
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
   const menuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
   const [bsDateInfo, setBsDateInfo] = useState(() =>
     getKathmanduTodayBs ? getKathmanduTodayBs() : toBikramSambat()
   );
@@ -68,16 +123,58 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
     return () => clearInterval(interval);
   }, []);
 
+  const loadNotifications = useCallback(async () => {
+    try {
+      const list = await cmsService.getNotifications(profile);
+      setNotifications(list);
+    } catch {
+      // ignore non-critical alert fetch failures
+    }
+  }, [profile]);
+
+  useEffect(() => {
+    loadNotifications();
+    const handleRefresh = () => loadNotifications();
+    window.addEventListener('cms-data-updated', handleRefresh);
+    window.addEventListener('crm-data-updated', handleRefresh);
+
+    const rtClient = cmsRealtimeClient ?? (isSupabaseConfigured ? supabase : null);
+    let channel: ReturnType<NonNullable<typeof rtClient>['channel']> | null = null;
+    if (rtClient) {
+      channel = rtClient
+        .channel('header-realtime-notifications')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'inquiries' }, handleRefresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'career_applications' }, handleRefresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'blogs' }, handleRefresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'support_tickets' }, handleRefresh)
+        .subscribe();
+    }
+
+    return () => {
+      window.removeEventListener('cms-data-updated', handleRefresh);
+      window.removeEventListener('crm-data-updated', handleRefresh);
+      if (channel && rtClient) {
+        rtClient.removeChannel(channel);
+      }
+    };
+  }, [loadNotifications]);
+
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setShowProfileMenu(false);
       }
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setShowNotifMenu(false);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowProfileMenu(false);
+      if (e.key === 'Escape') {
+        setShowProfileMenu(false);
+        setShowNotifMenu(false);
+      }
     };
-    if (showProfileMenu) {
+    if (showProfileMenu || showNotifMenu) {
       document.addEventListener('mousedown', handleOutside);
       document.addEventListener('keydown', handleKeyDown);
     }
@@ -85,11 +182,12 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showProfileMenu]);
+  }, [showProfileMenu, showNotifMenu]);
 
-  const pageHeading = ROUTE_HEADINGS[location.pathname] || 'Workspace';
+  const visibleNotifications = notifications.filter((n) => !dismissedIds.has(n.id));
+  const pageHeading = resolvePageHeading(location.pathname);
   const displayName = profile?.fullName || profile?.full_name || 'User';
-  const roleLabel = departmentDisplayName(normalizeDepartmentCode(profile?.role));
+  const roleLabel = profileRoleBadgeLabel(profile);
 
   return (
     <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-slate-200 bg-white">
@@ -112,7 +210,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
           </h1>
         </div>
 
-        {/* Right: Search, Nepali BS Date & Profile Menu */}
+        {/* Right: Search, Nepali BS Date, Notifications & Profile Menu */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -139,10 +237,99 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
             </span>
           </div>
 
+          {/* Notifications Bell */}
+          <div ref={notifRef} className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setShowNotifMenu((prev) => !prev);
+                setShowProfileMenu(false);
+              }}
+              aria-label={`Notifications (${visibleNotifications.length})`}
+              aria-expanded={showNotifMenu}
+              className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                showNotifMenu
+                  ? 'border-blue-500 bg-blue-50 text-blue-600'
+                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <Bell weight={visibleNotifications.length > 0 ? 'fill' : 'regular'} size={16} />
+              {visibleNotifications.length > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white ring-2 ring-white tabular-nums">
+                  {visibleNotifications.length}
+                </span>
+              )}
+            </button>
+
+            {showNotifMenu && (
+              <div
+                role="menu"
+                aria-label="Recent alerts"
+                className="absolute right-0 mt-1.5 w-80 rounded-xl border border-slate-200 bg-white shadow-lg z-50 overflow-hidden"
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-3 py-2.5">
+                  <span className="text-xs font-semibold text-slate-900">Recent Alerts</span>
+                  {visibleNotifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDismissedIds(new Set(notifications.map((item) => item.id)))
+                      }
+                      className="text-[11px] font-medium text-blue-600 hover:underline"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                  {visibleNotifications.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-400">
+                      No new notifications
+                    </div>
+                  ) : (
+                    visibleNotifications.map((notif) => {
+                      const Icon = NOTIF_ICON_MAP[notif.type] || Bell;
+                      return (
+                        <button
+                          key={notif.id}
+                          type="button"
+                          onClick={() => {
+                            setDismissedIds((prev) => new Set(prev).add(notif.id));
+                            setShowNotifMenu(false);
+                            navigate(notif.path);
+                          }}
+                          className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-slate-50 transition-colors"
+                        >
+                          <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                            <Icon weight="duotone" size={15} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-900 truncate">{notif.title}</p>
+                            <p className="text-[11px] text-slate-500 truncate">{notif.message}</p>
+                            <p className="mt-0.5 text-[10px] font-mono text-slate-400">
+                              {new Date(notif.time).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div ref={menuRef} className="relative">
             <button
               type="button"
-              onClick={() => setShowProfileMenu(!showProfileMenu)}
+              onClick={() => {
+                setShowProfileMenu(!showProfileMenu);
+                setShowNotifMenu(false);
+              }}
               className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white pl-1.5 pr-2 hover:bg-slate-50 hover:border-slate-300 transition-colors duration-150"
               aria-label={`Account menu for ${displayName}`}
               aria-expanded={showProfileMenu}
@@ -183,19 +370,20 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
                   <span>My Profile</span>
                 </Link>
 
+                <div className="my-1 border-t border-slate-100" />
+
                 <button
                   type="button"
                   role="menuitem"
                   onClick={async () => {
                     setShowProfileMenu(false);
-                    await crmStore.resetToSeedData();
-                    window.dispatchEvent(new CustomEvent('crm-data-updated'));
-                    showToast('Sample data reset.', 'info');
+                    await signOut();
+                    navigate('/login');
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors"
                 >
-                  <ArrowsClockwise aria-hidden="true" weight="regular" className="h-4 w-4 text-slate-400 shrink-0" />
-                  <span>Reset Sample Data</span>
+                  <SignOut aria-hidden="true" weight="regular" className="h-4 w-4 shrink-0" />
+                  <span>Sign Out</span>
                 </button>
               </div>
             )}

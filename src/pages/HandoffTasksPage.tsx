@@ -1,21 +1,37 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ClipboardText,
+  Gear,
+  Receipt,
+  CheckCircle,
+  Clock,
+  WarningCircle,
   FileArrowDown,
-  MagnifyingGlass,
+  BuildingOffice,
+  CloudArrowUp,
+  GraduationCap,
+  Sparkle,
   X,
   CircleNotch,
+  Money,
+  ArrowsClockwise,
+  ShieldCheck,
+  User,
   ArrowUpRight,
 } from '@phosphor-icons/react';
 import * as XLSX from 'xlsx';
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { isAdminProfile, isTeamLeadProfile } from '../lib/rbac';
 import {
   HandoffTask,
   HandoffDepartment,
   HandoffStatus,
+  HandoffTaskType,
   UserRole,
+  Profile,
 } from '../types/crm';
 import { formatNpr } from '../lib/formatters';
 
@@ -25,13 +41,17 @@ export const HandoffTasksPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [tasks, setTasks] = useState<HandoffTask[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
 
   const userRole = profile?.role || UserRole.SALES;
   const isOpsRole = userRole === UserRole.OPS || userRole === UserRole.SUPPORT;
   const isAccountsRole = userRole === UserRole.ACCOUNTS || userRole === UserRole.FINANCE;
-  const isAdminRole = userRole === UserRole.ADMIN;
+  const isAdminRole = isAdminProfile(profile);
+  const canAssignTasks = isAdminRole || isTeamLeadProfile(profile);
+  const isSalesRole = userRole === UserRole.SALES;
 
+  // Active Department Tab & URL-synced filters
   const defaultTab: 'all' | HandoffDepartment = isOpsRole
     ? 'ops'
     : isAccountsRole
@@ -50,9 +70,11 @@ export const HandoffTasksPage: React.FC = () => {
   const [unpaidOnly, setUnpaidOnly] = useState<boolean>(() => searchParams.get('payment') === 'unpaid');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Editing Task Modal
   const [selectedTask, setSelectedTask] = useState<HandoffTask | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
 
+  // Task Edit Form Fields
   const [editStatus, setEditStatus] = useState<HandoffStatus>('pending');
   const [editNotes, setEditNotes] = useState('');
   const [editAwsAccountId, setEditAwsAccountId] = useState('');
@@ -63,12 +85,17 @@ export const HandoffTasksPage: React.FC = () => {
   const [editPaymentStatus, setEditPaymentStatus] = useState<
     'unbilled' | 'invoiced' | 'partially_paid' | 'paid' | 'overdue'
   >('unbilled');
+  const [editAssignedTo, setEditAssignedTo] = useState<string>('');
 
   const loadData = async () => {
     try {
       setLoading(true);
-      const tasksData = await crmStore.getHandoffTasks();
+      const [tasksData, profilesData] = await Promise.all([
+        crmStore.getHandoffTasks(),
+        crmStore.getProfiles(),
+      ]);
       setTasks(tasksData);
+      setProfiles(profilesData);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load handoff tasks';
       showToast(msg, 'error');
@@ -79,11 +106,13 @@ export const HandoffTasksPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+
     const handleUpdate = () => loadData();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
   }, [user?.id]);
 
+  // Sync URL query params (from dashboard KPI links & in-page KPI clicks)
   useEffect(() => {
     const t = searchParams.get('tab');
     if (t === 'all' || t === 'ops' || t === 'accounts') {
@@ -104,15 +133,7 @@ export const HandoffTasksPage: React.FC = () => {
     setUnpaidOnly(searchParams.get('payment') === 'unpaid');
   }, [searchParams, userRole, isOpsRole, isAccountsRole]);
 
-  useEffect(() => {
-    if (!selectedTask) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isUpdating) setSelectedTask(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedTask, isUpdating]);
-
+  // KPIs
   const kpis = useMemo(() => {
     const opsTasks = tasks.filter((t) => t.department === 'ops');
     const accountsTasks = tasks.filter((t) => t.department === 'accounts');
@@ -126,6 +147,7 @@ export const HandoffTasksPage: React.FC = () => {
     return { opsPending, opsCompleted, accountsPending, totalTdsTracked };
   }, [tasks]);
 
+  // Filtered Tasks
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
       if (activeTab !== 'all' && t.department !== activeTab) return false;
@@ -138,13 +160,12 @@ export const HandoffTasksPage: React.FC = () => {
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        return (
-          t.title.toLowerCase().includes(q) ||
-          t.company_name.toLowerCase().includes(q) ||
-          t.deal_title.toLowerCase().includes(q) ||
-          (t.invoice_number?.toLowerCase().includes(q) || false) ||
-          (t.aws_account_id?.toLowerCase().includes(q) || false)
-        );
+        const matchesTitle = t.title.toLowerCase().includes(q);
+        const matchesCompany = t.company_name.toLowerCase().includes(q);
+        const matchesDeal = t.deal_title.toLowerCase().includes(q);
+        const matchesInvoice = t.invoice_number?.toLowerCase().includes(q) || false;
+        const matchesAws = t.aws_account_id?.toLowerCase().includes(q) || false;
+        return matchesTitle || matchesCompany || matchesDeal || matchesInvoice || matchesAws;
       }
       return true;
     });
@@ -160,6 +181,7 @@ export const HandoffTasksPage: React.FC = () => {
     setEditInvoiceNumber(task.invoice_number || '');
     setEditTdsAmount(task.tds_amount_npr || undefined);
     setEditPaymentStatus(task.payment_status || 'unbilled');
+    setEditAssignedTo(task.assigned_to || '');
   };
 
   const handleSaveTask = async (e: React.FormEvent) => {
@@ -179,7 +201,11 @@ export const HandoffTasksPage: React.FC = () => {
         payment_status: editPaymentStatus,
       });
 
-      showToast('Handoff task updated', 'success');
+      if (canAssignTasks && editAssignedTo !== (selectedTask.assigned_to || '')) {
+        await crmStore.assignHandoffTask(selectedTask.id, editAssignedTo || null);
+      }
+
+      showToast('Handoff task updated successfully!', 'success');
       setSelectedTask(null);
       window.dispatchEvent(new CustomEvent('crm-data-updated'));
       loadData();
@@ -191,6 +217,7 @@ export const HandoffTasksPage: React.FC = () => {
     }
   };
 
+  // Export for CA / Accounting (Admin only)
   const handleExportAccountingPack = () => {
     if (!isAdminRole) return;
     try {
@@ -213,22 +240,20 @@ export const HandoffTasksPage: React.FC = () => {
 
       const ws = XLSX.utils.json_to_sheet(accountsRows);
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Billing Summary');
-      XLSX.writeFile(wb, 'Digo_CA_Accounting_Pack_FY2083.xlsx');
+      XLSX.utils.book_append_sheet(wb, ws, 'CA Accounting Pack');
+      XLSX.writeFile(wb, `Digo_CA_Accounting_Pack_FY2083.xlsx`);
 
-      showToast('Billing summary exported', 'success');
+      showToast('CA Accounting Pack exported successfully!', 'success');
     } catch (err) {
       console.error(err);
-      showToast('Failed to export summary', 'error');
+      showToast('Failed to export accounting pack.', 'error');
     }
   };
 
-  const hasFilters = activeTab !== 'all' || statusFilter !== 'all' || unpaidOnly || searchQuery.trim().length > 0;
-
   return (
     <div className="crm-page">
-      {/* 1. KPI Summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {/* 1. Summary KPI Overview */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <button
           type="button"
           onClick={() => {
@@ -238,13 +263,18 @@ export const HandoffTasksPage: React.FC = () => {
               setSearchParams({ tab: 'ops', status: 'open' });
             }
           }}
-          className={`crm-kpi-card ${activeTab === 'ops' && statusFilter === 'open' && !unpaidOnly ? 'crm-kpi-card-active' : ''}`}
+          className={`crm-kpi-card group ${activeTab === 'ops' && statusFilter === 'open' && !unpaidOnly ? 'crm-kpi-card-active' : ''}`}
         >
-          <span className="crm-kpi-label">Delivery Pending</span>
-          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="crm-kpi-label">Delivery Pending</span>
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+              <CloudArrowUp weight="duotone" size={18} />
+            </div>
+          </div>
+          <div className="mt-3 flex items-baseline justify-between gap-2 w-full">
             <span className="crm-kpi-value">{kpis.opsPending}</span>
-            <span className="text-xs font-medium text-slate-500">
-              {activeTab === 'ops' && statusFilter === 'open' ? 'Filtered' : 'Filter'}
+            <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600">
+              {activeTab === 'ops' && statusFilter === 'open' ? 'Showing' : 'Filter'} <ArrowUpRight weight="bold" size={12} />
             </span>
           </div>
         </button>
@@ -258,13 +288,18 @@ export const HandoffTasksPage: React.FC = () => {
               setSearchParams({ tab: 'ops', status: 'completed' });
             }
           }}
-          className={`crm-kpi-card ${activeTab === 'ops' && statusFilter === 'completed' && !unpaidOnly ? 'crm-kpi-card-active' : ''}`}
+          className={`crm-kpi-card group ${activeTab === 'ops' && statusFilter === 'completed' && !unpaidOnly ? 'crm-kpi-card-active' : ''}`}
         >
-          <span className="crm-kpi-label">Delivery Completed</span>
-          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="crm-kpi-label">Delivery Completed</span>
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+              <CheckCircle weight="duotone" size={18} />
+            </div>
+          </div>
+          <div className="mt-3 flex items-baseline justify-between gap-2 w-full">
             <span className="crm-kpi-value">{kpis.opsCompleted}</span>
-            <span className="text-xs font-medium text-slate-500">
-              {activeTab === 'ops' && statusFilter === 'completed' ? 'Filtered' : 'Filter'}
+            <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600">
+              {activeTab === 'ops' && statusFilter === 'completed' ? 'Showing' : 'Filter'} <ArrowUpRight weight="bold" size={12} />
             </span>
           </div>
         </button>
@@ -278,24 +313,34 @@ export const HandoffTasksPage: React.FC = () => {
               setSearchParams({ tab: 'accounts', payment: 'unpaid' });
             }
           }}
-          className={`crm-kpi-card ${activeTab === 'accounts' && unpaidOnly ? 'crm-kpi-card-active' : ''}`}
+          className={`crm-kpi-card group ${activeTab === 'accounts' && unpaidOnly ? 'crm-kpi-card-active' : ''}`}
         >
-          <span className="crm-kpi-label">Unpaid Bills</span>
-          <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+          <div className="flex items-center justify-between gap-2 w-full">
+            <span className="crm-kpi-label">Unpaid Bills</span>
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+              <Receipt weight="duotone" size={18} />
+            </div>
+          </div>
+          <div className="mt-3 flex items-baseline justify-between gap-2 w-full">
             <span className="crm-kpi-value">{kpis.accountsPending}</span>
-            <span className="text-xs font-medium text-slate-500">
-              {activeTab === 'accounts' && unpaidOnly ? 'Filtered' : 'Filter'}
+            <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600">
+              {activeTab === 'accounts' && unpaidOnly ? 'Showing' : 'Filter'} <ArrowUpRight weight="bold" size={12} />
             </span>
           </div>
         </button>
 
         {isAdminRole || isAccountsRole ? (
           <Link to="/finance/billing" className="crm-kpi-card group">
-            <span className="crm-kpi-label">Tax Withheld (1.5% TDS)</span>
-            <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="crm-kpi-label">Tax Withheld (1.5% TDS)</span>
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+                <Money weight="duotone" size={18} />
+              </div>
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-2 w-full">
               <span className="crm-kpi-value">{formatNpr(kpis.totalTdsTracked)}</span>
               <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600">
-                Billing <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                Billing <ArrowUpRight weight="bold" size={12} />
               </span>
             </div>
           </Link>
@@ -303,442 +348,441 @@ export const HandoffTasksPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setSearchParams({ tab: 'accounts' })}
-            className={`crm-kpi-card ${activeTab === 'accounts' && !unpaidOnly ? 'crm-kpi-card-active' : ''}`}
+            className={`crm-kpi-card group ${activeTab === 'accounts' && !unpaidOnly ? 'crm-kpi-card-active' : ''}`}
           >
-            <span className="crm-kpi-label">Tax Withheld (1.5% TDS)</span>
-            <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <div className="flex items-center justify-between gap-2 w-full">
+              <span className="crm-kpi-label">Tax Withheld (1.5% TDS)</span>
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+                <Money weight="duotone" size={18} />
+              </div>
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-2 w-full">
               <span className="crm-kpi-value">{formatNpr(kpis.totalTdsTracked)}</span>
-              <span className="text-xs font-medium text-slate-500">Accounts</span>
+              <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600">
+                Accounts <ArrowUpRight weight="bold" size={12} />
+              </span>
             </div>
           </button>
         )}
       </div>
 
-      {/* 2. Unified Toolbar & Compact Handoff Table */}
-      <div className="crm-card overflow-hidden">
-        <div className="crm-toolbar">
-          <div className="flex flex-wrap items-center gap-2">
-            <div role="tablist" aria-label="Handoff queues" className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'all'}
-                onClick={() => setActiveTab('all')}
-                className={`h-8 px-3 text-xs font-medium rounded-md transition-colors ${
-                  activeTab === 'all'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                All <span className="ml-0.5 tabular-nums text-slate-400">{tasks.length}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'ops'}
-                onClick={() => setActiveTab('ops')}
-                className={`h-8 px-3 text-xs font-medium rounded-md transition-colors ${
-                  activeTab === 'ops'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Delivery
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'accounts'}
-                onClick={() => setActiveTab('accounts')}
-                className={`h-8 px-3 text-xs font-medium rounded-md transition-colors ${
-                  activeTab === 'accounts'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Billing
-              </button>
-            </div>
+      {/* 2. Unified Tabs, Search & Export Toolbar */}
+      <div className="crm-card p-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 w-fit">
+          <button
+            type="button"
+            onClick={() => setActiveTab('all')}
+            className={`h-8 px-3 text-xs font-medium rounded-md transition-colors ${activeTab === 'all'
+              ? 'bg-white text-slate-900 shadow-2xs'
+              : 'text-slate-500 hover:text-slate-900'
+              }`}
+          >
+            All ({tasks.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('ops')}
+            className={`flex h-8 items-center gap-1.5 px-3 text-xs font-medium rounded-md transition-colors ${activeTab === 'ops'
+              ? 'bg-white text-blue-700 shadow-2xs'
+              : 'text-slate-500 hover:text-slate-900'
+              }`}
+          >
+            <Gear weight="bold" className="h-3.5 w-3.5" />
+            <span>Delivery Team</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('accounts')}
+            className={`flex h-8 items-center gap-1.5 px-3 text-xs font-medium rounded-md transition-colors ${activeTab === 'accounts'
+              ? 'bg-white text-emerald-700 shadow-2xs'
+              : 'text-slate-500 hover:text-slate-900'
+              }`}
+          >
+            <Receipt weight="bold" className="h-3.5 w-3.5" />
+            <span>Accounts &amp; Billing</span>
+          </button>
+        </div>
 
-            <div className="relative w-full sm:w-56">
-              <MagnifyingGlass
-                aria-hidden="true"
-                weight="bold"
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400"
-              />
-              <input
-                type="text"
-                aria-label="Search handoff tasks"
-                placeholder="Search company, task, or invoice..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="crm-input w-full pl-8 pr-8"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear search"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                >
-                  <X weight="bold" className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            <select
-              value={statusFilter}
-              onChange={(e) => {
-                const next = e.target.value as 'all' | 'open' | HandoffStatus;
-                setStatusFilter(next);
-                setUnpaidOnly(false);
-              }}
-              aria-label="Filter by status"
-              className="crm-select"
-            >
-              <option value="all">All Statuses</option>
-              <option value="open">Open</option>
-              <option value="pending">Pending</option>
-              <option value="in_progress">In Progress</option>
-              <option value="completed">Completed</option>
-              <option value="blocked">Blocked</option>
-            </select>
-
-            {hasFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setStatusFilter('all');
-                  setUnpaidOnly(false);
-                  setActiveTab('all');
-                  setSearchParams({});
-                }}
-                className="crm-btn-ghost"
-              >
-                Reset
-              </button>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <input
+            type="text"
+            placeholder="Search tasks, company, or deal..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="crm-input w-full sm:w-56"
+          />
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              const next = e.target.value as 'all' | 'open' | HandoffStatus;
+              setStatusFilter(next);
+              setUnpaidOnly(false);
+            }}
+            aria-label="Filter by status"
+            className="crm-select"
+          >
+            <option value="all">All Statuses</option>
+            <option value="open">Pending &amp; In Progress</option>
+            <option value="pending">Pending</option>
+            <option value="in_progress">In Progress</option>
+            <option value="completed">Completed</option>
+            <option value="blocked">Blocked</option>
+          </select>
 
           {isAdminRole && (
             <button
               type="button"
               onClick={handleExportAccountingPack}
-              className="crm-btn-secondary shrink-0"
+              className="crm-btn-secondary"
             >
-              <FileArrowDown aria-hidden="true" weight="bold" className="h-3.5 w-3.5 text-slate-500" />
-              <span>Export Summary</span>
+              <FileArrowDown weight="bold" className="h-4 w-4 text-emerald-600" />
+              <span>Billing Summary</span>
             </button>
           )}
         </div>
-
-        {loading ? (
-          <div className="p-4 space-y-2.5">
-            <div className="h-10 crm-skeleton" />
-            <div className="h-10 crm-skeleton" />
-            <div className="h-10 crm-skeleton" />
-          </div>
-        ) : filteredTasks.length === 0 ? (
-          <div className="crm-empty">
-            <h3 className="text-sm font-semibold text-slate-900">No handoff tasks found</h3>
-            <p className="mt-1 max-w-xs text-xs text-slate-500">
-              {hasFilters
-                ? 'No handoff tasks match your current filters.'
-                : 'Handoff tasks are created automatically when deals are won.'}
-            </p>
-            {hasFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setStatusFilter('all');
-                  setUnpaidOnly(false);
-                  setActiveTab('all');
-                  setSearchParams({});
-                }}
-                className="crm-btn-secondary mt-3"
-              >
-                Clear filters
-              </button>
-            )}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="crm-table">
-              <thead>
-                <tr>
-                  <th>Company &amp; Task</th>
-                  <th>Queue</th>
-                  <th>Details</th>
-                  <th>Status</th>
-                  <th>Assignee &amp; Due</th>
-                  <th className="text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTasks.map((task) => {
-                  const isOps = task.department === 'ops';
-                  const statusBadge =
-                    task.status === 'completed'
-                      ? 'crm-badge-emerald'
-                      : task.status === 'in_progress'
-                        ? 'crm-badge-blue'
-                        : task.status === 'blocked'
-                          ? 'crm-badge-rose'
-                          : 'crm-badge-amber';
-
-                  return (
-                    <tr key={task.id}>
-                      <td>
-                        <div className="font-semibold text-slate-900">{task.title}</div>
-                        <div className="mt-0.5 text-xs text-slate-500 truncate max-w-[240px]">
-                          {task.company_name} · {task.deal_title}
-                        </div>
-                      </td>
-
-                      <td>
-                        <span className={`crm-badge ${isOps ? 'crm-badge-blue' : 'crm-badge-emerald'}`}>
-                          {isOps ? 'Delivery' : 'Billing'}
-                        </span>
-                      </td>
-
-                      <td>
-                        {isOps ? (
-                          <div className="text-xs text-slate-600 space-y-0.5">
-                            <div>{task.business_line}</div>
-                            {task.aws_account_id && (
-                              <div className="font-mono text-[11px] tabular-nums text-slate-500">
-                                AWS {task.aws_account_id}
-                              </div>
-                            )}
-                            {task.cohort_name && (
-                              <div className="text-[11px] text-slate-500">
-                                {task.cohort_name} ({task.seats_count || 0} seats)
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="space-y-0.5">
-                            <div className="font-mono text-xs font-semibold tabular-nums text-slate-900">
-                              {formatNpr(task.invoice_amount_npr || Math.round(task.deal_value_npr * 1.13))}
-                            </div>
-                            <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                              {task.invoice_number || 'Unbilled'} ·{' '}
-                              <span className="capitalize font-sans">
-                                {(task.payment_status || 'unbilled').replace('_', ' ')}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </td>
-
-                      <td>
-                        <span className={`crm-badge ${statusBadge} capitalize`}>
-                          {task.status.replace('_', ' ')}
-                        </span>
-                      </td>
-
-                      <td>
-                        <div className="font-medium text-slate-800 whitespace-nowrap">
-                          {task.assigned_name || 'Assigned'}
-                        </div>
-                        <div className="text-[11px] tabular-nums text-slate-400">
-                          Due {task.due_date}
-                        </div>
-                      </td>
-
-                      <td className="text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(task)}
-                          className="crm-btn-secondary h-7 px-2.5"
-                        >
-                          Update
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
+
+      {/* Task List / Table */}
+      {loading ? (
+        <div className="flex h-64 items-center justify-center rounded-xl border border-slate-200 bg-white">
+          <CircleNotch weight="bold" className="h-6 w-6 animate-spin text-blue-600" />
+        </div>
+      ) : filteredTasks.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center">
+          <ClipboardText weight="duotone" className="h-10 w-10 text-slate-400 mb-2" />
+          <h3 className="text-sm font-bold text-slate-900">No handoff tasks found</h3>
+          <p className="mt-1 text-xs text-slate-500">
+            Handoff tasks are automatically created when deals in the pipeline reach "Won" status.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filteredTasks.map((task) => {
+            const isOps = task.department === 'ops';
+            return (
+              <div
+                key={task.id}
+                className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs hover:shadow-xs transition-all flex flex-col justify-between"
+              >
+                <div>
+                  {/* Department & Status Badges */}
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${isOps
+                        ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                        : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        }`}
+                    >
+                      {isOps ? <Gear weight="bold" className="h-3 w-3" /> : <Receipt weight="bold" className="h-3 w-3" />}
+                      <span>{isOps ? 'Ops Delivery' : 'Accounts & Finance'}</span>
+                    </span>
+
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${task.status === 'completed'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : task.status === 'in_progress'
+                          ? 'bg-blue-100 text-blue-800'
+                          : task.status === 'blocked'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                    >
+                      {task.status === 'completed' && <CheckCircle weight="fill" className="h-3 w-3" />}
+                      {task.status === 'in_progress' && <ArrowsClockwise weight="bold" className="h-3 w-3" />}
+                      <span className="capitalize">{task.status.replace('_', ' ')}</span>
+                    </span>
+                  </div>
+
+                  {/* Title & Deal Info */}
+                  <h3 className="text-sm font-bold text-slate-900 leading-snug">{task.title}</h3>
+                  <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+                    <BuildingOffice className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                    <span className="font-semibold text-slate-700">{task.company_name}</span>
+                    <span className="text-slate-300">•</span>
+                    <span className="truncate">{task.deal_title}</span>
+                  </div>
+
+                  <p className="mt-2 text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                    {task.description}
+                  </p>
+
+                  {/* Role Specific Metadata Boxes */}
+                  {isOps && (
+                    <div className="mt-3 rounded-lg bg-slate-50 p-2.5 border border-slate-100 text-[11px] space-y-1">
+                      {task.aws_account_id && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-500">AWS Account ID:</span>
+                          <span className="font-mono font-semibold text-slate-800">{task.aws_account_id}</span>
+                        </div>
+                      )}
+                      {task.cohort_name && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-slate-500">Academy Cohort:</span>
+                          <span className="font-semibold text-blue-700">{task.cohort_name} ({task.seats_count || 0} seats)</span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Business Line:</span>
+                        <span className="font-medium text-slate-800">{task.business_line}</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {!isOps && (
+                    <div className="mt-3 rounded-lg bg-emerald-50/50 p-2.5 border border-emerald-100 text-[11px] space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Tax Invoice:</span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {task.invoice_number || 'Pending Generation'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">13% VAT Gross:</span>
+                        <span className="font-mono font-bold text-slate-900">
+                          {formatNpr(task.invoice_amount_npr || Math.round(task.deal_value_npr * 1.13))}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">1.5% TDS Withholding:</span>
+                        <span className="font-mono font-semibold text-emerald-800">
+                          {formatNpr(task.tds_amount_npr || Math.round(task.deal_value_npr * 0.015))}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Payment Status:</span>
+                        <span
+                          className={`font-semibold capitalize ${task.payment_status === 'paid' ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                        >
+                          {task.payment_status || 'unbilled'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer with Assignee & Action */}
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-1.5 text-slate-500 text-[11px]">
+                    <User className="h-3.5 w-3.5 text-slate-400" />
+                    <span>{task.assigned_name || 'Assigned Staff'}</span>
+                    <span className="text-slate-300">•</span>
+                    <span>Due {task.due_date}</span>
+                  </div>
+
+                  <button
+                    onClick={() => handleOpenEdit(task)}
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors"
+                  >
+                    Update Task
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Task Update Modal */}
       {selectedTask && (
-        <div className="crm-modal-backdrop" onClick={() => !isUpdating && setSelectedTask(null)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="update-handoff-title"
-            className="crm-modal max-w-lg"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="crm-modal-header">
-              <div className="min-w-0">
-                <h3 id="update-handoff-title" className="text-sm font-semibold text-slate-900">
-                  Update Handoff Task
-                </h3>
-                <p className="text-xs text-slate-500 truncate">
-                  {selectedTask.company_name} · {selectedTask.title}
-                </p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
+          <div className="relative w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                  <ClipboardText weight="bold" className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Update Handoff Task</h3>
+                  <p className="text-xs text-slate-500">{selectedTask.company_name} — {selectedTask.title}</p>
+                </div>
               </div>
               <button
-                type="button"
                 onClick={() => setSelectedTask(null)}
-                disabled={isUpdating}
-                aria-label="Close modal"
-                className="crm-icon-btn"
+                className="text-slate-400 hover:text-slate-600 p-1"
               >
                 <X weight="bold" className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveTask} className="flex flex-col flex-1 min-h-0">
-              <div className="crm-modal-body space-y-3.5">
-                <div>
-                  <label htmlFor="handoff-status" className="crm-label">Status</label>
-                  <select
-                    id="handoff-status"
-                    value={editStatus}
-                    onChange={(e) => setEditStatus(e.target.value as HandoffStatus)}
-                    className="crm-select w-full"
-                  >
-                    <option value="pending">Pending</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="completed">Completed</option>
-                    <option value="blocked">Blocked</option>
-                  </select>
-                </div>
-
-                {selectedTask.department === 'ops' && (
-                  <>
-                    <div>
-                      <label htmlFor="handoff-aws" className="crm-label">AWS Account ID</label>
-                      <input
-                        id="handoff-aws"
-                        type="text"
-                        placeholder="9284-1829-4019"
-                        value={editAwsAccountId}
-                        onChange={(e) => setEditAwsAccountId(e.target.value)}
-                        className="crm-input w-full font-mono tabular-nums"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="handoff-cohort" className="crm-label">Academy Cohort</label>
-                        <input
-                          id="handoff-cohort"
-                          type="text"
-                          placeholder="AWS-SAA-2083-B1"
-                          value={editCohortName}
-                          onChange={(e) => setEditCohortName(e.target.value)}
-                          className="crm-input w-full"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="handoff-seats" className="crm-label">Seats</label>
-                        <input
-                          id="handoff-seats"
-                          type="number"
-                          placeholder="25"
-                          value={editSeatsCount || ''}
-                          onChange={(e) =>
-                            setEditSeatsCount(e.target.value ? Number(e.target.value) : undefined)
-                          }
-                          className="crm-input w-full font-mono tabular-nums"
-                        />
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {selectedTask.department === 'accounts' && (
-                  <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="handoff-invoice" className="crm-label">Invoice Number</label>
-                        <input
-                          id="handoff-invoice"
-                          type="text"
-                          placeholder="DS-INV-2083-045"
-                          value={editInvoiceNumber}
-                          onChange={(e) => setEditInvoiceNumber(e.target.value)}
-                          className="crm-input w-full font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="handoff-tds" className="crm-label">1.5% TDS (NPR)</label>
-                        <input
-                          id="handoff-tds"
-                          type="number"
-                          placeholder="5775"
-                          value={editTdsAmount || ''}
-                          onChange={(e) =>
-                            setEditTdsAmount(e.target.value ? Number(e.target.value) : undefined)
-                          }
-                          className="crm-input w-full font-mono tabular-nums"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label htmlFor="handoff-payment" className="crm-label">Payment Status</label>
-                      <select
-                        id="handoff-payment"
-                        value={editPaymentStatus}
-                        onChange={(e) =>
-                          setEditPaymentStatus(
-                            e.target.value as
-                              | 'unbilled'
-                              | 'invoiced'
-                              | 'partially_paid'
-                              | 'paid'
-                              | 'overdue'
-                          )
-                        }
-                        className="crm-select w-full"
-                      >
-                        <option value="unbilled">Unbilled</option>
-                        <option value="invoiced">Invoiced</option>
-                        <option value="partially_paid">Partially Paid</option>
-                        <option value="paid">Paid</option>
-                        <option value="overdue">Overdue (&gt; 30 days)</option>
-                      </select>
-                    </div>
-                  </>
-                )}
-
-                <div>
-                  <label htmlFor="handoff-notes" className="crm-label">Progress Notes</label>
-                  <textarea
-                    id="handoff-notes"
-                    rows={3}
-                    value={editNotes}
-                    onChange={(e) => setEditNotes(e.target.value)}
-                    placeholder="Add status details..."
-                    className="crm-textarea"
-                  />
-                </div>
+            <form onSubmit={handleSaveTask} className="space-y-3.5">
+              {/* Status Selector */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Task Execution Status
+                </label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as HandoffStatus)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 outline-hidden bg-white"
+                >
+                  <option value="pending">Pending</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="completed">Completed</option>
+                  <option value="blocked">Blocked</option>
+                </select>
               </div>
 
-              <div className="crm-modal-footer">
+              {canAssignTasks && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Assign To Employee
+                  </label>
+                  <select
+                    value={editAssignedTo}
+                    onChange={(e) => setEditAssignedTo(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 outline-hidden bg-white"
+                  >
+                    <option value="">Unassigned</option>
+                    {profiles
+                      .filter((p) => p.status === 'active')
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.fullName || p.full_name || p.email} ({p.role})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Ops Specific Fields */}
+              {selectedTask.department === 'ops' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      AWS Root / Member Account ID
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. 9284-1829-4019"
+                      value={editAwsAccountId}
+                      onChange={(e) => setEditAwsAccountId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono text-slate-800 focus:border-blue-500 outline-hidden"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Digo Academy Cohort
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. AWS-SAA-2083-B1"
+                        value={editCohortName}
+                        onChange={(e) => setEditCohortName(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 outline-hidden"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Seats Enrolled
+                      </label>
+                      <input
+                        type="number"
+                        placeholder="e.g. 25"
+                        value={editSeatsCount || ''}
+                        onChange={(e) => setEditSeatsCount(e.target.value ? Number(e.target.value) : undefined)}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 outline-hidden"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Accounts Specific Fields */}
+              {selectedTask.department === 'accounts' && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Tax Invoice Number
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. DS-INV-2083-045"
+                        value={editInvoiceNumber}
+                        onChange={(e) => setEditInvoiceNumber(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono text-slate-800 focus:border-blue-500 outline-hidden"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        1.5% TDS Amount (NPR)
+                      </label>
+                      <input
+                        type="number"
+                        placeholder="e.g. 5775"
+                        value={editTdsAmount || ''}
+                        onChange={(e) => setEditTdsAmount(e.target.value ? Number(e.target.value) : undefined)}
+                        className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono text-slate-800 focus:border-blue-500 outline-hidden"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Payment Collection Status
+                    </label>
+                    <select
+                      value={editPaymentStatus}
+                      onChange={(e) =>
+                        setEditPaymentStatus(
+                          e.target.value as 'unbilled' | 'invoiced' | 'partially_paid' | 'paid' | 'overdue'
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 outline-hidden bg-white"
+                    >
+                      <option value="unbilled">Unbilled</option>
+                      <option value="invoiced">Invoiced (Payment Pending)</option>
+                      <option value="partially_paid">Partially Paid</option>
+                      <option value="paid">Paid &amp; Reconciled</option>
+                      <option value="overdue">Overdue (&gt; 30 days)</option>
+                    </select>
+                  </div>
+                </>
+              )}
+
+              {/* Notes */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Department Progress Notes
+                </label>
+                <textarea
+                  rows={3}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="e.g. AWS invitation accepted by customer. Bank wire received in Nabil Bank corporate account."
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 outline-hidden"
+                />
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setSelectedTask(null)}
                   disabled={isUpdating}
-                  className="crm-btn-secondary"
+                  className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
-                <button type="submit" disabled={isUpdating} className="crm-btn-primary">
-                  {isUpdating && (
-                    <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />
+                <button
+                  type="submit"
+                  disabled={isUpdating}
+                  className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 transition-colors"
+                >
+                  {isUpdating ? (
+                    <>
+                      <CircleNotch weight="bold" className="h-4 w-4 animate-spin" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle weight="bold" className="h-4 w-4" />
+                      <span>Save Changes</span>
+                    </>
                   )}
-                  <span>{isUpdating ? 'Saving...' : 'Save Changes'}</span>
                 </button>
               </div>
             </form>

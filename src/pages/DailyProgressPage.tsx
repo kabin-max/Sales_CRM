@@ -15,6 +15,7 @@ import {
   ActivityType,
 } from '../types/crm';
 import { getKathmanduDateString } from '../lib/formatters';
+import { normalizeDepartmentCode, resolveOrgRole } from '../lib/rbac';
 
 export const DailyProgressPage: React.FC = () => {
   const { user, profile } = useAuth();
@@ -30,7 +31,8 @@ export const DailyProgressPage: React.FC = () => {
   const [blockers, setBlockers] = useState('');
   const [tomorrowPriorities, setTomorrowPriorities] = useState('');
 
-  const isAdmin = profile?.role === UserRole.ADMIN;
+  const orgRole = resolveOrgRole(profile);
+  const canViewTeamMatrix = orgRole === 'admin' || orgRole === 'team_lead';
   const todayKathmandu = getKathmanduDateString();
 
   const loadData = async () => {
@@ -49,7 +51,7 @@ export const DailyProgressPage: React.FC = () => {
       if (myLog) {
         setHighlights(myLog.highlights || myLog.summary_note || '');
         setBlockers(myLog.blockers || '');
-        setTomorrowPriorities(myLog.tomorrowPriorities || myLog.blockers || '');
+        setTomorrowPriorities(myLog.tomorrowPriorities || '');
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load daily report';
@@ -113,7 +115,15 @@ export const DailyProgressPage: React.FC = () => {
   };
 
   const teamMatrix = useMemo(() => {
-    return profiles.map((p) => {
+    const viewerDept = normalizeDepartmentCode(profile?.department_code ?? profile?.role);
+    const scopedProfiles = profiles.filter((p) => {
+      if (orgRole === 'admin') {
+        return normalizeDepartmentCode(p.department_code ?? p.role) === 'sales';
+      }
+      return normalizeDepartmentCode(p.department_code ?? p.role) === viewerDept;
+    });
+
+    return scopedProfiles.map((p) => {
       const repActs = activities.filter((a) => {
         const isRep = a.performedBy === p.id;
         const actDate = a.activityDate ? a.activityDate.split('T')[0] : '';
@@ -134,7 +144,7 @@ export const DailyProgressPage: React.FC = () => {
         highlights: submittedLog?.highlights || submittedLog?.summary_note,
       };
     });
-  }, [profiles, activities, dailyLogs, todayKathmandu]);
+  }, [profiles, activities, dailyLogs, todayKathmandu, orgRole, profile?.department_code, profile?.role]);
 
   return (
     <div className="crm-page">
@@ -245,7 +255,7 @@ export const DailyProgressPage: React.FC = () => {
       </div>
 
       {/* 3. Admin Team Daily Summary */}
-      {isAdmin && (
+      {canViewTeamMatrix && (
         <div className="crm-card overflow-hidden">
           <div className="crm-section-header">
             <h2 className="crm-section-title">Team Daily Summary</h2>
@@ -257,6 +267,10 @@ export const DailyProgressPage: React.FC = () => {
               <div className="h-9 crm-skeleton" />
               <div className="h-9 crm-skeleton" />
               <div className="h-9 crm-skeleton" />
+            </div>
+          ) : teamMatrix.length === 0 ? (
+            <div className="crm-empty py-10">
+              <p className="text-xs text-slate-500">No team members found.</p>
             </div>
           ) : (
             <div className="overflow-x-auto">

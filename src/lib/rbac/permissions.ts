@@ -1,4 +1,4 @@
-import type { DepartmentCode, Profile, UserRole } from '@/types/crm';
+import { ORG_ROLE_LABELS, type DepartmentCode, type OrgRole, type Profile, type UserRole } from '@/types/crm';
 
 export const DEPARTMENTS: ReadonlyArray<{
   code: DepartmentCode;
@@ -16,6 +16,7 @@ export const DEPARTMENTS: ReadonlyArray<{
 export const PERMISSIONS = {
   // Admin
   EMPLOYEE_MANAGE: 'employee.manage',
+  EMAIL_PROVISION_MANAGE: 'email_provision.manage',
   PERMISSION_MANAGE: 'permission.manage',
   TARGET_MANAGE: 'target.manage',
   AUDIT_VIEW: 'audit.view',
@@ -29,6 +30,7 @@ export const PERMISSIONS = {
   // HR
   EMPLOYEE_VIEW_DIRECTORY: 'employee.view_directory',
   EMPLOYEE_EDIT_HR: 'employee.edit_hr',
+  EMAIL_REQUEST_CREATE: 'email_request.create',
   JOB_APPLICATION_MANAGE: 'job_application.manage',
   LEAVE_APPROVE: 'leave.approve',
 
@@ -80,6 +82,7 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: Record<DepartmentCode, readonly Per
   hr: [
     PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY,
     PERMISSIONS.EMPLOYEE_EDIT_HR,
+    PERMISSIONS.EMAIL_REQUEST_CREATE,
     PERMISSIONS.JOB_APPLICATION_MANAGE,
     PERMISSIONS.LEAVE_APPROVE,
     ...COMMON_PERMISSIONS,
@@ -139,22 +142,104 @@ export function departmentDisplayName(roleOrDept?: UserRole | DepartmentCode | n
   return DEPARTMENTS.find((d) => d.code === code)?.name ?? 'Sales';
 }
 
-/** Resolves effective permission set for a user (live server list if loaded, else department defaults). */
+export function resolveDepartmentCode(
+  profile: Pick<Profile, 'role' | 'department_code'> | null | undefined,
+): DepartmentCode {
+  return normalizeDepartmentCode(profile?.department_code ?? profile?.role);
+}
+
+export function resolveOrgRole(
+  profile: Pick<Profile, 'role' | 'department_code' | 'org_role'> | null | undefined,
+): OrgRole {
+  if (!profile) return 'employee';
+  const dept = resolveDepartmentCode(profile);
+  if (dept === 'admin' || profile.org_role === 'admin') {
+    return 'admin';
+  }
+  if (profile.org_role === 'team_lead') {
+    return 'team_lead';
+  }
+  return 'employee';
+}
+
+export function isAdminProfile(
+  profile: Pick<Profile, 'role' | 'department_code' | 'org_role' | 'status'> | null | undefined,
+): boolean {
+  return Boolean(profile && profile.status === 'active' && resolveOrgRole(profile) === 'admin');
+}
+
+export function isTeamLeadProfile(
+  profile: Pick<Profile, 'role' | 'department_code' | 'org_role' | 'status'> | null | undefined,
+): boolean {
+  return Boolean(profile && profile.status === 'active' && resolveOrgRole(profile) === 'team_lead');
+}
+
+export function isEmployeeProfile(
+  profile: Pick<Profile, 'role' | 'department_code' | 'org_role' | 'status'> | null | undefined,
+): boolean {
+  return Boolean(profile && profile.status === 'active' && resolveOrgRole(profile) === 'employee');
+}
+
+export function orgRoleDisplayName(orgRole: OrgRole): string {
+  return ORG_ROLE_LABELS[orgRole] ?? 'Employee';
+}
+
+export function profileRoleBadgeLabel(
+  profile: Pick<Profile, 'role' | 'department_code' | 'org_role'> | null | undefined,
+): string {
+  if (!profile) return 'Employee';
+  const dept = resolveDepartmentCode(profile);
+  const orgRole = resolveOrgRole(profile);
+  if (orgRole === 'admin') return 'Admin';
+  return `${departmentDisplayName(dept)} · ${orgRoleDisplayName(orgRole)}`;
+}
+
+export const EMPLOYEE_RESTRICTED_PERMISSIONS: readonly PermissionCode[] = [
+  PERMISSIONS.EMPLOYEE_MANAGE,
+  PERMISSIONS.EMAIL_PROVISION_MANAGE,
+  PERMISSIONS.PERMISSION_MANAGE,
+  PERMISSIONS.TARGET_MANAGE,
+  PERMISSIONS.AUDIT_VIEW,
+  PERMISSIONS.BLOG_PUBLISH,
+  PERMISSIONS.EMPLOYEE_EDIT_HR,
+  PERMISSIONS.EMAIL_REQUEST_CREATE,
+  PERMISSIONS.LEAVE_APPROVE,
+  PERMISSIONS.PARTNER_ONBOARDING_MANAGE,
+  PERMISSIONS.CLIENT_VIEW_ALL,
+];
+
+/** Resolves effective permission set for a user across Department + OrgRole (Admin / Team Lead / Employee). */
 export function resolvePermissions(
-  profile: Pick<Profile, 'role' | 'department_code' | 'status'> | null | undefined,
+  profile: Pick<Profile, 'role' | 'department_code' | 'org_role' | 'status'> | null | undefined,
   serverPermissions?: readonly string[] | null,
 ): Set<PermissionCode> {
   if (!profile || profile.status !== 'active') {
     return new Set();
   }
   const dept = normalizeDepartmentCode(profile.department_code ?? profile.role);
-  if (dept === 'admin') {
+  if (dept === 'admin' || profile.org_role === 'admin') {
     return new Set(ALL_PERMISSION_CODES);
   }
   if (serverPermissions && serverPermissions.length > 0) {
     return new Set(serverPermissions as PermissionCode[]);
   }
-  return new Set(DEFAULT_DEPARTMENT_PERMISSIONS[dept]);
+
+  const base = new Set<PermissionCode>(DEFAULT_DEPARTMENT_PERMISSIONS[dept]);
+  if (profile.org_role === 'team_lead') {
+    base.add(PERMISSIONS.TARGET_MANAGE);
+    base.add(PERMISSIONS.LEAVE_APPROVE);
+    if (dept === 'marketing') {
+      base.add(PERMISSIONS.BLOG_PUBLISH);
+    }
+    return base;
+  }
+
+  if (profile.org_role === 'employee') {
+    for (const perm of EMPLOYEE_RESTRICTED_PERMISSIONS) {
+      base.delete(perm);
+    }
+  }
+  return base;
 }
 
 export function hasPermission(

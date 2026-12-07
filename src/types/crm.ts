@@ -1,5 +1,13 @@
 export type DepartmentCode = 'admin' | 'marketing' | 'hr' | 'sales' | 'finance' | 'support';
 
+export type OrgRole = 'admin' | 'team_lead' | 'employee';
+
+export const ORG_ROLE_LABELS: Record<OrgRole, string> = {
+  admin: 'Admin',
+  team_lead: 'Team Lead',
+  employee: 'Employee',
+};
+
 export type UserRole = DepartmentCode | 'ops' | 'accounts';
 export const UserRole = {
   ADMIN: 'admin' as const,
@@ -206,6 +214,7 @@ export interface Profile {
   department_id?: string;
   department_code?: DepartmentCode;
   role: UserRole;
+  org_role?: OrgRole;
   job_title?: string | null;
   manager_id?: string | null;
   phone?: string | null;
@@ -223,6 +232,7 @@ export interface UserInvitation {
   full_name?: string | null;
   department_id?: string;
   role: UserRole;
+  org_role?: OrgRole;
   job_title?: string | null;
   manager_id?: string | null;
   phone?: string | null;
@@ -746,6 +756,7 @@ export interface Department {
   code: DepartmentCode;
   name: string;
   home_path: string;
+  team_lead_id?: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -819,8 +830,45 @@ export interface LeaveRequest {
   updated_at: string;
 }
 
+/**
+ * Flat leave-request record used by the CRM workspace UI and the shared local
+ * development database. Kept denormalized (employee/department/type labels) so
+ * employee self-service, HR approval queues and Team Lead queues all read the
+ * exact same rows instead of browser-local copies.
+ */
+export interface WorkspaceLeaveRequest {
+  id: string;
+  userId: string;
+  employee: string;
+  dept: string;
+  type: string;
+  dates: string;
+  startDate: string;
+  endDate: string;
+  days: number;
+  reason: string;
+  status: LeaveRequestStatus;
+  createdAt: string;
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+}
+
 export type InternalRequestType = 'equipment' | 'document' | 'reimbursement' | 'access' | 'other';
 export type InternalRequestStatus = 'open' | 'in_review' | 'approved' | 'rejected' | 'closed';
+
+/** Flat internal-request record shared across employee/HR/Team Lead queues. */
+export interface WorkspaceInternalRequest {
+  id: string;
+  userId: string;
+  employee: string;
+  dept: string;
+  type: InternalRequestType;
+  subject: string;
+  status: InternalRequestStatus;
+  created: string;
+  handledBy?: string | null;
+  updatedAt?: string | null;
+}
 
 export interface InternalRequest {
   id: string;
@@ -1030,6 +1078,86 @@ export interface EmployeeWorkSummary {
     requests: EmployeeLeaveSummaryItem[];
   };
 }
+
+export type EmailProvisioningRequestStatus =
+  | 'pending'
+  | 'provisioned'
+  | 'rejected'
+  | 'cancelled';
+
+export type WelcomeEmailStatus = 'not_sent' | 'sent' | 'failed';
+
+export interface EmailProvisioningRequest {
+  id: string;
+  full_name: string;
+  requested_company_email?: string | null;
+  personal_email: string;
+  phone?: string | null;
+  job_title?: string | null;
+  department_id: string;
+  department_code: DepartmentCode;
+  org_role?: OrgRole;
+  requested_by: string;
+  requested_by_name?: string | null;
+  notes?: string | null;
+  status: EmailProvisioningRequestStatus;
+  provisioned_email?: string | null;
+  provisioned_user_id?: string | null;
+  provisioned_by?: string | null;
+  provisioned_at?: string | null;
+  welcome_email_status: WelcomeEmailStatus;
+  welcome_email_error?: string | null;
+  rejection_reason?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateEmailProvisioningRequestInput {
+  fullName: string;
+  requestedCompanyEmail: string;
+  personalEmail: string;
+  departmentCode: DepartmentCode;
+  orgRole?: OrgRole;
+  jobTitle?: string;
+  phone?: string;
+  notes?: string;
+  requestedBy?: string;
+}
+
+export interface ProvisionEmployeeEmailInput {
+  requestId?: string;
+  companyEmail: string;
+  password: string;
+  fullName: string;
+  personalEmail: string;
+  departmentCode: DepartmentCode;
+  orgRole?: OrgRole;
+  jobTitle?: string;
+  phone?: string;
+}
+
+export interface ProvisionEmployeeEmailResult {
+  userId: string;
+  companyEmail: string;
+  personalEmail: string;
+  departmentCode: DepartmentCode;
+  orgRole?: OrgRole;
+  welcomeEmailStatus: WelcomeEmailStatus;
+  welcomeEmailError?: string | null;
+  profile: Profile;
+}
+
+export interface AddTeamUserInput {
+  fullName: string;
+  companyEmail: string;
+  password: string;
+  departmentCode: DepartmentCode;
+  orgRole?: OrgRole;
+  personalEmail?: string;
+  jobTitle?: string;
+  phone?: string;
+}
+
 
 
 

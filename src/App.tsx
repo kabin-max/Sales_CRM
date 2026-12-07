@@ -1,5 +1,5 @@
 import React from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { RoleGuard } from './components/auth/RoleGuard';
 import { AppLayout } from './components/layout/AppLayout';
@@ -13,17 +13,47 @@ import { TeamPage } from './pages/admin/TeamPage';
 import { AuditSecurityPage } from './pages/admin/AuditSecurityPage';
 import { DepartmentWorkspacePage } from './pages/DepartmentWorkspacePage';
 import { MyProfilePage } from './pages/MyProfilePage';
+import { PartnerOnboardingPage } from './pages/sales/PartnerOnboardingPage';
+import { PartnerAnnouncementsPage } from './pages/PartnerAnnouncementsPage';
+import { TeamLeadWorkspacePage } from './pages/TeamLeadWorkspacePage';
+import { BlogsPage } from './pages/marketing/BlogsPage';
+import { BlogEditorPage } from './pages/marketing/BlogEditorPage';
+import { CareersPage } from './pages/marketing/CareersPage';
+import { CareerEditorPage } from './pages/marketing/CareerEditorPage';
+import { PartnersPage } from './pages/marketing/PartnersPage';
+import { JobApplicationsPage } from './pages/hr/JobApplicationsPage';
+import { BillingPage } from './pages/finance/BillingPage';
+import AwsInvoiceCleanerPage from './pages/finance/AwsInvoiceCleanerPage';
+import SupportTicketsPage from './pages/support/SupportTicketsPage';
+import SupportTicketDetailPage from './pages/support/SupportTicketDetailPage';
+import InquiriesPage from './pages/support/InquiriesPage';
+import ConsultationsPage from './pages/support/ConsultationsPage';
+import ProductQueriesPage from './pages/support/ProductQueriesPage';
 import { useAuth } from './context/AuthContext';
+import { LoginPage } from './pages/LoginPage';
 import { PERMISSIONS, departmentHomePath } from './lib/rbac';
 
 const DepartmentHomeRedirect: React.FC = () => {
   const { profile } = useAuth();
-  return <Navigate to={departmentHomePath(profile?.role)} replace />;
+  return <Navigate to={departmentHomePath(profile?.department_code ?? profile?.role)} replace />;
+};
+
+const SupportTicketDetailRoute: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
+  const isUuid = Boolean(
+    id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id),
+  );
+  if (!isUuid) {
+    return <Navigate to="/support/tickets" replace />;
+  }
+  return <SupportTicketDetailPage />;
 };
 
 export const App: React.FC = () => {
   return (
     <Routes>
+      <Route path="/login" element={<LoginPage />} />
+
       {/* Authenticated Workspace */}
       <Route
         element={
@@ -33,13 +63,22 @@ export const App: React.FC = () => {
         }
       >
         <Route path="/" element={<DepartmentHomeRedirect />} />
-        <Route path="/login" element={<DepartmentHomeRedirect />} />
 
         {/* Admin (All Departments) */}
         <Route
           path="/admin"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.EMPLOYEE_MANAGE}>
+              <DepartmentWorkspacePage view="admin-overview" />
+            </RoleGuard>
+          }
+        />
+        {/* Personal / team / org-scoped overview. The page itself renders
+            Organization, Team Lead, or Employee scope based on the profile. */}
+        <Route
+          path="/overview"
+          element={
+            <RoleGuard>
               <DepartmentWorkspacePage view="admin-overview" />
             </RoleGuard>
           }
@@ -114,7 +153,7 @@ export const App: React.FC = () => {
           path="/sales/partner-onboarding"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.PARTNER_ONBOARDING_MANAGE}>
-              <DepartmentWorkspacePage view="sales-partner-onboarding" />
+              <PartnerOnboardingPage />
             </RoleGuard>
           }
         />
@@ -142,7 +181,23 @@ export const App: React.FC = () => {
           path="/marketing/blogs"
           element={
             <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
-              <DepartmentWorkspacePage view="marketing-blogs" />
+              <BlogsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/blogs/new"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
+              <BlogEditorPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/blogs/:id"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
+              <BlogEditorPage />
             </RoleGuard>
           }
         />
@@ -150,7 +205,23 @@ export const App: React.FC = () => {
           path="/marketing/careers"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
-              <DepartmentWorkspacePage view="marketing-careers" />
+              <CareersPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/careers/new"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
+              <CareerEditorPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/careers/:id"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
+              <CareerEditorPage />
             </RoleGuard>
           }
         />
@@ -158,7 +229,7 @@ export const App: React.FC = () => {
           path="/marketing/partners"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.PARTNER_LISTING_MANAGE}>
-              <DepartmentWorkspacePage view="marketing-partners" />
+              <PartnersPage />
             </RoleGuard>
           }
         />
@@ -173,10 +244,26 @@ export const App: React.FC = () => {
           }
         />
         <Route
+          path="/hr/employees"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY, PERMISSIONS.EMAIL_REQUEST_CREATE]}>
+              <DepartmentWorkspacePage view="hr-employees" />
+            </RoleGuard>
+          }
+        />
+        <Route
           path="/hr/applications"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.JOB_APPLICATION_MANAGE}>
-              <DepartmentWorkspacePage view="hr-applications" />
+              <JobApplicationsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/hr/applications/:careerId"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.JOB_APPLICATION_MANAGE}>
+              <JobApplicationsPage />
             </RoleGuard>
           }
         />
@@ -202,7 +289,7 @@ export const App: React.FC = () => {
           path="/finance/billing"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
-              <DepartmentWorkspacePage view="finance-billing" />
+              <BillingPage />
             </RoleGuard>
           }
         />
@@ -210,7 +297,7 @@ export const App: React.FC = () => {
           path="/finance/aws-cleaner"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
-              <DepartmentWorkspacePage view="finance-aws-cleaner" />
+              <AwsInvoiceCleanerPage />
             </RoleGuard>
           }
         />
@@ -228,7 +315,15 @@ export const App: React.FC = () => {
           path="/support/tickets"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.TICKET_MANAGE}>
-              <DepartmentWorkspacePage view="support-tickets" />
+              <SupportTicketsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/support/tickets/:id"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.TICKET_MANAGE}>
+              <SupportTicketDetailPage />
             </RoleGuard>
           }
         />
@@ -236,7 +331,7 @@ export const App: React.FC = () => {
           path="/support/inquiries"
           element={
             <RoleGuard requiredPermission={[PERMISSIONS.INQUIRY_MANAGE, PERMISSIONS.INQUIRY_VIEW_ASSIGNED]}>
-              <DepartmentWorkspacePage view="support-inquiries" />
+              <InquiriesPage />
             </RoleGuard>
           }
         />
@@ -244,7 +339,7 @@ export const App: React.FC = () => {
           path="/support/consultations"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.CONSULTATION_MANAGE}>
-              <DepartmentWorkspacePage view="support-consultations" />
+              <ConsultationsPage />
             </RoleGuard>
           }
         />
@@ -252,7 +347,158 @@ export const App: React.FC = () => {
           path="/support/product-queries"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.PRODUCT_QUERY_MANAGE}>
-              <DepartmentWorkspacePage view="support-queries" />
+              <ProductQueriesPage />
+            </RoleGuard>
+          }
+        />
+
+        {/* Shared Digo-CMS Common Routes */}
+        <Route
+          path="/blogs"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
+              <BlogsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/editor"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
+              <BlogEditorPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/editor/:id"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
+              <BlogEditorPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/careers"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
+              <CareersPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/career-editor"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
+              <CareerEditorPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/career-editor/:id"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
+              <CareerEditorPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/career-applications"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.JOB_APPLICATION_MANAGE}>
+              <JobApplicationsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/career-applications/:careerId"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.JOB_APPLICATION_MANAGE}>
+              <JobApplicationsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/partners"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.PARTNER_LISTING_MANAGE}>
+              <PartnersPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/partner-onboarding"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.PARTNER_ONBOARDING_MANAGE}>
+              <PartnerOnboardingPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/partner-announcements"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.PARTNER_ONBOARDING_MANAGE}>
+              <PartnerAnnouncementsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/billing"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
+              <BillingPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/aws-cleaner"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
+              <AwsInvoiceCleanerPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/inquiries"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.INQUIRY_MANAGE, PERMISSIONS.INQUIRY_VIEW_ASSIGNED]}>
+              <InquiriesPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/consultations"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.CONSULTATION_MANAGE}>
+              <ConsultationsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/product-queries"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.PRODUCT_QUERY_MANAGE}>
+              <ProductQueriesPage />
+            </RoleGuard>
+          }
+        />
+        {/* Digo-CMS compatibility alias. Valid ticket references are UUIDs; any
+            other /support/<segment> is not a known route and must fall through
+            to the catch-all redirect instead of rendering a blank ticket. */}
+        <Route
+          path="/support/:id"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.TICKET_MANAGE}>
+              <SupportTicketDetailRoute />
+            </RoleGuard>
+          }
+        />
+
+        {/* Team Lead Workspace */}
+        <Route
+          path="/team"
+          element={
+            <RoleGuard requiredOrgRole={['admin', 'team_lead']}>
+              <TeamLeadWorkspacePage />
             </RoleGuard>
           }
         />
@@ -278,7 +524,7 @@ export const App: React.FC = () => {
           path="/profile"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.PROFILE_VIEW_OWN}>
-              <DepartmentWorkspacePage view="me-profile" />
+              <MyProfilePage />
             </RoleGuard>
           }
         />

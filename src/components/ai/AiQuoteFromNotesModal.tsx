@@ -29,9 +29,7 @@ export const AiQuoteFromNotesModal: React.FC<AiQuoteFromNotesModalProps> = ({
   onApplyLines,
   exchangeRate = 136.5,
 }) => {
-  const [inputText, setInputText] = useState(
-    'Customer email from Bagmati FinTech:\n"We need 8 vCPU, 16 GB RAM, 200 GB SSD storage running Ubuntu 24.04 in Mumbai (ap-south-1). Also need S3 storage estimated at 5 TB monthly, and a 20-seat AWS Certified Solutions Architect training batch for our dev team."'
-  );
+  const [inputText, setInputText] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [extractedLines, setExtractedLines] = useState<ExtractedQuoteLine[] | null>(null);
 
@@ -180,7 +178,7 @@ export const AiQuoteFromNotesModal: React.FC<AiQuoteFromNotesModalProps> = ({
               rows={4}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="e.g. 8 vCPU, 16 GB RAM, Ubuntu 24.04 in Mumbai, 5 TB S3 storage..."
+              placeholder="Paste customer notes or email requirements..."
               className="crm-textarea font-mono"
             />
           </div>

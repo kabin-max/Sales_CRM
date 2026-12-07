@@ -2,7 +2,7 @@ import { supabase, isSupabaseConfigured } from './supabase';
 import { loadLocalDb, saveLocalDb } from './crmStore';
 import { formatNpr, getKathmanduDateString } from './formatters';
 import { isNepalWorkingDay } from './nepalCalendar';
-import { PERMISSIONS, hasPermission, normalizeDepartmentCode, resolvePermissions } from './rbac';
+import { PERMISSIONS, hasPermission, resolveDepartmentCode, resolvePermissions } from './rbac';
 import {
   EMPLOYEE_DOCUMENT_TYPE_LABELS,
   type AllowedEmployeeFileMime,
@@ -162,10 +162,7 @@ function generateId(prefix: string): string {
 
 function getActiveSessionUserId(): string | null {
   if (typeof window !== 'undefined' && window.localStorage) {
-    return (
-      window.localStorage.getItem('digo_sales_crm_active_user_v1') ||
-      window.localStorage.getItem('digo_active_persona_id')
-    );
+    return window.localStorage.getItem('digo_sales_crm_active_user_v1');
   }
   return null;
 }
@@ -253,7 +250,7 @@ function enforceTargetUserAccess(
   if (effectiveUserId === actor.id) {
     return effectiveUserId;
   }
-  const isAdmin = normalizeDepartmentCode(actor.role) === 'admin';
+  const isAdmin = resolveDepartmentCode(actor) === 'admin';
   const canManage = allowEmployeeManage && hasPermission(permissions, PERMISSIONS.EMPLOYEE_MANAGE);
   if (!isAdmin && !canManage) {
     throw new Error('FORBIDDEN: You can only access your own employee records.');
@@ -592,7 +589,7 @@ export const employeeProfileService = {
     onProgress?: (percent: number) => void;
   }): Promise<EmployeeDocument> {
     const { actor, permissions } = await resolveAuthenticatedActor(params.actorId);
-    const isAdmin = normalizeDepartmentCode(actor.role) === 'admin';
+    const isAdmin = resolveDepartmentCode(actor) === 'admin';
     const canManage = hasPermission(permissions, PERMISSIONS.EMPLOYEE_MANAGE);
 
     params.onProgress?.(15);
@@ -702,7 +699,7 @@ export const employeeProfileService = {
     revoke: () => void;
   }> {
     const { actor, permissions } = await resolveAuthenticatedActor(params.actorId);
-    const isAdmin = normalizeDepartmentCode(actor.role) === 'admin';
+    const isAdmin = resolveDepartmentCode(actor) === 'admin';
     const canManage = hasPermission(permissions, PERMISSIONS.EMPLOYEE_MANAGE);
 
     if (isSupabaseConfigured && supabase) {
@@ -788,7 +785,7 @@ export const employeeProfileService = {
     revoke: () => void;
   }> {
     const { actor, permissions } = await resolveAuthenticatedActor(params.actorId);
-    const isAdmin = normalizeDepartmentCode(actor.role) === 'admin';
+    const isAdmin = resolveDepartmentCode(actor) === 'admin';
     const canManage = hasPermission(permissions, PERMISSIONS.EMPLOYEE_MANAGE);
 
     if (isSupabaseConfigured && supabase) {
@@ -851,7 +848,7 @@ export const employeeProfileService = {
     effectiveTo?: string | null;
   }): Promise<EmployeeContract> {
     const { actor, permissions } = await resolveAuthenticatedActor(params.actorId);
-    const isAdmin = normalizeDepartmentCode(actor.role) === 'admin';
+    const isAdmin = resolveDepartmentCode(actor) === 'admin';
     const canManage = hasPermission(permissions, PERMISSIONS.EMPLOYEE_MANAGE);
     if (!isAdmin && !canManage) {
       throw new Error('FORBIDDEN: Employment contracts are read-only for employees.');
@@ -1096,7 +1093,7 @@ export const employeeProfileService = {
     // 1. Working days (sourced from daily_progress_logs)
     const loggedDates = Array.from(new Set(monthDailyLogs.map((l) => l.log_date))).sort();
     const daysWorked = loggedDates.length;
-    const deptCode = normalizeDepartmentCode(targetProfile.role);
+    const deptCode = resolveDepartmentCode(targetProfile);
     const hasAttendanceSource = deptCode === 'sales' || daysWorked > 0;
 
     // 2. Assigned KPIs (sales_targets + employee_targets)

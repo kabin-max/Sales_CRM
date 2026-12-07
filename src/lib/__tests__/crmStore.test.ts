@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { crmStore, crmService } from '../crmStore';
-import { DEMO_USERS } from '../seedData';
+import { TEST_USERS, seedCrmTestState } from './testFixtures';
 import { normalizePhone, normalizeEmail } from '../formatters';
 import { DealStage, CurrencyCode, ActivityType } from '../../types/crm';
 import {
@@ -12,8 +12,7 @@ import {
 
 describe('Sales CRM Core Data Layer & Business Logic', () => {
   beforeEach(async () => {
-    // Reset seed data
-    await crmStore.resetToSeedData();
+    await seedCrmTestState();
   });
 
   describe('Phone and Email Normalization (Kathmandu Rules)', () => {
@@ -565,12 +564,12 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
   describe('Cross-Salesperson Contact Privacy, Download Ban & Simulated Earnings', () => {
     it('hides phone number and email address from Sales B when client or lead is onboarded by Sales A', async () => {
       // Sales B (Bikash) lists clients and leads
-      const clientsForSalesB = await crmService.listClients(DEMO_USERS.SALES_BIKASH);
+      const clientsForSalesB = await crmService.listClients(TEST_USERS.SALES_BIKASH);
       const sitaClientSeenByBikash = clientsForSalesB.find(
-        (c) => c.owner_id === DEMO_USERS.SALES_SITA
+        (c) => c.owner_id === TEST_USERS.SALES_SITA
       );
       const bikashOwnClient = clientsForSalesB.find(
-        (c) => c.owner_id === DEMO_USERS.SALES_BIKASH
+        (c) => c.owner_id === TEST_USERS.SALES_BIKASH
       );
 
       expect(sitaClientSeenByBikash).toBeDefined();
@@ -583,9 +582,9 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(bikashOwnClient?.phone.length).toBeGreaterThan(0);
 
       // Leads privacy check
-      const leadsForSalesB = await crmService.listLeads(DEMO_USERS.SALES_BIKASH);
+      const leadsForSalesB = await crmService.listLeads(TEST_USERS.SALES_BIKASH);
       const sitaLeadSeenByBikash = leadsForSalesB.find(
-        (l) => l.owner_id === DEMO_USERS.SALES_SITA
+        (l) => l.owner_id === TEST_USERS.SALES_SITA
       );
       expect(sitaLeadSeenByBikash).toBeDefined();
       expect(sitaLeadSeenByBikash?.is_contact_hidden).toBe(true);
@@ -594,7 +593,7 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
     });
 
     it('strictly denies downloading the contact list and records a blocked audit log', async () => {
-      await expect(crmStore.exportContactList(DEMO_USERS.SALES_BIKASH)).rejects.toThrow(
+      await expect(crmStore.exportContactList(TEST_USERS.SALES_BIKASH)).rejects.toThrow(
         /CONTACT_DOWNLOAD_DENIED/
       );
 
@@ -608,20 +607,20 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
     it('computes per-salesperson client targets, earning targets, and total simulated earnings', async () => {
       const now = new Date();
       await crmStore.setSalesTarget({
-        userId: DEMO_USERS.SALES_SITA,
+        userId: TEST_USERS.SALES_SITA,
         periodYear: now.getFullYear(),
         periodMonth: now.getMonth() + 1,
         clientsTarget: 8,
         targetAmountNpr: 1500000,
         currency: CurrencyCode.NPR,
-        setBy: DEMO_USERS.ADMIN_AARAV,
+        setBy: TEST_USERS.ADMIN_AARAV,
       });
 
       const summary = await crmStore.getSalesPerformanceSummary(
         now.getFullYear(),
         now.getMonth() + 1
       );
-      const sitaPerf = summary.find((s) => s.userId === DEMO_USERS.SALES_SITA);
+      const sitaPerf = summary.find((s) => s.userId === TEST_USERS.SALES_SITA);
 
       expect(sitaPerf).toBeDefined();
       expect(sitaPerf?.clientTarget).toBe(8);
@@ -693,16 +692,15 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
     });
 
     it('syncs newly added salesperson follow-up tasks to both Tasks list and Schedule Calendar', async () => {
-      window.localStorage.setItem('digo_sales_crm_active_user_v1', DEMO_USERS.SALES_SITA);
-      window.localStorage.setItem('digo_active_persona_id', DEMO_USERS.SALES_SITA);
+      window.localStorage.setItem('digo_sales_crm_active_user_v1', TEST_USERS.SALES_SITA);
       const clients = await crmStore.getClients();
-      const sitaClient = clients.find((c) => (c.ownerId || c.owner_id) === DEMO_USERS.SALES_SITA)!;
+      const sitaClient = clients.find((c) => (c.ownerId || c.owner_id) === TEST_USERS.SALES_SITA)!;
       expect(sitaClient).toBeDefined();
 
       const created = await crmStore.createActivity({
         type: ActivityType.FOLLOW_UP,
         clientId: sitaClient.id,
-        performedBy: DEMO_USERS.SALES_SITA,
+        performedBy: TEST_USERS.SALES_SITA,
         title: 'Review cloud migration proposal with CTO',
         description: 'Confirm Q1 rollout dates',
         activityDate: '2026-12-15T12:00:00.000Z',

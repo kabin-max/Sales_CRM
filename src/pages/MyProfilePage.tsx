@@ -13,7 +13,7 @@ import {
 } from '../lib/formatters';
 import {
   departmentDisplayName,
-  normalizeDepartmentCode,
+  resolveDepartmentCode,
   resolvePermissions,
 } from '../lib/rbac';
 import {
@@ -128,7 +128,7 @@ export const MyProfilePage: React.FC = () => {
     }
   };
 
-  const deptCode = normalizeDepartmentCode(profile?.role);
+  const deptCode = resolveDepartmentCode(profile);
   const displayName = profile?.fullName || profile?.full_name || 'Employee';
   const grantedPermissions = useMemo(() => Array.from(resolvePermissions(profile)), [profile]);
 

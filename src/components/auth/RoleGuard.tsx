@@ -1,13 +1,12 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowLeft } from '@phosphor-icons/react';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { UserRole } from '../../types/crm';
+import { UserRole, type OrgRole } from '../../types/crm';
 import {
-  departmentDisplayName,
   departmentHomePath,
   hasPermission,
   normalizeDepartmentCode,
+  resolveOrgRole,
   resolvePermissions,
   type PermissionCode,
 } from '../../lib/rbac';
@@ -15,19 +14,22 @@ import {
 interface RoleGuardProps {
   requiredRole?: UserRole | readonly UserRole[];
   requiredPermission?: PermissionCode | readonly PermissionCode[];
+  requiredOrgRole?: OrgRole | readonly OrgRole[];
   children: React.ReactNode;
 }
 
 export const RoleGuard: React.FC<RoleGuardProps> = ({
   requiredRole,
   requiredPermission,
+  requiredOrgRole,
   children,
 }) => {
   const { profile } = useAuth();
-  const userDept = normalizeDepartmentCode(profile?.role);
+  const userDept = normalizeDepartmentCode(profile?.department_code ?? profile?.role);
+  const userOrgRole = resolveOrgRole(profile);
   const granted = resolvePermissions(profile);
 
-  const isAdmin = userDept === 'admin' && profile?.status === 'active';
+  const isAdmin = (userDept === 'admin' || userOrgRole === 'admin') && profile?.status === 'active';
   let allowed = isAdmin;
 
   if (!allowed && profile?.status === 'active') {
@@ -36,9 +38,12 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({
       (Array.isArray(requiredRole) ? requiredRole : [requiredRole]).some(
         (r) => normalizeDepartmentCode(r) === userDept,
       );
+    const orgRoleOk =
+      !requiredOrgRole ||
+      (Array.isArray(requiredOrgRole) ? requiredOrgRole : [requiredOrgRole]).includes(userOrgRole);
     const permOk =
       !requiredPermission || hasPermission(granted, requiredPermission, 'any');
-    allowed = roleOk && permOk;
+    allowed = roleOk && orgRoleOk && permOk;
   }
 
   if (allowed) {
@@ -46,21 +51,5 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({
   }
 
   const homePath = departmentHomePath(userDept);
-  const deptLabel = departmentDisplayName(userDept);
-
-  return (
-    <div className="crm-page">
-      <div className="mx-auto mt-12 max-w-md crm-card p-6 text-center">
-        <span className="crm-badge crm-badge-rose mb-2">403 Forbidden</span>
-        <h2 className="text-base font-semibold text-slate-900">Access Restricted</h2>
-        <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-          Your department (<strong>{deptLabel}</strong>) does not have permission to view this page.
-        </p>
-        <Link to={homePath} className="crm-btn-primary mt-5">
-          <ArrowLeft aria-hidden="true" weight="bold" size={14} />
-          <span>Back to {deptLabel}</span>
-        </Link>
-      </div>
-    </div>
-  );
+  return <Navigate to={homePath} replace />;
 };

@@ -19,20 +19,15 @@ export const WebsiteWebhookModal: React.FC<WebsiteWebhookModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [successResult, setSuccessResult] = useState<Lead | null>(null);
 
-  const [contactName, setContactName] = useState('Prashant Sharma');
-  const [companyName, setCompanyName] = useState('Himalayan Cloud FinTech');
-  const [phone, setPhone] = useState('9851098765');
-  const [email, setEmail] = useState('prashant.sharma@himalayancloud.com.np');
-  const [city, setCity] = useState('Kathmandu');
-  const [panNumber, setPanNumber] = useState('601239874');
-  const [interests, setInterests] = useState<LeadInterest[]>([
-    'AWS resale/billing',
-    'DevOps/migration',
-  ]);
-  const [marketingConsent, setMarketingConsent] = useState(true);
-  const [notes, setNotes] = useState(
-    'Inquiry from digosolution.com: "We spend ~$3,500/mo on AWS. Looking for local NPR invoicing, VAT bill, and DevOps infrastructure support."'
-  );
+  const [contactName, setContactName] = useState('');
+  const [companyName, setCompanyName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [city, setCity] = useState('');
+  const [panNumber, setPanNumber] = useState('');
+  const [interests, setInterests] = useState<LeadInterest[]>([]);
+  const [marketingConsent, setMarketingConsent] = useState(false);
+  const [notes, setNotes] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;

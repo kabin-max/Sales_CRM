@@ -19,26 +19,39 @@ describe('RBAC permissions & SQL parity', () => {
     resolve(process.cwd(), 'supabase/migrations/005_employee_platform.sql'),
     'utf8',
   );
+  const sql010 = readFileSync(
+    resolve(process.cwd(), 'supabase/migrations/010_email_provisioning_requests.sql'),
+    'utf8',
+  );
 
-  it('keeps PERMISSIONS in exact sync with migration 005_employee_platform.sql', () => {
-    const insertBlock = sql005.match(
+  it('keeps PERMISSIONS in exact sync with migrations 005 and 010', () => {
+    const insert005 = sql005.match(
       /INSERT INTO public\.permissions \(code, module, description\) VALUES([\s\S]*?)ON CONFLICT/,
     );
-    expect(insertBlock).not.toBeNull();
+    const insert010 = sql010.match(
+      /INSERT INTO public\.permissions \(code, module, description\) VALUES([\s\S]*?)ON CONFLICT/,
+    );
+    expect(insert005).not.toBeNull();
+    expect(insert010).not.toBeNull();
 
-    const sqlCodes = Array.from(
-      insertBlock![1].matchAll(/\('([a-z_]+\.[a-z_]+)',\s*'([a-z_]+)',/g),
-    ).map((m) => m[1]);
+    const sqlCodes = [
+      ...Array.from(insert005![1].matchAll(/\('([a-z_]+\.[a-z_]+)',\s*'([a-z_]+)',/g)).map((m) => m[1]),
+      ...Array.from(insert010![1].matchAll(/\('([a-z_]+\.[a-z_]+)',\s*'([a-z_]+)',/g)).map((m) => m[1]),
+    ];
 
     expect(new Set(sqlCodes)).toEqual(new Set(ALL_PERMISSION_CODES));
     expect(sqlCodes.length).toBe(ALL_PERMISSION_CODES.length);
   });
 
-  it('keeps DEFAULT_DEPARTMENT_PERMISSIONS in exact sync with migration 005 department_permissions seed', () => {
-    const grantBlock = sql005.match(
+  it('keeps DEFAULT_DEPARTMENT_PERMISSIONS in exact sync with migrations 005 and 010', () => {
+    const grant005 = sql005.match(
       /INSERT INTO public\.department_permissions \(department_id, permission_code\)\s*SELECT d\.id, g\.code\s*FROM \(VALUES([\s\S]*?)\) AS g/,
     );
-    expect(grantBlock).not.toBeNull();
+    const grant010 = sql010.match(
+      /INSERT INTO public\.department_permissions \(department_id, permission_code\)[\s\S]*?VALUES([\s\S]*?)\) AS g/,
+    );
+    expect(grant005).not.toBeNull();
+    expect(grant010).not.toBeNull();
 
     const sqlCommon = Array.from(
       sql005
@@ -47,10 +60,12 @@ describe('RBAC permissions & SQL parity', () => {
     ).map((m) => m[1]);
 
     const sqlGrantsByDept = new Map<string, Set<string>>();
-    for (const m of grantBlock![1].matchAll(/\('([a-z_]+)',\s*'([a-z_]+\.[a-z_]+)'\)/g)) {
-      const [, dept, code] = m;
-      if (!sqlGrantsByDept.has(dept)) sqlGrantsByDept.set(dept, new Set());
-      sqlGrantsByDept.get(dept)!.add(code);
+    for (const block of [grant005![1], grant010![1]]) {
+      for (const m of block.matchAll(/\('([a-z_]+)',\s*'([a-z_]+\.[a-z_]+)'\)/g)) {
+        const [, dept, code] = m;
+        if (!sqlGrantsByDept.has(dept)) sqlGrantsByDept.set(dept, new Set());
+        sqlGrantsByDept.get(dept)!.add(code);
+      }
     }
 
     for (const dept of DEPARTMENTS) {

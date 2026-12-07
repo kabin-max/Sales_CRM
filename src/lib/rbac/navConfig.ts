@@ -1,3 +1,4 @@
+import type { OrgRole } from '@/types/crm';
 import { PERMISSIONS, type PermissionCode, hasPermission } from './permissions';
 
 export type NavSection =
@@ -231,7 +232,21 @@ export const NAV_ITEMS: readonly NavItem[] = [
     anyOf: [PERMISSIONS.PRODUCT_QUERY_MANAGE],
   },
 
-  // Common employee self-service
+  // Common employee self-service + Team Lead Workspace
+  {
+    id: 'workspace-overview',
+    label: 'My Overview',
+    path: '/overview',
+    section: 'common',
+    anyOf: [],
+  },
+  {
+    id: 'team-lead-workspace',
+    label: 'My Team & Targets',
+    path: '/team',
+    section: 'common',
+    anyOf: [PERMISSIONS.TARGET_MANAGE],
+  },
   {
     id: 'common-leave',
     label: 'My Leave',
@@ -250,19 +265,38 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 export function getVisibleNavItems(
   grantedPermissions: ReadonlySet<string>,
-  options?: { isAdmin?: boolean }
+  options?: {
+    isAdmin?: boolean;
+    includeAdminSubItems?: boolean;
+    orgRole?: OrgRole;
+  }
 ): NavItem[] {
   const isAdmin =
     options?.isAdmin ??
-    (grantedPermissions.has('*') ||
+    (options?.orgRole === 'admin' ||
+      grantedPermissions.has('*') ||
       (grantedPermissions.has(PERMISSIONS.EMPLOYEE_MANAGE) &&
         grantedPermissions.has(PERMISSIONS.PERMISSION_MANAGE)));
+  const includeAdminSubItems = options?.includeAdminSubItems ?? false;
   const seenPaths = new Set<string>();
   return NAV_ITEMS.filter((item) => {
-    if (isAdmin && !item.showInAdminSidebar) return false;
+    if (item.id === 'workspace-overview' && isAdmin) {
+      return false;
+    }
+    if (item.id === 'team-lead-workspace' && options?.orgRole !== 'team_lead') {
+      return false;
+    }
+    if (options?.orgRole === 'employee') {
+      if (item.id === 'fin-invoices') {
+        // Finance employees focus on their assigned delivery/billing handoffs & AWS bill cleaning
+        return false;
+      }
+    }
+    if (isAdmin && !includeAdminSubItems && !item.showInAdminSidebar) return false;
     if (!hasPermission(grantedPermissions, item.anyOf, 'any')) return false;
-    if (seenPaths.has(item.path)) return false;
-    seenPaths.add(item.path);
+    const dedupeKey = includeAdminSubItems ? `${item.section}:${item.path}` : item.path;
+    if (seenPaths.has(dedupeKey)) return false;
+    seenPaths.add(dedupeKey);
     return true;
   });
 }

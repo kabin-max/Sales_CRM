@@ -7,6 +7,50 @@ import {
   type PermissionCode,
 } from './permissions';
 
+const PERMISSION_OVERRIDES_STORAGE_KEY = 'digo_crm_department_permission_overrides_v1';
+
+type DepartmentPermissionOverrides = Record<string, PermissionCode[]>;
+
+function readLocalPermissionOverrides(): DepartmentPermissionOverrides {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(PERMISSION_OVERRIDES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return parsed as DepartmentPermissionOverrides;
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
+}
+
+function writeLocalPermissionOverrides(overrides: DepartmentPermissionOverrides): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PERMISSION_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** Effective permission set for a department, accounting for admin overrides. */
+export function getEffectiveDepartmentPermissions(
+  departmentCode: string,
+): PermissionCode[] {
+  const overrides = readLocalPermissionOverrides();
+  if (Object.prototype.hasOwnProperty.call(overrides, departmentCode)) {
+    return [...(overrides[departmentCode] || [])];
+  }
+  return [
+    ...(DEFAULT_DEPARTMENT_PERMISSIONS[departmentCode as keyof typeof DEFAULT_DEPARTMENT_PERMISSIONS] || []),
+  ];
+}
+
 export interface RbacContextPayload {
   active: boolean;
   departmentCode: DepartmentCode | null;
@@ -94,8 +138,12 @@ export const rbacService = {
     if (!isSupabaseConfigured || !supabase) {
       const now = new Date().toISOString();
       const rows: DepartmentPermission[] = [];
-      for (const [dept, perms] of Object.entries(DEFAULT_DEPARTMENT_PERMISSIONS)) {
+      const overrides = readLocalPermissionOverrides();
+      for (const [dept, defaultPerms] of Object.entries(DEFAULT_DEPARTMENT_PERMISSIONS)) {
         if (departmentId && dept !== departmentId) continue;
+        const perms = Object.prototype.hasOwnProperty.call(overrides, dept)
+          ? overrides[dept]
+          : defaultPerms;
         for (const code of perms) {
           rows.push({
             id: `${dept}:${code}`,
@@ -123,7 +171,20 @@ export const rbacService = {
     enabled: boolean,
   ): Promise<void> {
     if (!isSupabaseConfigured || !supabase) {
-      throw new Error('Permission editing requires a live Supabase connection.');
+      const overrides = readLocalPermissionOverrides();
+      const current = Object.prototype.hasOwnProperty.call(overrides, departmentId)
+        ? [...overrides[departmentId]]
+        : [
+            ...(DEFAULT_DEPARTMENT_PERMISSIONS[
+              departmentId as keyof typeof DEFAULT_DEPARTMENT_PERMISSIONS
+            ] || []),
+          ];
+      const next = new Set(current);
+      if (enabled) next.add(permissionCode);
+      else next.delete(permissionCode);
+      overrides[departmentId] = Array.from(next);
+      writeLocalPermissionOverrides(overrides);
+      return;
     }
 
     if (enabled) {

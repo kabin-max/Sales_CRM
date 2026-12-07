@@ -9,6 +9,7 @@ import {
   PERMISSIONS,
   getVisibleNavItems,
   hasPermission,
+  resolveOrgRole,
   resolvePermissions,
 } from '../../lib/rbac';
 
@@ -88,10 +89,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         .slice(0, 5)
     : clients.slice(0, 3);
 
-  const navigationShortcuts = getVisibleNavItems(granted)
+  const navigationShortcuts = getVisibleNavItems(granted, {
+    includeAdminSubItems: true,
+    orgRole: resolveOrgRole(profile),
+  })
     .map((item) => ({
       title: item.label,
-      path: item.path,
+      path:
+        item.id === 'fin-handoff'
+          ? '/handoff?tab=accounts'
+          : item.id === 'sup-handoff'
+            ? '/handoff?tab=ops'
+            : item.path,
     }))
     .filter((item) => item.title.toLowerCase().includes(query.toLowerCase()));
 

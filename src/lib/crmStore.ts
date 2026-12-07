@@ -1,36 +1,62 @@
-import { supabase, isSupabaseConfigured } from './supabase';
-import { createInitialSeedState, DEMO_USERS, type CrmDatabaseState } from './seedData';
+import { supabase, isSupabaseConfigured, assertAllowedCompanyEmail, isDesignatedAdminEmail } from './supabase';
+import { createEmptyDatabaseState, type CrmDatabaseState } from './seedData';
 import { clearPrivateEmployeeFileVault } from './employeeProfileService';
 import { getKathmanduDateString, normalizeEmail, normalizePhone } from './formatters';
+import { toBikramSambat } from './nepalCalendar';
+import {
+  DEPARTMENTS,
+  departmentDisplayName,
+  normalizeDepartmentCode,
+  rbacService,
+  resolveDepartmentCode,
+  resolveOrgRole,
+} from './rbac';
+import { cmsService } from './cmsService';
+import {
+  hasAdminAuthoredProfileEvent,
+  shouldAdoptRemoteProfile,
+  type ProfileAuditEntry,
+} from './profileAuthority';
 import {
   STAGE_MAP,
   type Activity,
   type ActivityType,
+  type AddTeamUserInput,
   type AuditAction,
   type AuditLog,
   type BusinessLine,
   type CalendarEventStatus,
   type CalendarScheduleEvent,
   type Client,
+  type CreateEmailProvisioningRequestInput,
   type CrmSettings,
   type CurrencyCode,
   type DailyProgressLog,
   type Deal,
   type DealStage,
   type DealStageHistory,
+  type DepartmentCode,
   type DuplicateCheckResult,
+  type EmailProvisioningRequest,
+  type EmailProvisioningRequestStatus,
   type HandoffDepartment,
   type HandoffStatus,
   type HandoffTask,
   type HandoffTaskType,
+  type InternalRequestStatus,
+  type InternalRequestType,
   type Lead,
   type LeadInterest,
   type LeadSource,
   type LeadStatus,
+  type LeaveRequestStatus,
+  type OrgRole,
   type OwnershipTransfer,
   type PriceSettings,
   type ProductItem,
   type Profile,
+  type ProvisionEmployeeEmailInput,
+  type ProvisionEmployeeEmailResult,
   type Quotation,
   type QuotationApprovalStatus,
   type QuotationItem,
@@ -40,11 +66,129 @@ import {
   type SalesTarget,
   type UserInvitation,
   type UserRole,
+  type WorkspaceInternalRequest,
+  type WorkspaceLeaveRequest,
 } from '@/types/crm';
 
-const STORAGE_KEY = 'digo_sales_crm_db_v4_dummy';
+const STORAGE_KEY = 'digo_sales_crm_db_v5';
+const ACTIVE_USER_STORAGE_KEY = 'digo_sales_crm_active_user_v1';
+const LEGACY_WORKSPACE_LEAVE_KEY = 'digo_crm_leave_requests_v1';
+const LEGACY_WORKSPACE_REQUESTS_KEY = 'digo_crm_internal_requests_v1';
+
+const LEGACY_STORAGE_KEYS = [
+  'digo_sales_crm_db_v4_dummy',
+  'digo_sales_crm_cms_v1',
+  'digo_active_persona_id',
+];
 
 let memoryFallbackState: CrmDatabaseState | null = null;
+let authenticatedActorProfile: Profile | null = null;
+let legacyStoragePurged = false;
+let pendingDevSyncPromise: Promise<void> | null = null;
+
+const isVitestEnv =
+  import.meta.env.MODE === 'test' ||
+  (typeof process !== 'undefined' && Boolean(process.env?.VITEST));
+
+const isDevBrowserSyncEnabled =
+  !isVitestEnv &&
+  !isSupabaseConfigured &&
+  typeof window !== 'undefined' &&
+  typeof fetch === 'function';
+
+function canonicalizeProfileRecord(p: Profile): Profile {
+  const canonDept = resolveDepartmentCode(p);
+  const canonOrgRole: OrgRole | undefined =
+    canonDept === 'admin' || p.org_role === 'admin'
+      ? 'admin'
+      : p.org_role === 'team_lead' || p.org_role === 'employee'
+        ? p.org_role
+        : undefined;
+  const effectiveDept: DepartmentCode = canonOrgRole === 'admin' ? 'admin' : canonDept;
+  return {
+    ...p,
+    role: effectiveDept,
+    department_code: effectiveDept,
+    department_id: effectiveDept,
+    ...(canonOrgRole ? { org_role: canonOrgRole } : {}),
+    fullName: p.full_name,
+  };
+}
+
+function mergeAuditLogLists(
+  existingLogs: AuditLog[],
+  incomingLogs: AuditLog[],
+): { merged: AuditLog[]; added: boolean } {
+  const byKey = new Map<string, AuditLog>();
+  const makeKey = (log: ProfileAuditEntry & { id?: unknown }): string => {
+    const createdAt = String(log.created_at ?? '');
+    if (createdAt) {
+      return `${String(log.table_name ?? '')}:${String(log.record_id ?? '')}:${String(log.action ?? '')}:${String(log.actor_id ?? '')}:${createdAt}`;
+    }
+    return `id:${String(log.id ?? '')}:${String(log.table_name ?? '')}:${String(log.record_id ?? '')}`;
+  };
+  for (const log of existingLogs) {
+    byKey.set(makeKey(log), log);
+  }
+  let added = false;
+  for (const log of incomingLogs) {
+    const k = makeKey(log);
+    if (!byKey.has(k)) {
+      byKey.set(k, log);
+      added = true;
+    }
+  }
+  const merged = Array.from(byKey.values()).sort((a, b) => {
+    const ta = Date.parse(String(a.created_at ?? '')) || 0;
+    const tb = Date.parse(String(b.created_at ?? '')) || 0;
+    if (tb !== ta) return tb - ta;
+    return (Number(b.id) || 0) - (Number(a.id) || 0);
+  });
+  return { merged, added };
+}
+
+function isSelfBootstrappedAdminProfile(state: CrmDatabaseState, prof: Profile): boolean {
+  const hasSelfInsert = state.auditLogs.some(
+    (log) =>
+      log.table_name === 'profiles' &&
+      String(log.record_id) === prof.id &&
+      log.action === 'INSERT' &&
+      log.actor_id === prof.id
+  );
+  if (!hasSelfInsert) return false;
+  const email = normalizeEmail(prof.email);
+  const hasAdminInvite = state.invitations.some(
+    (inv) => normalizeEmail(inv.email) === email && inv.role === 'admin'
+  );
+  return !hasAdminInvite;
+}
+
+function resolveIntendedRoleForProfile(state: CrmDatabaseState, prof: Profile): UserRole {
+  const email = normalizeEmail(prof.email);
+  const invite = state.invitations.find((inv) => normalizeEmail(inv.email) === email);
+  if (invite) return invite.role;
+  const req = state.emailProvisioningRequests.find(
+    (r) =>
+      r.status === 'provisioned' &&
+      normalizeEmail(r.provisioned_email || r.requested_company_email) === email
+  );
+  if (req) return req.department_code;
+  return 'sales';
+}
+
+function purgeLegacyDummyStorage(): void {
+  if (legacyStoragePurged) return;
+  legacyStoragePurged = true;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      for (const key of LEGACY_STORAGE_KEYS) {
+        window.localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
 
 function uid(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -53,67 +197,170 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function ensureDesignatedAdminsPromoted(state: CrmDatabaseState): boolean {
+  let promoted = false;
+  const nowIso = new Date().toISOString();
+  for (const prof of state.profiles) {
+    const dept = normalizeDepartmentCode(prof.department_code ?? prof.role);
+    if (isDesignatedAdminEmail(prof.email) && (prof.role !== 'admin' || prof.org_role !== 'admin')) {
+      const oldData = structuredClone(prof);
+      prof.role = 'admin';
+      prof.department_code = 'admin';
+      prof.org_role = 'admin';
+      prof.updated_at = nowIso;
+      appendAudit(state, {
+        table_name: 'profiles',
+        record_id: prof.id,
+        action: 'UPDATE',
+        actor_id: prof.id,
+        old_data: oldData as unknown as Record<string, unknown>,
+        new_data: prof as unknown as Record<string, unknown>,
+      });
+      promoted = true;
+    } else if (
+      !isDesignatedAdminEmail(prof.email) &&
+      prof.role === 'admin' &&
+      isSelfBootstrappedAdminProfile(state, prof)
+    ) {
+      const intendedRole = resolveIntendedRoleForProfile(state, prof);
+      const oldData = structuredClone(prof);
+      prof.role = intendedRole;
+      prof.department_code = normalizeDepartmentCode(intendedRole) as DepartmentCode;
+      prof.department_id = prof.department_code;
+      prof.org_role = prof.department_code === 'admin' ? 'admin' : 'employee';
+      prof.updated_at = nowIso;
+      appendAudit(state, {
+        table_name: 'profiles',
+        record_id: prof.id,
+        action: 'UPDATE',
+        actor_id: prof.id,
+        old_data: oldData as unknown as Record<string, unknown>,
+        new_data: prof as unknown as Record<string, unknown>,
+      });
+      promoted = true;
+    } else if (dept === 'admin' && prof.org_role !== 'admin') {
+      prof.org_role = 'admin';
+      promoted = true;
+    }
+  }
+  return promoted;
+}
+
+function getTeamLeadForDepartment(state: CrmDatabaseState, dept: DepartmentCode): Profile | undefined {
+  return state.profiles.find(
+    (p) =>
+      p.status === 'active' &&
+      normalizeDepartmentCode(p.department_code ?? p.role) === dept &&
+      resolveOrgRole(p) === 'team_lead'
+  );
+}
+
+function demoteOtherTeamLeadsInDepartment(
+  state: CrmDatabaseState,
+  dept: DepartmentCode,
+  keepUserId: string | null,
+  actorId: string
+): void {
+  if (dept === 'admin') return;
+  const nowIso = new Date().toISOString();
+  for (const prof of state.profiles) {
+    if (
+      normalizeDepartmentCode(prof.department_code ?? prof.role) === dept &&
+      prof.id !== keepUserId &&
+      prof.org_role === 'team_lead'
+    ) {
+      const oldData = structuredClone(prof);
+      prof.org_role = 'employee';
+      prof.manager_id = keepUserId;
+      prof.updated_at = nowIso;
+      appendAudit(state, {
+        table_name: 'profiles',
+        record_id: prof.id,
+        action: 'UPDATE',
+        actor_id: actorId,
+        old_data: oldData as unknown as Record<string, unknown>,
+        new_data: prof as unknown as Record<string, unknown>,
+      });
+    } else if (
+      keepUserId &&
+      normalizeDepartmentCode(prof.department_code ?? prof.role) === dept &&
+      prof.id !== keepUserId &&
+      prof.manager_id !== keepUserId
+    ) {
+      prof.manager_id = keepUserId;
+      prof.updated_at = nowIso;
+    }
+  }
+}
+
 export function loadLocalDb(): CrmDatabaseState {
+  purgeLegacyDummyStorage();
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as CrmDatabaseState;
-        // Merge in any missing collections if storage is from an older schema version
-        const fresh = createInitialSeedState();
-        if (!parsed.products || parsed.products.length === 0) parsed.products = fresh.products;
-        if (!parsed.priceSettings) parsed.priceSettings = fresh.priceSettings;
-        if (!parsed.quotations || parsed.quotations.length === 0) parsed.quotations = fresh.quotations;
-        if (!parsed.quotationItems || parsed.quotationItems.length === 0) parsed.quotationItems = fresh.quotationItems;
-        if (!parsed.quoteEvents || parsed.quoteEvents.length === 0) parsed.quoteEvents = fresh.quoteEvents;
-        if (!parsed.leads || parsed.leads.length === 0) parsed.leads = fresh.leads;
-        if (!parsed.handoffTasks || parsed.handoffTasks.length === 0) parsed.handoffTasks = fresh.handoffTasks;
-        if (!parsed.clients || parsed.clients.length === 0) parsed.clients = fresh.clients;
-        if (!parsed.deals || parsed.deals.length === 0) parsed.deals = fresh.deals;
-        if (!parsed.activities || parsed.activities.length === 0) parsed.activities = fresh.activities;
-        if (!parsed.profiles || parsed.profiles.length === 0) {
-          parsed.profiles = fresh.profiles;
-        } else {
-          const existingIds = new Set(parsed.profiles.map((p) => p.id));
-          for (const fp of fresh.profiles) {
-            if (!existingIds.has(fp.id)) {
-              parsed.profiles.push(fp);
-            }
-          }
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+        const parsed = JSON.parse(raw) as Partial<CrmDatabaseState>;
+        const defaults = createEmptyDatabaseState();
+        const normalized: CrmDatabaseState = {
+          settings: parsed.settings ?? defaults.settings,
+          profiles: (parsed.profiles ?? []).map(canonicalizeProfileRecord),
+          invitations: parsed.invitations ?? [],
+          clients: parsed.clients ?? [],
+          deals: parsed.deals ?? [],
+          stageHistory: parsed.stageHistory ?? [],
+          activities: parsed.activities ?? [],
+          dailyLogs: parsed.dailyLogs ?? [],
+          targets: (parsed.targets ?? []).map((t) => ({
+            ...t,
+            clients_target: t.clients_target ?? t.deals_won_target ?? 0,
+          })),
+          transfers: parsed.transfers ?? [],
+          auditLogs: parsed.auditLogs ?? [],
+          products: parsed.products ?? [],
+          priceSettings: parsed.priceSettings ?? defaults.priceSettings,
+          quotations: parsed.quotations ?? [],
+          quotationItems: parsed.quotationItems ?? [],
+          quoteEvents: parsed.quoteEvents ?? [],
+          leads: parsed.leads ?? [],
+          handoffTasks: parsed.handoffTasks ?? [],
+          employeeDocuments: parsed.employeeDocuments ?? [],
+          employeeContracts: parsed.employeeContracts ?? [],
+          employeeTargets: parsed.employeeTargets ?? [],
+          emailProvisioningRequests: parsed.emailProvisioningRequests ?? [],
+          leaveTypes:
+            parsed.leaveTypes && parsed.leaveTypes.length > 0
+              ? parsed.leaveTypes
+              : defaults.leaveTypes,
+          leaveBalances: parsed.leaveBalances ?? [],
+          leaveRequests: parsed.leaveRequests ?? [],
+          internalRequests: parsed.internalRequests ?? [],
+          workspaceLeaveRequests: parsed.workspaceLeaveRequests ?? [],
+          workspaceInternalRequests: parsed.workspaceInternalRequests ?? [],
+        };
+        if (ensureDesignatedAdminsPromoted(normalized)) {
+          memoryFallbackState = structuredClone(normalized);
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
         }
-        if (!parsed.dailyLogs || parsed.dailyLogs.length === 0) parsed.dailyLogs = fresh.dailyLogs;
-        if (!parsed.targets || parsed.targets.length === 0) {
-          parsed.targets = fresh.targets;
-        } else {
-          parsed.targets.forEach((t) => {
-            if (t.clients_target === undefined) {
-              t.clients_target = (t.deals_won_target || 3) + 2;
-            }
-          });
-        }
-        if (!parsed.employeeDocuments) parsed.employeeDocuments = [];
-        if (!parsed.employeeContracts) parsed.employeeContracts = [];
-        if (!parsed.employeeTargets) parsed.employeeTargets = [];
-        if (!parsed.leaveTypes || parsed.leaveTypes.length === 0) parsed.leaveTypes = fresh.leaveTypes;
-        if (!parsed.leaveBalances) parsed.leaveBalances = [];
-        if (!parsed.leaveRequests) parsed.leaveRequests = [];
-        return parsed;
+        return normalized;
       }
-      const seeded = createInitialSeedState();
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
+      const empty = createEmptyDatabaseState();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(empty));
+      return empty;
     }
   } catch {
     // Fallback to in-memory state when localStorage is unavailable
   }
   if (!memoryFallbackState) {
-    memoryFallbackState = createInitialSeedState();
+    memoryFallbackState = createEmptyDatabaseState();
   }
+  ensureDesignatedAdminsPromoted(memoryFallbackState);
   return structuredClone(memoryFallbackState);
 }
 
-export function saveLocalDb(state: CrmDatabaseState): void {
+export function saveLocalDb(
+  state: CrmDatabaseState,
+  options?: { skipDevSync?: boolean; resetDevSync?: boolean }
+): void {
   memoryFallbackState = structuredClone(state);
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -122,36 +369,258 @@ export function saveLocalDb(state: CrmDatabaseState): void {
   } catch {
     // Ignore storage quota errors in restricted environments
   }
+  if (isDevBrowserSyncEnabled && !options?.skipDevSync) {
+    const endpoint = options?.resetDevSync ? '/__local_crm_db?reset=1' : '/__local_crm_db';
+    const body = JSON.stringify(state);
+    const req = (pendingDevSyncPromise ?? Promise.resolve())
+      .catch(() => {})
+      .then(() =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body,
+        }).then(() => undefined)
+      )
+      .catch(() => {});
+    pendingDevSyncPromise = req;
+    void req.finally(() => {
+      if (pendingDevSyncPromise === req) {
+        pendingDevSyncPromise = null;
+      }
+    });
+  }
 }
 
-export function resetLocalDbToSeed(emptyForBootstrapTest = false): CrmDatabaseState {
-  clearPrivateEmployeeFileVault();
-  const fresh = createInitialSeedState();
-  if (emptyForBootstrapTest) {
-    fresh.profiles = [];
-    fresh.invitations = [];
-    fresh.clients = [];
-    fresh.deals = [];
-    fresh.stageHistory = [];
-    fresh.activities = [];
-    fresh.dailyLogs = [];
-    fresh.targets = [];
-    fresh.transfers = [];
-    fresh.auditLogs = [];
-    fresh.products = [];
-    fresh.quotations = [];
-    fresh.quotationItems = [];
-    fresh.quoteEvents = [];
-    fresh.leads = [];
-    fresh.handoffTasks = [];
-    fresh.employeeDocuments = [];
-    fresh.employeeContracts = [];
-    fresh.employeeTargets = [];
-    fresh.leaveBalances = [];
-    fresh.leaveRequests = [];
+async function syncFromDevServerDb(forceInTest = false): Promise<void> {
+  if (!isDevBrowserSyncEnabled && !forceInTest) return;
+  try {
+    if (pendingDevSyncPromise) {
+      await pendingDevSyncPromise;
+    }
+    const res = await fetch('/__local_crm_db', { cache: 'no-store' });
+    if (!res.ok) return;
+    const payload = (await res.json()) as { exists?: boolean; state?: Partial<CrmDatabaseState> };
+    const db = loadLocalDb();
+    if (!payload.exists || !payload.state) {
+      if (db.profiles.length > 0) {
+        await fetch('/__local_crm_db', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(db),
+        });
+      }
+      return;
+    }
+
+    const remote = payload.state;
+    const localByEmail = new Map(db.profiles.map((p) => [normalizeEmail(p.email), p]));
+    let changed = false;
+
+    if (Array.isArray(remote.profiles)) {
+      for (const rp of remote.profiles) {
+        const email = normalizeEmail(rp.email);
+        if (!email) continue;
+        const canonRemote = canonicalizeProfileRecord(rp);
+        const lp = localByEmail.get(email);
+        if (!lp) {
+          db.profiles.push(canonRemote);
+          localByEmail.set(email, canonRemote);
+          changed = true;
+          continue;
+        }
+        if (isDesignatedAdminEmail(email)) {
+          if (
+            lp.role !== 'admin' ||
+            lp.org_role !== 'admin' ||
+            lp.department_code !== 'admin' ||
+            lp.department_id !== 'admin'
+          ) {
+            lp.role = 'admin';
+            lp.department_code = 'admin';
+            lp.department_id = 'admin';
+            lp.org_role = 'admin';
+            lp.job_title = canonRemote.job_title ?? lp.job_title;
+            lp.phone = canonRemote.phone ?? lp.phone;
+            lp.status = canonRemote.status;
+            lp.updated_at = canonRemote.updated_at;
+            changed = true;
+          }
+          continue;
+        }
+        const localHasAdminAudit = hasAdminAuthoredProfileEvent(
+          db.auditLogs,
+          lp.id,
+          lp.email,
+        );
+        const remoteWins =
+          !localHasAdminAudit ||
+          shouldAdoptRemoteProfile(canonRemote, remote.auditLogs, lp, db.auditLogs);
+        if (remoteWins) {
+          const needsUpdate =
+            lp.id !== canonRemote.id ||
+            lp.role !== canonRemote.role ||
+            lp.department_code !== canonRemote.department_code ||
+            lp.department_id !== canonRemote.department_id ||
+            lp.org_role !== canonRemote.org_role ||
+            lp.full_name !== canonRemote.full_name ||
+            lp.job_title !== canonRemote.job_title ||
+            lp.phone !== canonRemote.phone ||
+            lp.manager_id !== canonRemote.manager_id ||
+            lp.status !== canonRemote.status ||
+            lp.updated_at !== canonRemote.updated_at;
+          if (needsUpdate) {
+            lp.id = canonRemote.id;
+            lp.role = canonRemote.role;
+            lp.department_code = canonRemote.department_code;
+            lp.department_id = canonRemote.department_id;
+            lp.org_role = canonRemote.org_role;
+            lp.full_name = canonRemote.full_name || lp.full_name;
+            lp.fullName = lp.full_name;
+            lp.job_title = canonRemote.job_title ?? lp.job_title;
+            lp.phone = canonRemote.phone ?? lp.phone;
+            lp.manager_id = canonRemote.manager_id ?? null;
+            lp.status = canonRemote.status;
+            lp.updated_at = canonRemote.updated_at;
+            lp.avatar_url = canonRemote.avatar_url ?? lp.avatar_url;
+            changed = true;
+          }
+        }
+      }
+
+      if (remote.profiles.length > 0) {
+        const remoteEmails = new Set(
+          remote.profiles.map((rp) => normalizeEmail(rp.email)).filter(Boolean),
+        );
+        const keptProfiles = db.profiles.filter((lp) => {
+          const email = normalizeEmail(lp.email);
+          if (!email || isDesignatedAdminEmail(email) || remoteEmails.has(email)) {
+            return true;
+          }
+          return hasAdminAuthoredProfileEvent(db.auditLogs, lp.id, lp.email);
+        });
+        if (keptProfiles.length !== db.profiles.length) {
+          db.profiles = keptProfiles;
+          changed = true;
+        }
+      }
+    }
+
+    if (Array.isArray(remote.auditLogs) && remote.auditLogs.length > 0) {
+      const { merged, added } = mergeAuditLogLists(db.auditLogs, remote.auditLogs);
+      if (added) {
+        db.auditLogs = merged;
+        changed = true;
+      }
+    }
+
+    const localInviteEmails = new Set(db.invitations.map((i) => normalizeEmail(i.email)));
+    for (const ri of remote.invitations ?? []) {
+      const email = normalizeEmail(ri.email);
+      if (email && !localInviteEmails.has(email)) {
+        db.invitations.push(ri);
+        localInviteEmails.add(email);
+        changed = true;
+      }
+    }
+
+    const localReqIds = new Set(db.emailProvisioningRequests.map((r) => r.id));
+    for (const rr of remote.emailProvisioningRequests ?? []) {
+      if (!localReqIds.has(rr.id)) {
+        db.emailProvisioningRequests.push(rr);
+        localReqIds.add(rr.id);
+        changed = true;
+      }
+    }
+
+    db.workspaceLeaveRequests = db.workspaceLeaveRequests ?? [];
+    const localLeaveById = new Map(db.workspaceLeaveRequests.map((item, idx) => [item.id, idx]));
+    for (const rl of remote.workspaceLeaveRequests ?? []) {
+      const idx = localLeaveById.get(rl.id);
+      if (idx === undefined) {
+        db.workspaceLeaveRequests.push(rl);
+        localLeaveById.set(rl.id, db.workspaceLeaveRequests.length - 1);
+        changed = true;
+      } else {
+        const existing = db.workspaceLeaveRequests[idx];
+        const remoteTime = Date.parse(rl.decidedAt || rl.createdAt || '') || 0;
+        const localTime = Date.parse(existing.decidedAt || existing.createdAt || '') || 0;
+        if (remoteTime > localTime || (!existing.decidedAt && Boolean(rl.decidedAt))) {
+          db.workspaceLeaveRequests[idx] = rl;
+          changed = true;
+        }
+      }
+    }
+
+    db.workspaceInternalRequests = db.workspaceInternalRequests ?? [];
+    const localInternalById = new Map(db.workspaceInternalRequests.map((item, idx) => [item.id, idx]));
+    for (const ri of remote.workspaceInternalRequests ?? []) {
+      const idx = localInternalById.get(ri.id);
+      if (idx === undefined) {
+        db.workspaceInternalRequests.push(ri);
+        localInternalById.set(ri.id, db.workspaceInternalRequests.length - 1);
+        changed = true;
+      } else {
+        const existing = db.workspaceInternalRequests[idx];
+        const remoteTime = Date.parse(ri.updatedAt || ri.created || '') || 0;
+        const localTime = Date.parse(existing.updatedAt || existing.created || '') || 0;
+        if (remoteTime > localTime || (existing.status !== ri.status && Boolean(ri.updatedAt))) {
+          db.workspaceInternalRequests[idx] = ri;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      ensureDesignatedAdminsPromoted(db);
+      saveLocalDb(db, { skipDevSync: true });
+    }
+  } catch {
+    // Ignore dev sync errors when offline
   }
-  saveLocalDb(fresh);
-  return fresh;
+}
+
+export function resetLocalDb(): CrmDatabaseState {
+  clearPrivateEmployeeFileVault();
+  authenticatedActorProfile = null;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(ACTIVE_USER_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+  const empty = createEmptyDatabaseState();
+  saveLocalDb(empty, { resetDevSync: true });
+  return empty;
+}
+
+export function setAuthenticatedActorProfile(profile: Profile | null): void {
+  const canonical = profile ? canonicalizeProfileRecord(profile) : null;
+  authenticatedActorProfile = canonical ? structuredClone(canonical) : null;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      if (canonical) {
+        window.localStorage.setItem(ACTIVE_USER_STORAGE_KEY, canonical.id);
+      } else {
+        window.localStorage.removeItem(ACTIVE_USER_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  if (canonical) {
+    const db = loadLocalDb();
+    const normEmail = normalizeEmail(canonical.email);
+    const idx = db.profiles.findIndex(
+      (p) => p.id === canonical.id || (normEmail && normalizeEmail(p.email) === normEmail),
+    );
+    if (idx >= 0) {
+      db.profiles[idx] = canonicalizeProfileRecord({ ...db.profiles[idx], ...structuredClone(canonical) });
+    } else {
+      db.profiles.push(structuredClone(canonical));
+    }
+    saveLocalDb(db, { skipDevSync: true });
+  }
 }
 
 function requireActiveActor(db: CrmDatabaseState, actorId: string): Profile {
@@ -167,10 +636,84 @@ function requireActiveActor(db: CrmDatabaseState, actorId: string): Profile {
 
 function requireAdminActor(db: CrmDatabaseState, actorId: string): Profile {
   const actor = requireActiveActor(db, actorId);
-  if (actor.role !== 'admin') {
+  if (resolveOrgRole(actor) !== 'admin') {
     throw new Error('FORBIDDEN: Administrator permission is required for this action.');
   }
   return actor;
+}
+
+function requireAdminOrTeamLeadActor(db: CrmDatabaseState, actorId: string): Profile {
+  const actor = requireActiveActor(db, actorId);
+  const orgRole = resolveOrgRole(actor);
+  if (orgRole !== 'admin' && orgRole !== 'team_lead') {
+    throw new Error('FORBIDDEN: Team Lead or Administrator permission is required for this action.');
+  }
+  return actor;
+}
+
+function requireHrOrAdminActor(db: CrmDatabaseState, actorId: string): Profile {
+  const actor = requireActiveActor(db, actorId);
+  const dept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+  const orgRole = resolveOrgRole(actor);
+  if (orgRole === 'admin') return actor;
+  if (dept === 'hr' && actor.org_role !== 'employee') return actor;
+  throw new Error('FORBIDDEN: HR Team Lead or Administrator permission is required for this action.');
+}
+
+function getScopedUserIdsForActor(db: CrmDatabaseState, actor: Profile): Set<string> | null {
+  const orgRole = resolveOrgRole(actor);
+  if (orgRole === 'admin') return null;
+  if (orgRole === 'team_lead') {
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const ids = new Set<string>(
+      db.profiles
+        .filter((p) => normalizeDepartmentCode(p.department_code ?? p.role) === actorDept)
+        .map((p) => p.id)
+    );
+    ids.add(actor.id);
+    return ids;
+  }
+  return new Set<string>([actor.id]);
+}
+
+const PASSWORD_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const PASSWORD_LOWER = 'abcdefghijkmnopqrstuvwxyz';
+const PASSWORD_DIGITS = '23456789';
+const PASSWORD_SYMBOLS = '!@#$%^&*-_';
+const PASSWORD_ALL = PASSWORD_UPPER + PASSWORD_LOWER + PASSWORD_DIGITS + PASSWORD_SYMBOLS;
+
+export function generateSecurePassword(length = 14): string {
+  const targetLen = Math.max(12, length);
+  const pick = (chars: string): string => {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      return chars[buf[0] % chars.length];
+    }
+    return chars[Math.floor(Math.random() * chars.length)];
+  };
+
+  const chars = [
+    pick(PASSWORD_UPPER),
+    pick(PASSWORD_LOWER),
+    pick(PASSWORD_DIGITS),
+    pick(PASSWORD_SYMBOLS),
+  ];
+  while (chars.length < targetLen) {
+    chars.push(pick(PASSWORD_ALL));
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j =
+      typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function'
+        ? (() => {
+            const b = new Uint32Array(1);
+            crypto.getRandomValues(b);
+            return b[0] % (i + 1);
+          })()
+        : Math.floor(Math.random() * (i + 1));
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join('');
 }
 
 function appendAudit(
@@ -220,7 +763,7 @@ function generateFiscalQuoteNumber(db: CrmDatabaseState): string {
   return `${prefix}${String(nextSeq).padStart(3, '0')}`;
 }
 
-function ensureHandoffTasksForDeal(db: CrmDatabaseState, deal: Deal, actorId: string): void {
+function ensureHandoffTasksForDeal(db: CrmDatabaseState, deal: Deal, _actorId: string): void {
   db.handoffTasks = db.handoffTasks || [];
   const existingOps = db.handoffTasks.find((t) => t.deal_id === deal.id && t.department === 'ops');
   const existingAccounts = db.handoffTasks.find((t) => t.deal_id === deal.id && t.department === 'accounts');
@@ -253,8 +796,10 @@ function ensureHandoffTasksForDeal(db: CrmDatabaseState, deal: Deal, actorId: st
     opsDesc = `Provision HulakZen SaaS tenant, configure WhatsApp Business Cloud API webhooks and delivery credits.`;
   }
 
-  const opsUser = db.profiles.find((p) => p.role === 'ops') || db.profiles[0];
-  const accountsUser = db.profiles.find((p) => p.role === 'accounts') || db.profiles[0];
+  const opsUser =
+    db.profiles.find((p) => p.role === 'ops' || p.role === 'support') || db.profiles[0];
+  const accountsUser =
+    db.profiles.find((p) => p.role === 'accounts' || p.role === 'finance') || db.profiles[0];
 
   if (!existingOps) {
     db.handoffTasks.unshift({
@@ -342,19 +887,14 @@ export function calculateAwsPricing(
 ): AwsPricingResult {
   const d = settings.distributor_discount_pct / 100;
   const r = settings.remittance_fx_pct / 100;
-  const m = (options?.customMarginPct !== undefined ? options.customMarginPct : settings.minimum_margin_pct) / 100;
+  const m =
+    (options?.customMarginPct !== undefined ? options.customMarginPct : settings.minimum_margin_pct) /
+    100;
   const discountPct = options?.discountPct || 0;
   const nrbRate = options?.customNrbRate || settings.nrb_selling_rate || 136.5;
 
-  // Cost in USD: AWS list price * (1 - d) * (1 + r)
-  // For $1000 list: 1000 * (1 - 0.08) * (1 + 0.15) = $1,058
   const costUsd = Number((awsListPriceUsd * (1 - d) * (1 + r)).toFixed(2));
-
-  // Floor in USD: Cost * (1 + minimum_margin_pct)
   const floorPriceUsd = Number((costUsd * (1 + settings.minimum_margin_pct / 100)).toFixed(2));
-
-  // Base selling price in USD: Cost * (1 + m)
-  // For $1000 list with m=10%: 1058 * 1.10 = $1,163.80
   const basePriceUsd = Number((costUsd * (1 + m)).toFixed(2));
   const priceUsd = Number((basePriceUsd * (1 - discountPct / 100)).toFixed(2));
 
@@ -366,14 +906,14 @@ export function calculateAwsPricing(
   const totalNpr = subtotalNpr + vatNpr;
   const marginNpr = subtotalNpr - costNpr;
 
-  // Floor check: Quoting at list price ($1000) when cost is $1058 is below floor ($1163.80)
   const isBelowFloor = priceUsd < floorPriceUsd;
 
   return {
     awsListPriceUsd,
     distributorDiscountPct: settings.distributor_discount_pct,
     remittanceFxPct: settings.remittance_fx_pct,
-    marginPct: options?.customMarginPct !== undefined ? options.customMarginPct : settings.minimum_margin_pct,
+    marginPct:
+      options?.customMarginPct !== undefined ? options.customMarginPct : settings.minimum_margin_pct,
     costUsd,
     priceUsd,
     nrbRate,
@@ -428,14 +968,20 @@ export function calculateQuoteTotals(
   const effectiveDiscountPct = Math.max(0, globalDiscountPct);
   const discountAmount = Math.round(subtotal * (effectiveDiscountPct / 100));
   const discountedSubtotal = subtotal - discountAmount;
-  const discountedVatSubtotal = Math.max(0, vatSubtotal - Math.round(vatSubtotal * (effectiveDiscountPct / 100)));
+  const discountedVatSubtotal = Math.max(
+    0,
+    vatSubtotal - Math.round(vatSubtotal * (effectiveDiscountPct / 100))
+  );
   const vatAmount = Math.round(discountedVatSubtotal * 0.13);
   const total = discountedSubtotal + vatAmount;
 
   const margin = discountedSubtotal - totalCost;
-  const marginPct = discountedSubtotal > 0 ? Number(((margin / discountedSubtotal) * 100).toFixed(2)) : 0;
+  const marginPct =
+    discountedSubtotal > 0 ? Number(((margin / discountedSubtotal) * 100).toFixed(2)) : 0;
 
-  const isBelowFloor = anyItemBelowFloor || (totalCost > 0 && margin < Math.round(totalCost * (settings.minimum_margin_pct / 100)));
+  const isBelowFloor =
+    anyItemBelowFloor ||
+    (totalCost > 0 && margin < Math.round(totalCost * (settings.minimum_margin_pct / 100)));
   const isDiscountOverLimit = effectiveDiscountPct > settings.discount_limit_pct;
   const isTotalOverCeiling = total > settings.auto_send_ceiling_npr;
 
@@ -464,68 +1010,105 @@ export function calculateQuoteTotals(
   };
 }
 
-export const crmService = {
-  // 1. Auth & Invite-Only Onboarding Bootstrap
-  async authenticateGoogleUser(email: string, fullName?: string, avatarUrl?: string): Promise<Profile> {
-    const normEmail = normalizeEmail(email);
-    if (!normEmail) {
-      throw new Error('A valid Google email address is required.');
-    }
+export interface DepartmentProgressSummary {
+  code: Exclude<DepartmentCode, 'admin'>;
+  name: string;
+  homePath: string;
+  teamLead: Profile | null;
+  activeCount: number;
+  totalCount: number;
+  headlineMetricLabel: string;
+  headlineMetricValue: string;
+  secondaryMetricText: string;
+  progressPct: number;
+}
 
-    if (isSupabaseConfigured && supabase) {
-      const { data: sessionData } = await supabase.auth.getUser();
-      const authUser = sessionData.user;
-      if (!authUser) {
-        throw new Error('No active Supabase session found.');
-      }
-      const { data: profile, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', authUser.id)
-        .single();
-      if (error || !profile) {
-        throw new Error('INVITE_REQUIRED: Your Google email is not on the Digo Sales CRM invite allowlist.');
-      }
-      if (profile.status !== 'active') {
-        await supabase.auth.signOut();
-        throw new Error('ACCOUNT_DEACTIVATED: Your CRM access has been deactivated.');
-      }
-      return profile as Profile;
+export const crmService = {
+  // 1. Auth & Company-Domain Google Onboarding Bootstrap
+  async authenticateGoogleUser(
+    email: string,
+    fullName?: string,
+    avatarUrl?: string
+  ): Promise<Profile> {
+    const normEmail = assertAllowedCompanyEmail(email);
+    const isDesignatedAdmin = isDesignatedAdminEmail(normEmail);
+
+    if (!isSupabaseConfigured) {
+      await syncFromDevServerDb();
     }
 
     const db = loadLocalDb();
     const nowIso = new Date().toISOString();
 
-    // First user ever becomes active Admin
-    if (db.profiles.length === 0) {
-      const firstAdmin: Profile = {
-        id: uid('usr'),
-        email: normEmail,
-        full_name: fullName?.trim() || normEmail.split('@')[0],
-        avatar_url: avatarUrl || null,
-        role: 'admin',
-        status: 'active',
-        created_at: nowIso,
-        updated_at: nowIso,
-      };
-      db.profiles.push(firstAdmin);
-      appendAudit(db, {
-        table_name: 'profiles',
-        record_id: firstAdmin.id,
-        action: 'INSERT',
-        actor_id: firstAdmin.id,
-        new_data: firstAdmin as unknown as Record<string, unknown>,
-      });
-      saveLocalDb(db);
-      return firstAdmin;
-    }
-
     const existing = db.profiles.find((p) => normalizeEmail(p.email) === normEmail);
     if (existing) {
       if (existing.status !== 'active') {
-        throw new Error('ACCOUNT_DEACTIVATED: Your CRM account has been deactivated by an Administrator.');
+        throw new Error(
+          'ACCOUNT_DEACTIVATED: Your CRM account has been deactivated by an Administrator.'
+        );
       }
-      return existing;
+      let rolePromoted = false;
+      let localDisplayChanged = false;
+      if (isDesignatedAdmin && (existing.role !== 'admin' || existing.org_role !== 'admin' || existing.department_code !== 'admin')) {
+        const oldSnapshot = structuredClone(existing);
+        existing.role = 'admin';
+        existing.department_code = 'admin';
+        existing.department_id = 'admin';
+        existing.org_role = 'admin';
+        existing.updated_at = nowIso;
+        appendAudit(db, {
+          table_name: 'profiles',
+          record_id: existing.id,
+          action: 'UPDATE',
+          actor_id: existing.id,
+          old_data: oldSnapshot as unknown as Record<string, unknown>,
+          new_data: existing as unknown as Record<string, unknown>,
+        });
+        rolePromoted = true;
+      } else {
+        const canonDept = resolveDepartmentCode(existing);
+        const canonOrgRole: OrgRole =
+          canonDept === 'admin' || existing.org_role === 'admin'
+            ? 'admin'
+            : existing.org_role === 'team_lead'
+              ? 'team_lead'
+              : 'employee';
+        if (
+          existing.role !== canonDept ||
+          existing.department_code !== canonDept ||
+          existing.department_id !== canonDept ||
+          existing.org_role !== canonOrgRole
+        ) {
+          existing.role = canonDept;
+          existing.department_code = canonDept;
+          existing.department_id = canonDept;
+          existing.org_role = canonOrgRole;
+          localDisplayChanged = true;
+        }
+      }
+      if (!existing.full_name?.trim() && fullName?.trim()) {
+        existing.full_name = fullName.trim();
+        existing.fullName = existing.full_name;
+        localDisplayChanged = true;
+      }
+      if (avatarUrl && avatarUrl !== existing.avatar_url) {
+        existing.avatar_url = avatarUrl;
+        localDisplayChanged = true;
+      }
+      if (rolePromoted) {
+        saveLocalDb(db);
+      } else if (localDisplayChanged) {
+        saveLocalDb(db, { skipDevSync: true });
+      }
+      const canonicalExisting = canonicalizeProfileRecord(existing);
+      setAuthenticatedActorProfile(canonicalExisting);
+      return canonicalExisting;
+    }
+
+    if (!isDesignatedAdmin) {
+      throw new Error(
+        'EMPLOYEE_NOT_REGISTERED: Access denied. Your email is not registered in /admin/team. Please ask an Administrator to add your account first.'
+      );
     }
 
     const invite = db.invitations.find(
@@ -535,25 +1118,25 @@ export const crmService = {
         new Date(inv.expires_at).getTime() > Date.now()
     );
 
-    if (!invite) {
-      throw new Error(
-        `INVITE_REQUIRED: ${normEmail} has not been invited yet. Ask an Administrator to invite your email.`
-      );
-    }
-
     const createdProfile: Profile = {
       id: uid('usr'),
       email: normEmail,
       full_name: fullName?.trim() || normEmail.split('@')[0],
       avatar_url: avatarUrl || null,
-      role: invite.role,
+      role: 'admin',
+      department_id: 'admin',
+      department_code: 'admin',
+      org_role: 'admin',
+      manager_id: null,
       status: 'active',
       created_at: nowIso,
       updated_at: nowIso,
     };
 
-    invite.status = 'accepted';
-    invite.accepted_at = nowIso;
+    if (invite) {
+      invite.status = 'accepted';
+      invite.accepted_at = nowIso;
+    }
     db.profiles.push(createdProfile);
     appendAudit(db, {
       table_name: 'profiles',
@@ -563,6 +1146,7 @@ export const crmService = {
       new_data: createdProfile as unknown as Record<string, unknown>,
     });
     saveLocalDb(db);
+    setAuthenticatedActorProfile(createdProfile);
     return createdProfile;
   },
 
@@ -583,7 +1167,11 @@ export const crmService = {
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase
         .from('crm_settings')
-        .update({ default_usd_to_npr: newRate, updated_by: actorId, updated_at: new Date().toISOString() })
+        .update({
+          default_usd_to_npr: newRate,
+          updated_by: actorId,
+          updated_at: new Date().toISOString(),
+        })
         .eq('id', 1)
         .select('*')
         .single();
@@ -614,6 +1202,7 @@ export const crmService = {
       if (error) throw error;
       return (data || []) as Profile[];
     }
+    await syncFromDevServerDb();
     const db = loadLocalDb();
     requireActiveActor(db, actorId);
     return structuredClone(db.profiles);
@@ -633,11 +1222,13 @@ export const crmService = {
     return structuredClone(db.invitations);
   },
 
-  async createInvitation(actorId: string, email: string, role: UserRole): Promise<UserInvitation> {
-    const normEmail = normalizeEmail(email);
-    if (!normEmail || !normEmail.includes('@')) {
-      throw new Error('Enter a valid email address to send an invitation.');
-    }
+  async createInvitation(
+    actorId: string,
+    email: string,
+    role: UserRole,
+    orgRole?: OrgRole
+  ): Promise<UserInvitation> {
+    const normEmail = assertAllowedCompanyEmail(email);
 
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase
@@ -646,6 +1237,7 @@ export const crmService = {
           {
             email: normEmail,
             role,
+            org_role: orgRole || (role === 'admin' ? 'admin' : 'employee'),
             status: 'pending',
             invited_by: actorId,
             expires_at: new Date(Date.now() + 14 * 86400000).toISOString(),
@@ -668,9 +1260,12 @@ export const crmService = {
     const existing = db.invitations.find((i) => normalizeEmail(i.email) === normEmail);
     const nowIso = new Date().toISOString();
     const expiresIso = new Date(Date.now() + 14 * 86400000).toISOString();
+    const resolvedOrgRole: OrgRole =
+      role === 'admin' ? 'admin' : orgRole === 'team_lead' ? 'team_lead' : 'employee';
 
     if (existing) {
       existing.role = role;
+      existing.org_role = resolvedOrgRole;
       existing.status = 'pending';
       existing.expires_at = expiresIso;
       saveLocalDb(db);
@@ -681,6 +1276,7 @@ export const crmService = {
       id: uid('inv'),
       email: normEmail,
       role,
+      org_role: resolvedOrgRole,
       status: 'pending',
       invited_by: actorId,
       expires_at: expiresIso,
@@ -716,6 +1312,565 @@ export const crmService = {
     }
   },
 
+  // 2b. HR -> Admin Employee Email Provisioning Workflow
+  async listDepartments() {
+    return rbacService.listDepartments();
+  },
+
+  async listEmailProvisioningRequests(
+    actorId: string,
+    status?: EmailProvisioningRequestStatus
+  ): Promise<EmailProvisioningRequest[]> {
+    if (isSupabaseConfigured && supabase) {
+      let query = supabase
+        .from('email_provisioning_requests')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (status) query = query.eq('status', status);
+      const { data, error } = await query;
+      if (error) throw error;
+      return (data || []) as EmailProvisioningRequest[];
+    }
+
+    await syncFromDevServerDb();
+    const db = loadLocalDb();
+    requireHrOrAdminActor(db, actorId);
+    const profilesById = new Map(db.profiles.map((p) => [p.id, p]));
+    const rows = db.emailProvisioningRequests
+      .filter((r) => !status || r.status === status)
+      .map((r) => ({
+        ...r,
+        requested_by_name: r.requested_by_name ?? profilesById.get(r.requested_by)?.full_name ?? null,
+      }))
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    return structuredClone(rows);
+  },
+
+  async createEmailProvisioningRequest(
+    actorId: string,
+    payload: CreateEmailProvisioningRequestInput
+  ): Promise<EmailProvisioningRequest> {
+    const fullName = payload.fullName.trim();
+    const requestedCompanyEmail = assertAllowedCompanyEmail(payload.requestedCompanyEmail);
+    const personalEmail = normalizeEmail(payload.personalEmail);
+    const deptCode = normalizeDepartmentCode(payload.departmentCode) as DepartmentCode;
+
+    if (!fullName) {
+      throw new Error('Employee full name is required.');
+    }
+    if (!personalEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(personalEmail)) {
+      throw new Error('A valid personal email address is required.');
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const { data: deptRow, error: deptErr } = await supabase
+        .from('departments')
+        .select('id, code')
+        .eq('code', deptCode)
+        .single();
+      if (deptErr || !deptRow) {
+        throw new Error(`Department "${deptCode}" not found.`);
+      }
+
+      const { data, error } = await supabase
+        .from('email_provisioning_requests')
+        .insert({
+          full_name: fullName,
+          requested_company_email: requestedCompanyEmail,
+          personal_email: personalEmail,
+          phone: payload.phone?.trim() || null,
+          job_title: payload.jobTitle?.trim() || null,
+          department_id: deptRow.id,
+          department_code: deptRow.code,
+          org_role: payload.orgRole || 'employee',
+          requested_by: actorId,
+          notes: payload.notes?.trim() || null,
+          status: 'pending',
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+      return data as EmailProvisioningRequest;
+    }
+
+    const db = loadLocalDb();
+    const actor = requireHrOrAdminActor(db, actorId);
+
+    if (db.profiles.some((p) => normalizeEmail(p.email) === requestedCompanyEmail)) {
+      throw new Error(`${requestedCompanyEmail} is already registered as an employee account.`);
+    }
+
+    const existingPending = db.emailProvisioningRequests.find(
+      (r) =>
+        r.status === 'pending' &&
+        (normalizeEmail(r.personal_email) === personalEmail ||
+          normalizeEmail(r.requested_company_email) === requestedCompanyEmail)
+    );
+    if (existingPending) {
+      throw new Error(
+        `A pending email request already exists for ${requestedCompanyEmail} or ${personalEmail}.`
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const request: EmailProvisioningRequest = {
+      id: uid('epr'),
+      full_name: fullName,
+      requested_company_email: requestedCompanyEmail,
+      personal_email: personalEmail,
+      phone: payload.phone?.trim() || null,
+      job_title: payload.jobTitle?.trim() || null,
+      department_id: deptCode,
+      department_code: deptCode,
+      org_role: payload.orgRole || 'employee',
+      requested_by: actor.id,
+      requested_by_name: actor.full_name,
+      notes: payload.notes?.trim() || null,
+      status: 'pending',
+      provisioned_email: null,
+      provisioned_user_id: null,
+      provisioned_by: null,
+      provisioned_at: null,
+      welcome_email_status: 'not_sent',
+      welcome_email_error: null,
+      rejection_reason: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    db.emailProvisioningRequests.unshift(request);
+    appendAudit(db, {
+      table_name: 'email_provisioning_requests',
+      record_id: request.id,
+      action: 'INSERT',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      new_data: request as unknown as Record<string, unknown>,
+    });
+    saveLocalDb(db);
+    return structuredClone(request);
+  },
+
+  async provisionEmployeeEmail(
+    actorId: string,
+    payload: Omit<ProvisionEmployeeEmailInput, 'personalEmail'> & { personalEmail?: string }
+  ): Promise<ProvisionEmployeeEmailResult> {
+    const normCompanyEmail = assertAllowedCompanyEmail(payload.companyEmail);
+    const normPersonalEmail = payload.personalEmail ? (normalizeEmail(payload.personalEmail) ?? '') : '';
+    const fullName = payload.fullName.trim();
+    const password = payload.password ?? '';
+    const deptCode = normalizeDepartmentCode(payload.departmentCode) as DepartmentCode;
+    const resolvedOrgRole: OrgRole =
+      deptCode === 'admin' || payload.orgRole === 'admin'
+        ? 'admin'
+        : payload.orgRole === 'team_lead'
+          ? 'team_lead'
+          : 'employee';
+    const effectiveDeptCode: DepartmentCode = resolvedOrgRole === 'admin' ? 'admin' : deptCode;
+
+    if (!fullName) {
+      throw new Error('Employee full name is required.');
+    }
+    if (payload.requestId && (!normPersonalEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normPersonalEmail))) {
+      throw new Error('A valid personal email address is required.');
+    }
+    if (normPersonalEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normPersonalEmail)) {
+      throw new Error('Invalid personal email address.');
+    }
+    if (password.length < 10) {
+      throw new Error('Temporary password must be at least 10 characters.');
+    }
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.functions.invoke('provision-employee-email', {
+        body: {
+          requestId: payload.requestId,
+          companyEmail: normCompanyEmail,
+          password,
+          fullName,
+          personalEmail: normPersonalEmail,
+          departmentCode: effectiveDeptCode,
+          orgRole: resolvedOrgRole,
+          jobTitle: payload.jobTitle?.trim() || undefined,
+          phone: payload.phone?.trim() || undefined,
+        },
+      });
+      if (error) {
+        throw new Error(error.message || 'Failed to provision employee email.');
+      }
+      const res = data as {
+        userId: string;
+        companyEmail: string;
+        personalEmail: string;
+        departmentCode: DepartmentCode;
+        welcomeEmailStatus: 'sent' | 'failed' | 'not_sent';
+        welcomeEmailError?: string | null;
+        error?: string;
+      };
+      if (res.error) throw new Error(res.error);
+
+      const { data: profileRow } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', res.userId)
+        .single();
+
+      const fallbackProfile: Profile = {
+        id: res.userId,
+        email: res.companyEmail,
+        full_name: fullName,
+        role: res.departmentCode,
+        department_code: res.departmentCode,
+        org_role: resolvedOrgRole,
+        job_title: payload.jobTitle?.trim() || null,
+        phone: payload.phone?.trim() || null,
+        status: 'active',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+
+      return {
+        userId: res.userId,
+        companyEmail: res.companyEmail,
+        personalEmail: res.personalEmail,
+        departmentCode: res.departmentCode,
+        orgRole: resolvedOrgRole,
+        welcomeEmailStatus: res.welcomeEmailStatus,
+        welcomeEmailError: res.welcomeEmailError ?? null,
+        profile: (profileRow as Profile | null) ?? fallbackProfile,
+      };
+    }
+
+    if (!isSupabaseConfigured) {
+      await syncFromDevServerDb();
+    }
+
+    const db = loadLocalDb();
+    const actor = requireAdminActor(db, actorId);
+
+    if (db.profiles.some((p) => normalizeEmail(p.email) === normCompanyEmail)) {
+      throw new Error(`${normCompanyEmail} is already registered as an employee account.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const newProfileId = uid('emp');
+    const deptLead =
+      effectiveDeptCode !== 'admin' && resolvedOrgRole !== 'team_lead'
+        ? getTeamLeadForDepartment(db, effectiveDeptCode)
+        : undefined;
+
+    const newProfile: Profile = {
+      id: newProfileId,
+      email: normCompanyEmail,
+      full_name: fullName,
+      fullName,
+      role: effectiveDeptCode,
+      department_id: effectiveDeptCode,
+      department_code: effectiveDeptCode,
+      org_role: resolvedOrgRole,
+      manager_id: deptLead?.id ?? null,
+      job_title: payload.jobTitle?.trim() || null,
+      phone: payload.phone?.trim() || null,
+      joined_on: getKathmanduDateString(),
+      status: 'active',
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    db.profiles.push(newProfile);
+    if (resolvedOrgRole === 'team_lead' && effectiveDeptCode !== 'admin') {
+      demoteOtherTeamLeadsInDepartment(db, effectiveDeptCode, newProfile.id, actor.id);
+    }
+    appendAudit(db, {
+      table_name: 'profiles',
+      record_id: newProfile.id,
+      action: 'INSERT',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      new_data: {
+        id: newProfile.id,
+        email: newProfile.email,
+        full_name: newProfile.full_name,
+        role: effectiveDeptCode,
+        department_code: effectiveDeptCode,
+        org_role: resolvedOrgRole,
+        status: 'active',
+      },
+    });
+
+    if (payload.requestId) {
+      const reqRow = db.emailProvisioningRequests.find((r) => r.id === payload.requestId);
+      if (!reqRow) throw new Error('Email provisioning request not found.');
+      if (reqRow.status !== 'pending') throw new Error(`Request is already ${reqRow.status}.`);
+      const oldReq = structuredClone(reqRow);
+      reqRow.department_id = effectiveDeptCode;
+      reqRow.department_code = effectiveDeptCode;
+      reqRow.org_role = resolvedOrgRole;
+      reqRow.status = 'provisioned';
+      reqRow.provisioned_email = normCompanyEmail;
+      reqRow.provisioned_user_id = newProfile.id;
+      reqRow.provisioned_by = actor.id;
+      reqRow.provisioned_at = nowIso;
+      reqRow.welcome_email_status = 'sent';
+      reqRow.welcome_email_error = null;
+      reqRow.updated_at = nowIso;
+
+      appendAudit(db, {
+        table_name: 'email_provisioning_requests',
+        record_id: reqRow.id,
+        action: 'UPDATE',
+        actor_id: actor.id,
+        actor_name: actor.full_name,
+        old_data: oldReq as unknown as Record<string, unknown>,
+        new_data: reqRow as unknown as Record<string, unknown>,
+      });
+    }
+
+    saveLocalDb(db);
+    return {
+      userId: newProfile.id,
+      companyEmail: normCompanyEmail,
+      personalEmail: normPersonalEmail,
+      departmentCode: effectiveDeptCode,
+      orgRole: resolvedOrgRole,
+      welcomeEmailStatus: normPersonalEmail ? 'sent' : 'not_sent',
+      welcomeEmailError: null,
+      profile: structuredClone(newProfile),
+    };
+  },
+
+  async addTeamUser(
+    actorId: string,
+    payload: AddTeamUserInput
+  ): Promise<ProvisionEmployeeEmailResult> {
+    return crmService.provisionEmployeeEmail(actorId, {
+      fullName: payload.fullName,
+      companyEmail: payload.companyEmail,
+      password: payload.password,
+      departmentCode: payload.departmentCode,
+      orgRole: payload.orgRole,
+      personalEmail: payload.personalEmail,
+      jobTitle: payload.jobTitle,
+      phone: payload.phone,
+    });
+  },
+
+  async updateEmployeeRoleAndDepartment(
+    actorId: string,
+    userId: string,
+    updates: {
+      fullName?: string;
+      departmentCode: DepartmentCode;
+      orgRole: OrgRole;
+      jobTitle?: string;
+      phone?: string;
+      status?: Profile['status'];
+    }
+  ): Promise<Profile> {
+    if (!isSupabaseConfigured) {
+      await syncFromDevServerDb();
+    }
+    const db = loadLocalDb();
+    const actor = requireAdminActor(db, actorId);
+    const target = db.profiles.find((p) => p.id === userId);
+    if (!target) throw new Error('Employee profile not found.');
+    if (actor.id === target.id && updates.status === 'deactivated') {
+      throw new Error('You cannot deactivate your own active Admin account.');
+    }
+    if (actor.id === target.id && updates.orgRole !== 'admin') {
+      throw new Error('You cannot demote your own active Admin account.');
+    }
+
+    const oldData = structuredClone(target);
+    const nextOrgRole: OrgRole =
+      updates.orgRole === 'admin' || updates.departmentCode === 'admin'
+        ? 'admin'
+        : updates.orgRole === 'team_lead'
+          ? 'team_lead'
+          : 'employee';
+    const nextDept: DepartmentCode =
+      nextOrgRole === 'admin' ? 'admin' : normalizeDepartmentCode(updates.departmentCode);
+    const nowIso = new Date().toISOString();
+
+    if (updates.fullName?.trim()) {
+      target.full_name = updates.fullName.trim();
+      target.fullName = updates.fullName.trim();
+    }
+    target.role = nextDept;
+    target.department_id = nextDept;
+    target.department_code = nextDept;
+    target.org_role = nextOrgRole;
+    if (updates.jobTitle !== undefined) target.job_title = updates.jobTitle.trim() || null;
+    if (updates.phone !== undefined) target.phone = updates.phone.trim() || null;
+    if (updates.status) {
+      target.status = updates.status;
+      if (updates.status === 'deactivated') {
+        target.deactivated_at = nowIso;
+        target.deactivated_by = actor.id;
+      } else if (updates.status === 'active') {
+        target.deactivated_at = null;
+        target.deactivated_by = null;
+      }
+    }
+    target.updated_at = nowIso;
+
+    if (nextOrgRole === 'team_lead' && nextDept !== 'admin' && target.status === 'active') {
+      target.manager_id = null;
+      demoteOtherTeamLeadsInDepartment(db, nextDept, target.id, actor.id);
+    } else if (nextDept !== 'admin') {
+      const lead = getTeamLeadForDepartment(db, nextDept);
+      target.manager_id = lead && lead.id !== target.id ? lead.id : null;
+    } else {
+      target.manager_id = null;
+    }
+
+    appendAudit(db, {
+      table_name: 'profiles',
+      record_id: target.id,
+      action: 'UPDATE',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      old_data: oldData as unknown as Record<string, unknown>,
+      new_data: target as unknown as Record<string, unknown>,
+    });
+
+    saveLocalDb(db);
+    return structuredClone(target);
+  },
+
+  async assignDepartmentTeamLead(
+    actorId: string,
+    departmentCode: Exclude<DepartmentCode, 'admin'>,
+    userId: string | null
+  ): Promise<void> {
+    if (!isSupabaseConfigured) {
+      await syncFromDevServerDb();
+    }
+    const db = loadLocalDb();
+    const actor = requireAdminActor(db, actorId);
+    const normDept = normalizeDepartmentCode(departmentCode);
+    if (normDept === 'admin') {
+      throw new Error('Admin does not use a single Team Lead slot.');
+    }
+    if (!userId) {
+      demoteOtherTeamLeadsInDepartment(db, normDept, null, actor.id);
+      saveLocalDb(db);
+      return;
+    }
+    const target = db.profiles.find((p) => p.id === userId);
+    if (!target) throw new Error('Selected employee not found.');
+    if (target.status !== 'active') {
+      throw new Error('Only an active employee can be assigned as Team Lead.');
+    }
+    await this.updateEmployeeRoleAndDepartment(actorId, userId, {
+      departmentCode: normDept,
+      orgRole: 'team_lead',
+    });
+  },
+
+  async setUserActiveStatus(actorId: string, userId: string, active: boolean): Promise<Profile> {
+    if (!isSupabaseConfigured) {
+      await syncFromDevServerDb();
+    }
+    const db = loadLocalDb();
+    requireAdminActor(db, actorId);
+    const target = db.profiles.find((p) => p.id === userId);
+    if (!target) throw new Error('Employee not found.');
+    if (!active) {
+      await this.deactivateUserAndRevoke(actorId, {
+        userId,
+        reason: 'Deactivated by Administrator',
+      });
+    } else {
+      await this.reactivateUser(actorId, userId);
+    }
+    const updated = loadLocalDb().profiles.find((p) => p.id === userId);
+    if (!updated) throw new Error('Employee not found.');
+    return structuredClone(updated);
+  },
+
+  async rejectEmailProvisioningRequest(
+    actorId: string,
+    requestId: string,
+    reason: string
+  ): Promise<EmailProvisioningRequest> {
+    const cleanReason = reason.trim() || 'Rejected by Administrator';
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('email_provisioning_requests')
+        .update({ status: 'rejected', rejection_reason: cleanReason })
+        .eq('id', requestId)
+        .select('*')
+        .single();
+      if (error) throw error;
+      return data as EmailProvisioningRequest;
+    }
+
+    const db = loadLocalDb();
+    const actor = requireAdminActor(db, actorId);
+    const reqRow = db.emailProvisioningRequests.find((r) => r.id === requestId);
+    if (!reqRow) throw new Error('Email provisioning request not found.');
+    if (reqRow.status !== 'pending') {
+      throw new Error(`Cannot reject a request that is already ${reqRow.status}.`);
+    }
+    const oldReq = structuredClone(reqRow);
+    reqRow.status = 'rejected';
+    reqRow.rejection_reason = cleanReason;
+    reqRow.updated_at = new Date().toISOString();
+    appendAudit(db, {
+      table_name: 'email_provisioning_requests',
+      record_id: reqRow.id,
+      action: 'UPDATE',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      old_data: oldReq as unknown as Record<string, unknown>,
+      new_data: reqRow as unknown as Record<string, unknown>,
+    });
+    saveLocalDb(db);
+    return structuredClone(reqRow);
+  },
+
+  async cancelEmailProvisioningRequest(
+    actorId: string,
+    requestId: string
+  ): Promise<EmailProvisioningRequest> {
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('email_provisioning_requests')
+        .update({ status: 'cancelled' })
+        .eq('id', requestId)
+        .select('*')
+        .single();
+      if (error) throw error;
+      return data as EmailProvisioningRequest;
+    }
+
+    const db = loadLocalDb();
+    const actor = requireHrOrAdminActor(db, actorId);
+    const reqRow = db.emailProvisioningRequests.find((r) => r.id === requestId);
+    if (!reqRow) throw new Error('Email provisioning request not found.');
+    if (reqRow.status !== 'pending') {
+      throw new Error(`Cannot cancel a request that is already ${reqRow.status}.`);
+    }
+    if (resolveOrgRole(actor) !== 'admin' && reqRow.requested_by !== actor.id) {
+      throw new Error('FORBIDDEN: Only the requester or an Admin can cancel this request.');
+    }
+    const oldReq = structuredClone(reqRow);
+    reqRow.status = 'cancelled';
+    reqRow.updated_at = new Date().toISOString();
+    appendAudit(db, {
+      table_name: 'email_provisioning_requests',
+      record_id: reqRow.id,
+      action: 'UPDATE',
+      actor_id: actor.id,
+      actor_name: actor.full_name,
+      old_data: oldReq as unknown as Record<string, unknown>,
+      new_data: reqRow as unknown as Record<string, unknown>,
+    });
+    saveLocalDb(db);
+    return structuredClone(reqRow);
+  },
+
   // 3. Duplicate Client Detection (Cross-Rep Safe Metadata Only)
   async checkDuplicateClient(
     actorId: string,
@@ -723,10 +1878,7 @@ export const crmService = {
   ): Promise<DuplicateCheckResult> {
     const normEmail = normalizeEmail(params.email);
     const normPhone = normalizePhone(params.phone);
-
-    if (!normEmail && !normPhone) {
-      return { is_duplicate: false };
-    }
+    if (!normEmail && !normPhone) return { is_duplicate: false };
 
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase.rpc('check_duplicate_client', {
@@ -740,7 +1892,6 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
-
     const matched = db.clients.find((c) => {
       if (c.is_deleted) return false;
       if (params.excludeClientId && c.id === params.excludeClientId) return false;
@@ -748,13 +1899,10 @@ export const crmService = {
       const emailMatch = normEmail && c.email_normalized === normEmail;
       return Boolean(phoneMatch || emailMatch);
     });
-
-    if (!matched) {
-      return { is_duplicate: false };
-    }
+    if (!matched) return { is_duplicate: false };
 
     const owner = db.profiles.find((p) => p.id === matched.owner_id);
-    const isMineOrAdmin = matched.owner_id === actor.id || actor.role === 'admin';
+    const isMineOrAdmin = matched.owner_id === actor.id || resolveOrgRole(actor) === 'admin';
     const matchField: 'phone' | 'email' =
       normPhone && matched.phone_normalized === normPhone ? 'phone' : 'email';
 
@@ -767,16 +1915,14 @@ export const crmService = {
     };
   },
 
-  // 4. Clients CRUD (Individual / Department Scoping + Cross-Salesperson Privacy + Audit)
+  // 4. Clients CRUD
   async listClients(
     actorId: string,
     options?: { includeDeleted?: boolean; ownOnly?: boolean }
   ): Promise<Client[]> {
     if (isSupabaseConfigured && supabase) {
       let query = supabase.from('clients').select('*').order('updated_at', { ascending: false });
-      if (!options?.includeDeleted) {
-        query = query.eq('is_deleted', false);
-      }
+      if (!options?.includeDeleted) query = query.eq('is_deleted', false);
       const { data, error } = await query;
       if (error) throw error;
       return (data || []) as Client[];
@@ -784,18 +1930,21 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
-    const isAdmin = actor.role === 'admin';
-    const isFinance = actor.role === 'accounts' || actor.role === 'finance';
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const isAdmin = orgRole === 'admin';
+    const isFinance = actorDept === 'finance';
+    const isSalesTeamLead = orgRole === 'team_lead' && actorDept === 'sales';
+    const scopedSalesIds = getScopedUserIdsForActor(db, actor);
 
     return db.clients
       .filter((c) => {
-        if (isAdmin && options?.includeDeleted) {
-          return true;
-        }
+        if (isAdmin && options?.includeDeleted) return true;
         if (c.is_deleted) return false;
         if (options?.ownOnly && !isAdmin) {
           if (isFinance) return true;
-          if (actor.role === 'sales') return c.owner_id === actor.id;
+          if (isSalesTeamLead && scopedSalesIds) return scopedSalesIds.has(c.owner_id);
+          if (actorDept === 'sales') return c.owner_id === actor.id;
           return false;
         }
         return true;
@@ -803,7 +1952,11 @@ export const crmService = {
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .map((c) => {
         const copy = structuredClone(c);
-        const canSeeContact = isAdmin || isFinance || copy.owner_id === actor.id;
+        const canSeeContact =
+          isAdmin ||
+          isFinance ||
+          copy.owner_id === actor.id ||
+          (isSalesTeamLead && Boolean(scopedSalesIds?.has(copy.owner_id)));
         if (!canSeeContact) {
           return {
             ...copy,
@@ -814,10 +1967,7 @@ export const crmService = {
             is_contact_hidden: true,
           };
         }
-        return {
-          ...copy,
-          is_contact_hidden: false,
-        };
+        return { ...copy, is_contact_hidden: false };
       });
   },
 
@@ -850,10 +2000,7 @@ export const crmService = {
       throw new Error('Provide at least a phone number or an email address.');
     }
 
-    const dup = await this.checkDuplicateClient(actorId, {
-      email: input.email,
-      phone: input.phone,
-    });
+    const dup = await this.checkDuplicateClient(actorId, { email: input.email, phone: input.phone });
     if (dup.is_duplicate) {
       throw new Error(
         `DUPLICATE_CLIENT: Matching ${dup.match_field} is already registered and assigned to ${dup.owner_name}.`
@@ -884,7 +2031,9 @@ export const crmService = {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const nowIso = new Date().toISOString();
-    const assignedOwner = actor.role === 'admin' && input.owner_id ? input.owner_id : actor.id;
+    const orgRole = resolveOrgRole(actor);
+    const assignedOwner =
+      (orgRole === 'admin' || orgRole === 'team_lead') && input.owner_id ? input.owner_id : actor.id;
 
     const newClient: Client = {
       id: uid('cli'),
@@ -941,22 +2090,25 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
     const client = db.clients.find((c) => c.id === clientId && !c.is_deleted);
-    if (!client) {
-      throw new Error('Client record not found.');
-    }
-    if (actor.role !== 'admin' && client.owner_id !== actor.id) {
+    if (!client) throw new Error('Client record not found.');
+    const canEdit =
+      orgRole === 'admin' ||
+      (orgRole === 'team_lead' && Boolean(scopedIds?.has(client.owner_id))) ||
+      client.owner_id === actor.id;
+    if (!canEdit) {
       throw new Error('FORBIDDEN: You can only edit clients assigned to you.');
     }
-    if (patch.owner_id && patch.owner_id !== client.owner_id && actor.role !== 'admin') {
-      throw new Error('FORBIDDEN: Only an Administrator can reassign client ownership.');
+    if (patch.owner_id && patch.owner_id !== client.owner_id && orgRole !== 'admin' && orgRole !== 'team_lead') {
+      throw new Error('FORBIDDEN: Only a Team Lead or Administrator can reassign client ownership.');
     }
 
     const nextEmail = patch.email !== undefined ? patch.email : client.email;
     const nextPhone = patch.phone !== undefined ? patch.phone : client.phone;
     const normEmail = normalizeEmail(nextEmail);
     const normPhone = normalizePhone(nextPhone);
-
     if (!normEmail && !normPhone) {
       throw new Error('Client must retain at least a phone number or an email address.');
     }
@@ -1006,10 +2158,18 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
     const client = db.clients.find((c) => c.id === clientId && !c.is_deleted);
     if (!client) throw new Error('Client record not found.');
-    if (actor.role !== 'admin' && client.owner_id !== actor.id) {
-      throw new Error('FORBIDDEN: Cannot archive another salesperson client.');
+    if (actor.org_role === 'employee') {
+      throw new Error('FORBIDDEN: Employees cannot delete client records.');
+    }
+    if (orgRole !== 'admin') {
+      const scopedIds = getScopedUserIdsForActor(db, actor);
+      if (actorDept !== 'sales' || !scopedIds?.has(client.owner_id)) {
+        throw new Error('FORBIDDEN: Cannot archive another salesperson client.');
+      }
     }
 
     const oldData = structuredClone(client);
@@ -1030,7 +2190,7 @@ export const crmService = {
     saveLocalDb(db);
   },
 
-  // 5. Deals & Monday.com Pipeline Operations
+  // 5. Deals & Pipeline Operations
   async listDeals(
     actorId: string,
     options?: { includeDeleted?: boolean; clientId?: string }
@@ -1046,16 +2206,15 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
 
     return db.deals
       .filter((d) => {
         if (options?.clientId && d.client_id !== options.clientId) return false;
-        if (actor.role === 'admin') {
-          return options?.includeDeleted ? true : !d.is_deleted;
-        }
-        if (actor.role === 'sales') {
-          return !d.is_deleted && d.owner_id === actor.id;
-        }
+        if (orgRole === 'admin') return options?.includeDeleted ? true : !d.is_deleted;
+        if (actorDept === 'sales' && scopedIds) return !d.is_deleted && scopedIds.has(d.owner_id);
         return false;
       })
       .sort((a, b) => a.position - b.position)
@@ -1093,9 +2252,15 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
     const client = db.clients.find((c) => c.id === input.client_id && !c.is_deleted);
     if (!client) throw new Error('Linked client does not exist.');
-    if (actor.role !== 'admin' && client.owner_id !== actor.id) {
+    const canUseClient =
+      orgRole === 'admin' ||
+      (orgRole === 'team_lead' && Boolean(scopedIds?.has(client.owner_id))) ||
+      client.owner_id === actor.id;
+    if (!canUseClient) {
       throw new Error('FORBIDDEN: Cannot create a deal under another salesperson client.');
     }
 
@@ -1111,7 +2276,7 @@ export const crmService = {
         .from('deals')
         .insert({
           client_id: input.client_id,
-          owner_id: actor.role === 'admin' && input.owner_id ? input.owner_id : actor.id,
+          owner_id: (orgRole === 'admin' || orgRole === 'team_lead') && input.owner_id ? input.owner_id : actor.id,
           title: input.title.trim(),
           stage,
           currency: input.currency,
@@ -1137,7 +2302,7 @@ export const crmService = {
     const newDeal: Deal = {
       id: uid('deal'),
       client_id: input.client_id,
-      owner_id: actor.role === 'admin' && input.owner_id ? input.owner_id : client.owner_id,
+      owner_id: (orgRole === 'admin' || orgRole === 'team_lead') && input.owner_id ? input.owner_id : client.owner_id,
       title: input.title.trim(),
       stage,
       position: maxPos + 1000,
@@ -1222,13 +2387,19 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
     const deal = db.deals.find((d) => d.id === dealId && !d.is_deleted);
     if (!deal) throw new Error('Deal record not found.');
-    if (actor.role !== 'admin' && deal.owner_id !== actor.id) {
-      throw new Error('FORBIDDEN: You can only update your own deals.');
+    const canManage =
+      orgRole === 'admin' ||
+      (orgRole === 'team_lead' && Boolean(scopedIds?.has(deal.owner_id))) ||
+      deal.owner_id === actor.id;
+    if (!canManage) {
+      throw new Error('FORBIDDEN: You can only update deals within your allowed scope.');
     }
-    if (patch.owner_id && patch.owner_id !== deal.owner_id && actor.role !== 'admin') {
-      throw new Error('FORBIDDEN: Only an Administrator can reassign deal ownership.');
+    if (patch.owner_id && patch.owner_id !== deal.owner_id && orgRole !== 'admin' && orgRole !== 'team_lead') {
+      throw new Error('FORBIDDEN: Only a Team Lead or Administrator can reassign deal ownership.');
     }
 
     const nextStage = patch.stage ?? deal.stage;
@@ -1242,7 +2413,8 @@ export const crmService = {
     const nowIso = new Date().toISOString();
 
     const nextCurrency = patch.currency ?? deal.currency;
-    const nextVal = patch.deal_value !== undefined ? Math.max(0, Number(patch.deal_value)) : deal.deal_value;
+    const nextVal =
+      patch.deal_value !== undefined ? Math.max(0, Number(patch.deal_value)) : deal.deal_value;
     const nextRate =
       nextCurrency === 'NPR'
         ? 1.0
@@ -1258,9 +2430,7 @@ export const crmService = {
       deal_value_npr: Math.round(nextVal * nextRate * 100) / 100,
       lost_reason: nextStage === 'lost' ? nextLostReason?.trim() || null : null,
       closed_at:
-        nextStage === 'won' || nextStage === 'lost'
-          ? deal.closed_at || nowIso
-          : null,
+        nextStage === 'won' || nextStage === 'lost' ? deal.closed_at || nowIso : null,
       updated_at: nowIso,
     });
 
@@ -1268,7 +2438,6 @@ export const crmService = {
       const lastTransition = db.stageHistory
         .filter((h) => h.deal_id === deal.id)
         .sort((a, b) => b.changed_at.localeCompare(a.changed_at))[0];
-
       const durationSeconds = lastTransition
         ? Math.max(1, Math.round((Date.now() - new Date(lastTransition.changed_at).getTime()) / 1000))
         : null;
@@ -1312,10 +2481,18 @@ export const crmService = {
     }
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
     const deal = db.deals.find((d) => d.id === dealId && !d.is_deleted);
     if (!deal) throw new Error('Deal not found.');
-    if (actor.role !== 'admin' && deal.owner_id !== actor.id) {
-      throw new Error('FORBIDDEN: Cannot archive another salesperson deal.');
+    if (actor.org_role === 'employee') {
+      throw new Error('FORBIDDEN: Employees cannot delete deals.');
+    }
+    if (orgRole !== 'admin') {
+      const scopedIds = getScopedUserIdsForActor(db, actor);
+      if (actorDept !== 'sales' || !scopedIds?.has(deal.owner_id)) {
+        throw new Error('FORBIDDEN: Cannot archive another salesperson deal.');
+      }
     }
     const oldData = structuredClone(deal);
     const nowIso = new Date().toISOString();
@@ -1337,7 +2514,10 @@ export const crmService = {
 
   async listStageHistory(actorId: string, dealId?: string): Promise<DealStageHistory[]> {
     if (isSupabaseConfigured && supabase) {
-      let query = supabase.from('deal_stage_history').select('*').order('changed_at', { ascending: false });
+      let query = supabase
+        .from('deal_stage_history')
+        .select('*')
+        .order('changed_at', { ascending: false });
       if (dealId) query = query.eq('deal_id', dealId);
       const { data, error } = await query;
       if (error) throw error;
@@ -1345,9 +2525,10 @@ export const crmService = {
     }
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
     const allowedDealIds = new Set(
       db.deals
-        .filter((d) => actor.role === 'admin' || (d.owner_id === actor.id && !d.is_deleted))
+        .filter((d) => !scopedIds || (scopedIds.has(d.owner_id) && !d.is_deleted))
         .map((d) => d.id)
     );
     return db.stageHistory
@@ -1374,6 +2555,9 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
 
     return db.activities
       .filter((a) => {
@@ -1381,8 +2565,8 @@ export const crmService = {
         if (options?.clientId && a.client_id !== options.clientId) return false;
         if (options?.dealId && a.deal_id !== options.dealId) return false;
         if (options?.onlyOpenTasks && (!a.is_task || Boolean(a.completed_at))) return false;
-        if (actor.role === 'admin') return true;
-        if (actor.role === 'sales') return a.user_id === actor.id;
+        if (orgRole === 'admin') return true;
+        if (actorDept === 'sales' && scopedIds) return scopedIds.has(a.user_id);
         return false;
       })
       .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))
@@ -1426,9 +2610,15 @@ export const crmService = {
 
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
     const client = db.clients.find((c) => c.id === input.client_id && !c.is_deleted);
     if (!client) throw new Error('Client not found.');
-    if (actor.role !== 'admin' && client.owner_id !== actor.id) {
+    const canLog =
+      orgRole === 'admin' ||
+      (orgRole === 'team_lead' && Boolean(scopedIds?.has(client.owner_id))) ||
+      client.owner_id === actor.id;
+    if (!canLog) {
       throw new Error('FORBIDDEN: Cannot log activity on another salesperson client.');
     }
 
@@ -1458,9 +2648,7 @@ export const crmService = {
 
     if (act.is_task && act.due_at && act.deal_id) {
       const deal = db.deals.find((d) => d.id === act.deal_id);
-      if (deal) {
-        deal.next_followup_date = act.due_at.slice(0, 10);
-      }
+      if (deal) deal.next_followup_date = act.due_at.slice(0, 10);
     }
 
     appendAudit(db, {
@@ -1485,6 +2673,7 @@ export const crmService = {
   ): Promise<void> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
 
     if (isSupabaseConfigured && supabase) {
       const nowIso = new Date().toISOString();
@@ -1510,7 +2699,12 @@ export const crmService = {
 
     const task = db.activities.find((a) => a.id === taskId && !a.is_deleted);
     if (!task) throw new Error('Task not found.');
-    if (actor.role !== 'admin' && task.user_id !== actor.id) {
+    const scopedIds = getScopedUserIdsForActor(db, actor);
+    const canComplete =
+      orgRole === 'admin' ||
+      (orgRole === 'team_lead' && Boolean(scopedIds?.has(task.user_id))) ||
+      task.user_id === actor.id;
+    if (!canComplete) {
       throw new Error('FORBIDDEN: You can only complete tasks assigned to you.');
     }
 
@@ -1589,8 +2783,9 @@ export const crmService = {
     }
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
     return db.dailyLogs
-      .filter((l) => actor.role === 'admin' || l.user_id === actor.id)
+      .filter((l) => !scopedIds || scopedIds.has(l.user_id))
       .sort((a, b) => b.log_date.localeCompare(a.log_date))
       .map((l) => structuredClone(l));
   },
@@ -1605,6 +2800,7 @@ export const crmService = {
       deals_updated: number;
       summary_note: string;
       blockers?: string;
+      priorities?: string;
     }
   ): Promise<DailyProgressLog> {
     if (!input.summary_note || input.summary_note.trim().length < 5) {
@@ -1624,6 +2820,7 @@ export const crmService = {
             deals_updated: input.deals_updated,
             summary_note: input.summary_note.trim(),
             blockers: input.blockers?.trim() || null,
+            priorities: input.priorities?.trim() || null,
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'user_id,log_date' }
@@ -1648,6 +2845,7 @@ export const crmService = {
         deals_updated: Math.max(0, Number(input.deals_updated) || 0),
         summary_note: input.summary_note.trim(),
         blockers: input.blockers?.trim() || null,
+        priorities: input.priorities?.trim() || null,
         updated_at: nowIso,
       });
       appendAudit(db, {
@@ -1672,6 +2870,7 @@ export const crmService = {
       deals_updated: Math.max(0, Number(input.deals_updated) || 0),
       summary_note: input.summary_note.trim(),
       blockers: input.blockers?.trim() || null,
+      priorities: input.priorities?.trim() || null,
       submitted_at: nowIso,
       created_at: nowIso,
       updated_at: nowIso,
@@ -1692,17 +2891,29 @@ export const crmService = {
   async listTargets(actorId: string, periodMonth?: string): Promise<SalesTarget[]> {
     if (isSupabaseConfigured && supabase) {
       let query = supabase.from('sales_targets').select('*');
-      if (periodMonth) query = query.like('period_month', `${periodMonth.slice(0, 7)}%`);
+      if (periodMonth) {
+        const [yStr, mStr] = periodMonth.slice(0, 7).split('-');
+        const y = Number(yStr);
+        const m = Number(mStr);
+        if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
+          const startDate = `${y}-${String(m).padStart(2, '0')}-01`;
+          const nextY = m === 12 ? y + 1 : y;
+          const nextM = m === 12 ? 1 : m + 1;
+          const nextStartDate = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+          query = query.gte('period_month', startDate).lt('period_month', nextStartDate);
+        }
+      }
       const { data, error } = await query;
       if (error) throw error;
       return (data || []) as SalesTarget[];
     }
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
     const monthPrefix = periodMonth ? periodMonth.slice(0, 7) : undefined;
     return db.targets
       .filter((t) => {
-        if (actor.role !== 'admin' && t.user_id !== actor.id) return false;
+        if (scopedIds && !scopedIds.has(t.user_id)) return false;
         if (monthPrefix && !t.period_month.startsWith(monthPrefix)) return false;
         return true;
       })
@@ -1724,7 +2935,10 @@ export const crmService = {
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase
         .from('sales_targets')
-        .upsert({ ...input, set_by: actorId, updated_at: new Date().toISOString() }, { onConflict: 'user_id,period_month' })
+        .upsert(
+          { ...input, set_by: actorId, updated_at: new Date().toISOString() },
+          { onConflict: 'user_id,period_month' }
+        )
         .select('*')
         .single();
       if (error) throw error;
@@ -1732,7 +2946,18 @@ export const crmService = {
     }
 
     const db = loadLocalDb();
-    requireAdminActor(db, actorId);
+    const actor = requireAdminOrTeamLeadActor(db, actorId);
+    if (resolveOrgRole(actor) === 'team_lead') {
+      const targetUser = db.profiles.find((p) => p.id === input.user_id);
+      const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+      const targetDept = normalizeDepartmentCode(targetUser?.department_code ?? targetUser?.role);
+      if (!targetUser || targetDept !== actorDept) {
+        throw new Error(
+          'FORBIDDEN: Team Leads can only set targets for members of their own department.'
+        );
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const monthPrefix = input.period_month.slice(0, 7);
     const existing = db.targets.find(
@@ -1799,11 +3024,20 @@ export const crmService = {
     }
 
     const db = loadLocalDb();
-    requireAdminActor(db, actorId);
-
+    const actor = requireAdminOrTeamLeadActor(db, actorId);
     const targetProfile = db.profiles.find((p) => p.id === params.toUserId && p.status === 'active');
     if (!targetProfile) {
       throw new Error('Target assignee must be an active user.');
+    }
+    if (resolveOrgRole(actor) === 'team_lead') {
+      const sourceProfile = db.profiles.find((p) => p.id === params.fromUserId);
+      const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+      if (
+        normalizeDepartmentCode(sourceProfile?.department_code ?? sourceProfile?.role) !== actorDept ||
+        normalizeDepartmentCode(targetProfile.department_code ?? targetProfile.role) !== actorDept
+      ) {
+        throw new Error('FORBIDDEN: Team Leads can only transfer portfolios within their own department.');
+      }
     }
 
     const filterSet = params.clientIds ? new Set(params.clientIds) : null;
@@ -1942,7 +3176,6 @@ export const crmService = {
         reason: params.reason,
       });
     }
-
     return { clients_moved: 0, deals_moved: 0, tasks_moved: 0 };
   },
 
@@ -2105,12 +3338,10 @@ export const crmService = {
   },
 
   // 11. Quotation & Pricing Engine Methods
-  async listProducts(actorId?: string, businessLine?: BusinessLine): Promise<ProductItem[]> {
+  async listProducts(_actorId?: string, businessLine?: BusinessLine): Promise<ProductItem[]> {
     const db = loadLocalDb();
     let prods = db.products.filter((p) => p.active);
-    if (businessLine) {
-      prods = prods.filter((p) => p.business_line === businessLine);
-    }
+    if (businessLine) prods = prods.filter((p) => p.business_line === businessLine);
     return prods;
   },
 
@@ -2139,7 +3370,7 @@ export const crmService = {
     return item;
   },
 
-  async getPriceSettings(actorId?: string): Promise<PriceSettings> {
+  async getPriceSettings(_actorId?: string): Promise<PriceSettings> {
     const db = loadLocalDb();
     return db.priceSettings;
   },
@@ -2172,13 +3403,13 @@ export const crmService = {
   ): Promise<Quotation[]> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
-    const isAdmin = actor.role === 'admin';
-    const isFinance = actor.role === 'accounts' || actor.role === 'finance';
-    const isSales = actor.role === 'sales';
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const isAdmin = orgRole === 'admin';
+    const isFinance = actorDept === 'finance';
+    const isSales = actorDept === 'sales';
 
-    if (!isAdmin && !isFinance && !isSales) {
-      return [];
-    }
+    if (!isAdmin && !isFinance && !isSales) return [];
 
     let quotes = db.quotations;
     if (filters?.dealId) quotes = quotes.filter((q) => q.deal_id === filters.dealId);
@@ -2186,7 +3417,7 @@ export const crmService = {
     if (filters?.status) quotes = quotes.filter((q) => q.status === filters.status);
     if (filters?.businessLine) quotes = quotes.filter((q) => q.business_line === filters.businessLine);
 
-    if (isSales) {
+    if (isSales && orgRole !== 'team_lead') {
       const myClientIds = new Set(db.clients.filter((c) => c.owner_id === actorId).map((c) => c.id));
       const myDealIds = new Set(db.deals.filter((d) => d.owner_id === actorId).map((d) => d.id));
       quotes = quotes.filter(
@@ -2197,18 +3428,9 @@ export const crmService = {
     return quotes.map((q) => {
       const items = db.quotationItems.filter((qi) => qi.quotation_id === q.id);
       if (!isAdmin) {
-        return {
-          ...q,
-          items,
-          cost: 0,
-          margin: 0,
-          margin_pct: 0,
-        };
+        return { ...q, items, cost: 0, margin: 0, margin_pct: 0 };
       }
-      return {
-        ...q,
-        items,
-      };
+      return { ...q, items };
     });
   },
 
@@ -2233,12 +3455,7 @@ export const crmService = {
       saveLocalDb(db);
     }
 
-    return {
-      quotation: quote,
-      items,
-      settings: db.priceSettings,
-      events,
-    };
+    return { quotation: quote, items, settings: db.priceSettings, events };
   },
 
   async createQuotation(
@@ -2308,7 +3525,6 @@ export const crmService = {
 
     let initialStatus: QuotationStatus = 'draft';
     const hasValidEmail = Boolean(client.email && client.email.includes('@'));
-
     if (calculated.requiresApproval) {
       initialStatus = 'awaiting_approval';
     } else if (payload.auto_send && hasValidEmail) {
@@ -2426,9 +3642,7 @@ export const crmService = {
     const oldStatus = quote.status;
     quote.status = status;
     quote.updated_at = new Date().toISOString();
-    if (status === 'sent' && !quote.sent_at) {
-      quote.sent_at = quote.updated_at;
-    }
+    if (status === 'sent' && !quote.sent_at) quote.sent_at = quote.updated_at;
 
     db.quoteEvents.push({
       id: uid('qte'),
@@ -2443,7 +3657,11 @@ export const crmService = {
     return quote;
   },
 
-  async approveQuotation(actorId: string, quotationId: string, approvalNotes?: string): Promise<Quotation> {
+  async approveQuotation(
+    actorId: string,
+    quotationId: string,
+    approvalNotes?: string
+  ): Promise<Quotation> {
     const db = loadLocalDb();
     const actor = requireAdminActor(db, actorId);
     const quote = db.quotations.find((q) => q.id === quotationId);
@@ -2498,11 +3716,7 @@ export const crmService = {
 
   async acceptQuotationByToken(
     token: string,
-    payload: {
-      acceptedByName: string;
-      signatoryTitle?: string;
-      ipAddress?: string;
-    }
+    payload: { acceptedByName: string; signatoryTitle?: string; ipAddress?: string }
   ): Promise<{ success: boolean; quotation: Quotation }> {
     const db = loadLocalDb();
     const quote = db.quotations.find((q) => q.public_link_token === token);
@@ -2540,7 +3754,6 @@ export const crmService = {
       created_at: nowIso,
     });
 
-    // Automatically update linked Deal to 'won'
     if (quote.deal_id) {
       const deal = db.deals.find((d) => d.id === quote.deal_id);
       if (deal) {
@@ -2565,10 +3778,8 @@ export const crmService = {
       }
     }
 
-    // Automatically create handoff tasks for Ops & Accounts
-    const opsTaskId = uid('act');
     db.activities.push({
-      id: opsTaskId,
+      id: uid('act'),
       client_id: quote.client_id,
       deal_id: quote.deal_id || null,
       user_id: quote.created_by,
@@ -2584,9 +3795,8 @@ export const crmService = {
       updated_at: nowIso,
     });
 
-    const accountsTaskId = uid('act');
     db.activities.push({
-      id: accountsTaskId,
+      id: uid('act'),
       client_id: quote.client_id,
       deal_id: quote.deal_id || null,
       user_id: quote.created_by,
@@ -2608,7 +3818,11 @@ export const crmService = {
       action: 'UPDATE',
       actor_id: null,
       actor_name: payload.acceptedByName,
-      new_data: { status: 'accepted', accepted_by_name: payload.acceptedByName, deal_moved_to_won: quote.deal_id },
+      new_data: {
+        status: 'accepted',
+        accepted_by_name: payload.acceptedByName,
+        deal_moved_to_won: quote.deal_id,
+      },
     });
 
     saveLocalDb(db);
@@ -2670,7 +3884,9 @@ export const crmService = {
     const newVersion = original.version + 1;
     const newToken = `qt_${crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
     const newValidUntil = addDaysDateString(
-      origItems.some((i) => i.is_aws_line) ? db.priceSettings.validity_days_aws : db.priceSettings.validity_days_default
+      origItems.some((i) => i.is_aws_line)
+        ? db.priceSettings.validity_days_aws
+        : db.priceSettings.validity_days_default
     );
 
     const newQuote: Quotation = {
@@ -2693,11 +3909,7 @@ export const crmService = {
     db.quotations.push(newQuote);
 
     const copiedItems: QuotationItem[] = origItems.map((it) => {
-      const newItem: QuotationItem = {
-        ...it,
-        id: uid('qti'),
-        quotation_id: newQuoteId,
-      };
+      const newItem: QuotationItem = { ...it, id: uid('qti'), quotation_id: newQuoteId };
       db.quotationItems.push(newItem);
       return newItem;
     });
@@ -2731,7 +3943,6 @@ export const crmService = {
       return { is_duplicate: false, isDuplicate: false };
     }
 
-    // Check leads
     for (const lead of db.leads || []) {
       if (lead.is_deleted) continue;
       if (params.excludeLeadId && lead.id === params.excludeLeadId) continue;
@@ -2776,10 +3987,8 @@ export const crmService = {
       }
     }
 
-    // Check existing clients
     for (const client of db.clients || []) {
       if (client.is_deleted) continue;
-
       if (normPhone && client.phone_normalized === normPhone) {
         const owner = db.profiles.find((p) => p.id === client.owner_id);
         return {
@@ -2820,12 +4029,15 @@ export const crmService = {
   ): Promise<Lead[]> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
 
     let list = (db.leads || []).filter((l) => !l.is_deleted);
 
-    if (options?.ownOnly && actor.role !== 'admin') {
-      if (actor.role === 'sales') {
-        list = list.filter((l) => l.owner_id === actor.id);
+    if (options?.ownOnly && orgRole !== 'admin') {
+      if (actorDept === 'sales' && scopedIds) {
+        list = list.filter((l) => scopedIds.has(l.owner_id));
       } else {
         return [];
       }
@@ -2834,15 +4046,16 @@ export const crmService = {
     if (options?.ownerId) {
       list = list.filter((l) => l.owner_id === options.ownerId);
     }
-
     if (options?.status) {
       list = list.filter((l) => l.status === options.status);
     }
-
     if (options?.search) {
       const q = options.search.toLowerCase().trim();
       list = list.filter((l) => {
-        const canSeeContact = actor.role === 'admin' || l.owner_id === actor.id;
+        const canSeeContact =
+          orgRole === 'admin' ||
+          (orgRole === 'team_lead' && actorDept === 'sales' && Boolean(scopedIds?.has(l.owner_id))) ||
+          l.owner_id === actor.id;
         return (
           l.name.toLowerCase().includes(q) ||
           l.company_name.toLowerCase().includes(q) ||
@@ -2858,7 +4071,10 @@ export const crmService = {
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .map((l) => {
         const copy = structuredClone(l);
-        const canSeeContact = actor.role === 'admin' || copy.owner_id === actor.id;
+        const canSeeContact =
+          orgRole === 'admin' ||
+          (orgRole === 'team_lead' && actorDept === 'sales' && Boolean(scopedIds?.has(copy.owner_id))) ||
+          copy.owner_id === actor.id;
         if (!canSeeContact) {
           return {
             ...copy,
@@ -2869,20 +4085,23 @@ export const crmService = {
             is_contact_hidden: true,
           };
         }
-        return {
-          ...copy,
-          is_contact_hidden: false,
-        };
+        return { ...copy, is_contact_hidden: false };
       });
   },
 
   async getLeadById(actorId: string, leadId: string): Promise<Lead | null> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
     const lead = (db.leads || []).find((l) => l.id === leadId && !l.is_deleted);
     if (!lead) return null;
     const copy = structuredClone(lead);
-    const canSeeContact = actor.role === 'admin' || copy.owner_id === actor.id;
+    const canSeeContact =
+      orgRole === 'admin' ||
+      (orgRole === 'team_lead' && actorDept === 'sales' && Boolean(scopedIds?.has(copy.owner_id))) ||
+      copy.owner_id === actor.id;
     if (!canSeeContact) {
       return {
         ...copy,
@@ -2893,10 +4112,7 @@ export const crmService = {
         is_contact_hidden: true,
       };
     }
-    return {
-      ...copy,
-      is_contact_hidden: false,
-    };
+    return { ...copy, is_contact_hidden: false };
   },
 
   async createLead(
@@ -2927,7 +4143,6 @@ export const crmService = {
 
     const normPhone = normalizePhone(input.phone);
     const normEmail = normalizeEmail(input.email);
-
     if (!normPhone && !normEmail) {
       throw new Error('A valid phone number (+977) or email is required.');
     }
@@ -2937,7 +4152,6 @@ export const crmService = {
       email: input.email,
       pan: input.pan,
     });
-
     if (dup.is_duplicate) {
       throw new Error(
         `DUPLICATE_FOUND: Record with matching ${dup.match_field} already registered in CRM (owned by ${dup.owner_name}).`
@@ -2945,6 +4159,7 @@ export const crmService = {
     }
 
     const nowIso = new Date().toISOString();
+    const orgRole = resolveOrgRole(actor);
     const newLead: Lead = {
       id: uid('lead'),
       name: input.name.trim(),
@@ -2960,7 +4175,7 @@ export const crmService = {
       marketing_consent: input.marketing_consent ?? true,
       notes: input.notes?.trim() || '',
       status: 'new',
-      owner_id: input.owner_id || (actor.role === 'sales' ? actor.id : DEMO_USERS.SALES_SITA),
+      owner_id: (orgRole === 'admin' || orgRole === 'team_lead') && input.owner_id ? input.owner_id : actor.id,
       first_contacted_at: null,
       is_deleted: false,
       created_at: nowIso,
@@ -3003,7 +4218,6 @@ export const crmService = {
     const duplicateDetails: Array<{ row: number; reason: string; name: string }> = [];
     const addedLeads: Lead[] = [];
     const nowIso = new Date().toISOString();
-
     db.leads = db.leads || [];
 
     for (let i = 0; i < rows.length; i++) {
@@ -3028,16 +4242,14 @@ export const crmService = {
       const normEmail = normalizeEmail(email);
 
       const dup = await this.checkDuplicateLead(actorId, { phone, email, pan });
-      if (dup.is_duplicate) {
-        if (skipDuplicates) {
-          skippedCount++;
-          duplicateDetails.push({
-            row: i + 1,
-            reason: `Duplicate ${dup.match_field} (owned by ${dup.owner_name})`,
-            name,
-          });
-          continue;
-        }
+      if (dup.is_duplicate && skipDuplicates) {
+        skippedCount++;
+        duplicateDetails.push({
+          row: i + 1,
+          reason: `Duplicate ${dup.match_field} (owned by ${dup.owner_name})`,
+          name,
+        });
+        continue;
       }
 
       const validSources: LeadSource[] = [
@@ -3069,9 +4281,7 @@ export const crmService = {
       if (interestsRaw.toLowerCase().includes('hulakzen') || interestsRaw.toLowerCase().includes('whatsapp')) {
         interests.push('HulakZen');
       }
-      if (interests.length === 0) {
-        interests.push('AWS resale/billing');
-      }
+      if (interests.length === 0) interests.push('AWS resale/billing');
 
       const newLead: Lead = {
         id: uid('lead'),
@@ -3088,7 +4298,7 @@ export const crmService = {
         marketing_consent: true,
         notes,
         status: 'new',
-        owner_id: actor.role === 'sales' ? actor.id : DEMO_USERS.SALES_SITA,
+        owner_id: actor.id,
         first_contacted_at: null,
         is_deleted: false,
         created_at: nowIso,
@@ -3136,7 +4346,6 @@ export const crmService = {
     dClose.setDate(dClose.getDate() + 30);
     const closeDate = options?.expectedCloseDate || getKathmanduDateString(dClose);
 
-    // 1. Create or link Client
     const newClient: Client = {
       id: uid('cli'),
       owner_id: lead.owner_id || actor.id,
@@ -3158,11 +4367,11 @@ export const crmService = {
     };
     db.clients.unshift(newClient);
 
-    // 2. Create Deal
     const dealVal = options?.dealValueNpr ?? 250000;
     const currency = options?.currency || 'NPR';
     const rate = currency === 'USD' ? db.settings.default_usd_to_npr : 1.0;
-    const dealTitle = options?.dealTitle || `${lead.company_name} - ${lead.interests[0] || 'Initial Requirement'}`;
+    const dealTitle =
+      options?.dealTitle || `${lead.company_name} - ${lead.interests[0] || 'Initial Requirement'}`;
 
     const newDeal: Deal = {
       id: uid('deal'),
@@ -3185,7 +4394,6 @@ export const crmService = {
     };
     db.deals.unshift(newDeal);
 
-    // Initial stage history
     db.stageHistory.unshift({
       id: uid('hist'),
       deal_id: newDeal.id,
@@ -3197,7 +4405,6 @@ export const crmService = {
       changed_at: nowIso,
     });
 
-    // 3. Mark Lead as Converted
     lead.status = 'converted';
     lead.converted_client_id = newClient.id;
     lead.converted_deal_id = newDeal.id;
@@ -3209,16 +4416,25 @@ export const crmService = {
       record_id: lead.id,
       action: 'UPDATE',
       actor_id: actor.id,
-      new_data: { status: 'converted', converted_client_id: newClient.id, converted_deal_id: newDeal.id },
+      new_data: {
+        status: 'converted',
+        converted_client_id: newClient.id,
+        converted_deal_id: newDeal.id,
+      },
     });
 
     saveLocalDb(db);
-    return { client: structuredClone(newClient), deal: structuredClone(newDeal), lead: structuredClone(lead) };
+    return {
+      client: structuredClone(newClient),
+      deal: structuredClone(newDeal),
+      lead: structuredClone(lead),
+    };
   },
 
   async updateLead(actorId: string, leadId: string, patch: Partial<Lead>): Promise<Lead> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
     const lead = (db.leads || []).find((l) => l.id === leadId && !l.is_deleted);
     if (!lead) throw new Error('Lead not found.');
 
@@ -3246,7 +4462,7 @@ export const crmService = {
         lead.first_contacted_at = nowIso;
       }
     }
-    if (patch.owner_id && (actor.role === 'admin' || lead.owner_id === actor.id)) {
+    if (patch.owner_id && (orgRole === 'admin' || orgRole === 'team_lead' || lead.owner_id === actor.id)) {
       lead.owner_id = patch.owner_id;
     }
     lead.updated_at = nowIso;
@@ -3267,8 +4483,9 @@ export const crmService = {
   async softDeleteLead(actorId: string, leadId: string): Promise<void> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
-    if (actor.role === 'sales') {
-      throw new Error('Sales representatives cannot delete lead records.');
+    const orgRole = resolveOrgRole(actor);
+    if (actor.org_role === 'employee' || (orgRole !== 'admin' && orgRole !== 'team_lead')) {
+      throw new Error('FORBIDDEN: Only a Team Lead or Administrator can delete lead records.');
     }
     const lead = (db.leads || []).find((l) => l.id === leadId && !l.is_deleted);
     if (!lead) throw new Error('Lead not found.');
@@ -3286,43 +4503,46 @@ export const crmService = {
     saveLocalDb(db);
   },
 
-  // --- HANDOFF TASKS (OPS/TECH & ACCOUNTS) ---
+  // --- HANDOFF TASKS (OPS/SUPPORT & ACCOUNTS/FINANCE) ---
   async listHandoffTasks(
     actorId: string,
     options?: { department?: HandoffDepartment; status?: HandoffStatus; dealId?: string }
   ): Promise<HandoffTask[]> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
 
     let list = db.handoffTasks || [];
-    if (actor.role !== 'admin') {
-      if (actor.role === 'ops' || actor.role === 'support') {
+    if (orgRole !== 'admin') {
+      if (actorDept === 'support') {
         list = list.filter(
-          (t) => t.department === 'ops' && (!t.assigned_to || t.assigned_to === actor.id)
+          (t) =>
+            t.department === 'ops' &&
+            (orgRole === 'team_lead' ? true : !t.assigned_to || t.assigned_to === actor.id)
         );
-      } else if (actor.role === 'accounts' || actor.role === 'finance') {
+      } else if (actorDept === 'finance') {
         list = list.filter(
-          (t) => t.department === 'accounts' && (!t.assigned_to || t.assigned_to === actor.id)
+          (t) =>
+            t.department === 'accounts' &&
+            (orgRole === 'team_lead' ? true : !t.assigned_to || t.assigned_to === actor.id)
         );
-      } else if (actor.role === 'sales') {
-        const myDealIds = new Set(
-          db.deals.filter((d) => !d.is_deleted && d.owner_id === actor.id).map((d) => d.id)
+      } else if (actorDept === 'sales') {
+        const scopedIds = getScopedUserIdsForActor(db, actor);
+        const dealIds = new Set(
+          db.deals
+            .filter((d) => !d.is_deleted && Boolean(scopedIds?.has(d.owner_id)))
+            .map((d) => d.id)
         );
-        list = list.filter((t) => myDealIds.has(t.deal_id));
+        list = list.filter((t) => dealIds.has(t.deal_id));
       } else {
         return [];
       }
     }
 
-    if (options?.department) {
-      list = list.filter((t) => t.department === options.department);
-    }
-    if (options?.status) {
-      list = list.filter((t) => t.status === options.status);
-    }
-    if (options?.dealId) {
-      list = list.filter((t) => t.deal_id === options.dealId);
-    }
+    if (options?.department) list = list.filter((t) => t.department === options.department);
+    if (options?.status) list = list.filter((t) => t.status === options.status);
+    if (options?.dealId) list = list.filter((t) => t.deal_id === options.dealId);
 
     return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
   },
@@ -3334,6 +4554,18 @@ export const crmService = {
     return task ? structuredClone(task) : null;
   },
 
+  async assignHandoffTask(
+    actorId: string,
+    taskId: string,
+    assigneeId: string | null
+  ): Promise<HandoffTask> {
+    const db = loadLocalDb();
+    requireAdminOrTeamLeadActor(db, actorId);
+    return this.updateHandoffTask(actorId, taskId, {
+      assigned_to: assigneeId,
+    });
+  },
+
   async updateHandoffTask(
     actorId: string,
     taskId: string,
@@ -3341,9 +4573,14 @@ export const crmService = {
   ): Promise<HandoffTask> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    const orgRole = resolveOrgRole(actor);
     db.handoffTasks = db.handoffTasks || [];
     const task = db.handoffTasks.find((t) => t.id === taskId);
     if (!task) throw new Error('Handoff task not found.');
+
+    if ('assigned_to' in patch && orgRole === 'employee') {
+      throw new Error('FORBIDDEN: Only Team Leads or Admin can assign handoff tasks.');
+    }
 
     const oldData = structuredClone(task);
     const nowIso = new Date().toISOString();
@@ -3359,19 +4596,17 @@ export const crmService = {
       }
     }
     if (patch.notes !== undefined) task.notes = patch.notes;
-    if (patch.assigned_to) {
-      task.assigned_to = patch.assigned_to;
-      const assigned = db.profiles.find((p) => p.id === patch.assigned_to);
+    if ('assigned_to' in patch) {
+      task.assigned_to = patch.assigned_to || null;
+      const assigned = patch.assigned_to ? db.profiles.find((p) => p.id === patch.assigned_to) : null;
       task.assigned_name = assigned?.full_name || null;
     }
     if (patch.due_date) task.due_date = patch.due_date;
 
-    // Ops fields
     if (patch.aws_account_id !== undefined) task.aws_account_id = patch.aws_account_id;
     if (patch.cohort_name !== undefined) task.cohort_name = patch.cohort_name;
     if (patch.seats_count !== undefined) task.seats_count = patch.seats_count;
 
-    // Accounts fields
     if (patch.invoice_number !== undefined) task.invoice_number = patch.invoice_number;
     if (patch.invoice_amount_npr !== undefined) task.invoice_amount_npr = patch.invoice_amount_npr;
     if (patch.tds_amount_npr !== undefined) task.tds_amount_npr = patch.tds_amount_npr;
@@ -3423,24 +4658,79 @@ export const crmService = {
   },
 };
 
+function migrateLegacyWorkspaceRequests(db: CrmDatabaseState): void {
+  let changed = false;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const rawLeaves = window.localStorage.getItem(LEGACY_WORKSPACE_LEAVE_KEY);
+      if (rawLeaves && db.workspaceLeaveRequests.length === 0) {
+        const parsed = JSON.parse(rawLeaves);
+        if (Array.isArray(parsed)) {
+          db.workspaceLeaveRequests = (parsed as Array<Record<string, unknown>>).map((row) => {
+            const start = String(row.startDate || row.dates || '').slice(0, 10);
+            const end = String(row.endDate || start);
+            return {
+              id: String(row.id || uid('leave')),
+              userId: String(row.userId || ''),
+              employee: String(row.employee || 'Employee'),
+              dept: String(row.dept || 'Workspace'),
+              type: String(row.type || 'Leave'),
+              dates: String(row.dates || start),
+              startDate: start,
+              endDate: end,
+              days: Number(row.days) || 1,
+              reason: String(row.reason || ''),
+              status: (row.status as LeaveRequestStatus) || 'pending',
+              createdAt: String(row.createdAt || new Date().toISOString()),
+            };
+          });
+          changed = true;
+        }
+      }
+      const rawRequests = window.localStorage.getItem(LEGACY_WORKSPACE_REQUESTS_KEY);
+      if (rawRequests && db.workspaceInternalRequests.length === 0) {
+        const parsed = JSON.parse(rawRequests);
+        if (Array.isArray(parsed)) {
+          db.workspaceInternalRequests = (parsed as Array<Record<string, unknown>>).map((row) => ({
+            id: String(row.id || uid('req')),
+            userId: String(row.userId || ''),
+            employee: String(row.employee || 'Employee'),
+            dept: String(row.dept || 'Workspace'),
+            type: (row.type as InternalRequestType) || 'other',
+            subject: String(row.subject || ''),
+            status: (row.status as InternalRequestStatus) || 'open',
+            created: String(row.created || new Date().toISOString().slice(0, 10)),
+          }));
+          changed = true;
+        }
+      }
+      window.localStorage.removeItem(LEGACY_WORKSPACE_LEAVE_KEY);
+      window.localStorage.removeItem(LEGACY_WORKSPACE_REQUESTS_KEY);
+    }
+  } catch {
+    // Ignore malformed legacy data / storage restrictions.
+  }
+  if (changed) saveLocalDb(db);
+}
+
 function getCurrentActorId(): string {
   if (typeof window !== 'undefined' && window.localStorage) {
-    const activeUser =
-      window.localStorage.getItem('digo_sales_crm_active_user_v1') ||
-      window.localStorage.getItem('digo_active_persona_id');
+    const activeUser = window.localStorage.getItem(ACTIVE_USER_STORAGE_KEY);
     if (activeUser) return activeUser;
   }
-  const db = loadLocalDb();
-  const admin = db.profiles.find((p) => p.role === 'admin' && p.status === 'active');
-  if (admin) return admin.id;
-  return db.profiles[0]?.id || '11111111-1111-4111-8111-111111111111';
+  if (authenticatedActorProfile?.id) {
+    return authenticatedActorProfile.id;
+  }
+  return '';
 }
 
 export const crmStore = {
   ...crmService,
-  resetToSeedData: async (emptyForBootstrapTest = false) => {
-    return resetLocalDbToSeed(emptyForBootstrapTest);
+  resetLocalDb: async () => {
+    return resetLocalDb();
   },
+  setAuthenticatedActorProfile,
+  syncFromDevServerDb,
   loadLocalDb,
   saveLocalDb,
   getCurrentActorId,
@@ -3448,28 +4738,20 @@ export const crmStore = {
   async getCrmSettings() {
     const actorId = getCurrentActorId();
     const settings = await crmService.getSettings(actorId);
-    return {
-      ...settings,
-      usdToNprRate: settings.default_usd_to_npr,
-    };
+    return { ...settings, usdToNprRate: settings.default_usd_to_npr };
   },
 
   async getProfiles() {
     const actorId = getCurrentActorId();
     const list = await crmService.listProfiles(actorId);
-    return list.map((p) => ({
-      ...p,
-      fullName: p.full_name,
-    }));
+    return list.map((p) => ({ ...p, fullName: p.full_name }));
   },
 
   async getClients(filters?: { ownerId?: string }) {
     const actorId = getCurrentActorId();
     const list = await crmService.listClients(actorId, { ownOnly: true });
     let filtered = list;
-    if (filters?.ownerId) {
-      filtered = filtered.filter((c) => c.owner_id === filters.ownerId);
-    }
+    if (filters?.ownerId) filtered = filtered.filter((c) => c.owner_id === filters.ownerId);
     return filtered.map((c) => ({
       ...c,
       name: c.contact_name,
@@ -3521,18 +4803,8 @@ export const crmStore = {
       source: (payload.leadSource || payload.source || 'Organic') as LeadSource,
       notes: payload.notes,
       tags: payload.tags || [],
+      owner_id: payload.ownerId || payload.owner_id,
     });
-
-    if (payload.ownerId && payload.ownerId !== created.owner_id) {
-      const db = loadLocalDb();
-      const clientIdx = db.clients.findIndex((c) => c.id === created.id);
-      if (clientIdx !== -1) {
-        db.clients[clientIdx].owner_id = payload.ownerId;
-        saveLocalDb(db);
-        created.owner_id = payload.ownerId;
-      }
-    }
-
     return {
       ...created,
       name: created.contact_name,
@@ -3564,9 +4836,7 @@ export const crmStore = {
     const actorId = getCurrentActorId();
     const list = await crmService.listDeals(actorId, filters ? { clientId: filters.clientId } : undefined);
     let filtered = list;
-    if (filters?.ownerId) {
-      filtered = filtered.filter((d) => d.owner_id === filters.ownerId);
-    }
+    if (filters?.ownerId) filtered = filtered.filter((d) => d.owner_id === filters.ownerId);
     return filtered.map((d) => ({
       ...d,
       value: d.deal_value,
@@ -3619,6 +4889,7 @@ export const crmStore = {
       next_step_date: payload.next_step_date || payload.nextStepDate,
       expected_close_date: payload.expectedCloseDate || payload.expected_close_date,
       notes: payload.notes,
+      owner_id: payload.ownerId || payload.owner_id,
     });
     return {
       ...created,
@@ -3637,10 +4908,7 @@ export const crmStore = {
 
   async updateDealStage(dealId: string, stage: DealStage, lostReason?: string) {
     const actorId = getCurrentActorId();
-    const updated = await crmService.updateDeal(actorId, dealId, {
-      stage,
-      lost_reason: lostReason,
-    });
+    const updated = await crmService.updateDeal(actorId, dealId, { stage, lost_reason: lostReason });
     return {
       ...updated,
       value: updated.deal_value,
@@ -3660,11 +4928,7 @@ export const crmStore = {
   async getDealStageHistory(dealId: string) {
     const actorId = getCurrentActorId();
     const list = await crmService.listStageHistory(actorId, dealId);
-    return list.map((h) => ({
-      ...h,
-      daysInStage: h.days_in_stage,
-      enteredAt: h.entered_at,
-    }));
+    return list.map((h) => ({ ...h, daysInStage: h.days_in_stage, enteredAt: h.entered_at }));
   },
 
   async getActivities(filters?: { clientId?: string; dealId?: string }) {
@@ -3702,8 +4966,7 @@ export const crmStore = {
   }) {
     const actorId = getCurrentActorId();
     const isTask =
-      payload.isCompleted === false ||
-      (payload.type === 'follow_up' && payload.isCompleted !== true);
+      payload.isCompleted === false || (payload.type === 'follow_up' && payload.isCompleted !== true);
     const created = await crmService.createActivity(actorId, {
       client_id: payload.clientId || payload.client_id || '',
       deal_id: payload.dealId || payload.deal_id,
@@ -3711,11 +4974,9 @@ export const crmStore = {
       summary: payload.title || payload.summary || 'Activity',
       outcome: payload.description || payload.outcome,
       is_task: isTask,
-      due_at: isTask ? (payload.activityDate || new Date().toISOString()) : undefined,
+      due_at: isTask ? payload.activityDate || new Date().toISOString() : undefined,
     });
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('crm-data-updated'));
-    }
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('crm-data-updated'));
     return {
       ...created,
       title: created.summary,
@@ -3731,12 +4992,8 @@ export const crmStore = {
 
   async completeActivity(activityId: string, outcomeNote?: string) {
     const actorId = getCurrentActorId();
-    await crmService.completeTask(actorId, activityId, {
-      outcome: outcomeNote || 'Completed',
-    });
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('crm-data-updated'));
-    }
+    await crmService.completeTask(actorId, activityId, { outcome: outcomeNote || 'Completed' });
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('crm-data-updated'));
   },
 
   async rescheduleActivity(activityId: string, newDate: string) {
@@ -3746,9 +5003,7 @@ export const crmStore = {
       act.due_at = newDate;
       act.occurred_at = newDate;
       saveLocalDb(db);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('crm-data-updated'));
-      }
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('crm-data-updated'));
     }
   },
 
@@ -3756,9 +5011,7 @@ export const crmStore = {
     const actorId = getCurrentActorId();
     const list = await crmService.listDailyLogs(actorId);
     let filtered = list;
-    if (dateStr) {
-      filtered = filtered.filter((l) => l.log_date === dateStr);
-    }
+    if (dateStr) filtered = filtered.filter((l) => l.log_date === dateStr);
     return filtered.map((l) => ({
       ...l,
       userId: l.user_id,
@@ -3767,7 +5020,7 @@ export const crmStore = {
       meetingsCount: l.meetings_count,
       dealsMovedCount: l.deals_updated,
       highlights: l.summary_note,
-      tomorrowPriorities: l.blockers || '',
+      tomorrowPriorities: l.priorities || '',
     }));
   },
 
@@ -3790,6 +5043,7 @@ export const crmStore = {
       deals_updated: payload.dealsMovedCount || 0,
       summary_note: payload.highlights || 'Daily summary check-in completed.',
       blockers: payload.blockers,
+      priorities: payload.tomorrowPriorities,
     });
   },
 
@@ -3833,22 +5087,34 @@ export const crmStore = {
     year: number = new Date().getFullYear(),
     month: number = new Date().getMonth() + 1
   ): Promise<SalesPersonPerformance[]> {
-    const db = loadLocalDb();
     const actorId = getCurrentActorId();
-    const actor = db.profiles.find((p) => p.id === actorId);
-    const isAdmin = !actor || actor.role === 'admin';
-    if (!isAdmin && actor.role !== 'sales') {
+    if (!actorId) return [];
+
+    let allProfiles: Profile[] = [];
+    try {
+      allProfiles = await this.getProfiles();
+    } catch {
       return [];
     }
+    const actor =
+      (authenticatedActorProfile?.id === actorId ? authenticatedActorProfile : null) ||
+      allProfiles.find((p) => p.id === actorId) ||
+      null;
+    if (!actor || actor.status !== 'active') return [];
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const isAdmin = orgRole === 'admin';
+    if (!isAdmin && actorDept !== 'sales') return [];
 
-    const fx = db.settings?.default_usd_to_npr || 136.5;
-    const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+    const [settings, activeClients, activeDeals, activeLeads, monthTargets] = await Promise.all([
+      this.getCrmSettings().catch(() => null),
+      this.getClients().catch(() => []),
+      this.getDeals().catch(() => []),
+      this.getLeads().catch(() => []),
+      this.getSalesTargets(year, month).catch(() => []),
+    ]);
 
-    const activeClients = (db.clients || []).filter((c) => !c.is_deleted);
-    const activeDeals = (db.deals || []).filter((d) => !d.is_deleted);
-    const activeLeads = (db.leads || []).filter((l) => !l.is_deleted);
-    const monthTargets = (db.targets || []).filter((t) => t.period_month.startsWith(monthPrefix));
-
+    const fx = settings?.default_usd_to_npr || 135.5;
     const leadStatusWeights: Record<LeadStatus, number> = {
       new: 0.2,
       contacted: 0.35,
@@ -3858,13 +5124,15 @@ export const crmStore = {
     };
 
     const scopedProfiles = isAdmin
-      ? db.profiles || []
-      : (db.profiles || []).filter((p) => p.id === actor.id);
+      ? allProfiles
+      : orgRole === 'team_lead'
+        ? allProfiles.filter((p) => normalizeDepartmentCode(p.department_code ?? p.role) === 'sales')
+        : allProfiles.filter((p) => p.id === actor.id);
 
     return scopedProfiles.map((p) => {
       const target = monthTargets.find((t) => t.user_id === p.id);
-      const clientTarget = target?.clients_target ?? (target?.deals_won_target ? target.deals_won_target + 2 : 5);
-      const earningTargetNpr = target?.revenue_target_npr ?? (p.role === 'sales' ? 1000000 : 0);
+      const clientTarget = target?.clients_target ?? target?.deals_won_target ?? 0;
+      const earningTargetNpr = target?.revenue_target_npr ?? 0;
 
       const userClients = activeClients.filter((c) => c.owner_id === p.id);
       const userDeals = activeDeals.filter((d) => d.owner_id === p.id);
@@ -3888,7 +5156,7 @@ export const crmStore = {
 
       let leadsSimulatedNpr = 0;
       for (const l of userOpenLeads) {
-        const baseVal = l.estimated_value_npr ?? 150000;
+        const baseVal = l.estimated_value_npr ?? 0;
         const weight = leadStatusWeights[l.status] ?? 0.2;
         leadsSimulatedNpr += Math.round(baseVal * weight);
       }
@@ -3898,7 +5166,7 @@ export const crmStore = {
 
       return {
         userId: p.id,
-        fullName: p.full_name || p.fullName || 'Sales Person',
+        fullName: p.full_name || p.fullName || p.email,
         email: p.email,
         role: p.role,
         status: p.status,
@@ -3946,105 +5214,151 @@ export const crmStore = {
       growthPct: number | null;
     }>
   > {
-    const db = loadLocalDb();
     const actorId = getCurrentActorId();
-    const actor = db.profiles.find((p) => p.id === actorId);
-    const isAdmin = !actor || actor.role === 'admin';
-    if (!isAdmin && actor.role !== 'sales') {
+    if (!actorId) return [];
+
+    let allProfiles: Profile[] = [];
+    try {
+      allProfiles = await this.getProfiles();
+    } catch {
       return [];
     }
+    const actor =
+      (authenticatedActorProfile?.id === actorId ? authenticatedActorProfile : null) ||
+      allProfiles.find((p) => p.id === actorId) ||
+      null;
+    if (!actor || actor.status !== 'active') return [];
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    if (orgRole !== 'admin' && actorDept !== 'sales') return [];
 
-    const perf = await this.getSalesPerformanceSummary();
-    const currentConfirmed = perf.reduce((s, p) => s + p.confirmedEarningNpr, 0);
-    const currentSimulated = perf.reduce((s, p) => s + p.totalSimulatedEarningNpr, 0);
-    const currentClients = perf.reduce((s, p) => s + p.onboardedClientsCount, 0);
+    const [settings, activeDeals, activeClients] = await Promise.all([
+      this.getCrmSettings().catch(() => null),
+      this.getDeals().catch(() => []),
+      this.getClients().catch(() => []),
+    ]);
 
-    const baseMonths = isAdmin
-      ? [
-          { monthLabel: 'Shrawan 2083', confirmedNpr: 620000, simulatedNpr: 780000, clientsOnboarded: 3 },
-          { monthLabel: 'Bhadra 2083', confirmedNpr: 740000, simulatedNpr: 910000, clientsOnboarded: 4 },
-          { monthLabel: 'Ashwin 2083', confirmedNpr: 860000, simulatedNpr: 1080000, clientsOnboarded: 4 },
-          { monthLabel: 'Kartik 2083', confirmedNpr: 980000, simulatedNpr: 1290000, clientsOnboarded: 5 },
-          {
-            monthLabel: 'Mangsir 2083',
-            confirmedNpr: Math.max(currentConfirmed, 385000),
-            simulatedNpr: Math.max(currentSimulated, 1520000),
-            clientsOnboarded: Math.max(currentClients, 6),
-          },
-        ]
-      : [
-          {
-            monthLabel: 'Shrawan 2083',
-            confirmedNpr: Math.round(currentConfirmed * 0.45),
-            simulatedNpr: Math.round(currentSimulated * 0.5),
-            clientsOnboarded: Math.max(0, Math.floor(currentClients * 0.5)),
-          },
-          {
-            monthLabel: 'Bhadra 2083',
-            confirmedNpr: Math.round(currentConfirmed * 0.58),
-            simulatedNpr: Math.round(currentSimulated * 0.64),
-            clientsOnboarded: Math.max(0, Math.floor(currentClients * 0.6)),
-          },
-          {
-            monthLabel: 'Ashwin 2083',
-            confirmedNpr: Math.round(currentConfirmed * 0.72),
-            simulatedNpr: Math.round(currentSimulated * 0.78),
-            clientsOnboarded: Math.max(0, Math.floor(currentClients * 0.75)),
-          },
-          {
-            monthLabel: 'Kartik 2083',
-            confirmedNpr: Math.round(currentConfirmed * 0.86),
-            simulatedNpr: Math.round(currentSimulated * 0.9),
-            clientsOnboarded: Math.max(0, Math.floor(currentClients * 0.85)),
-          },
-          {
-            monthLabel: 'Mangsir 2083',
-            confirmedNpr: currentConfirmed,
-            simulatedNpr: currentSimulated,
-            clientsOnboarded: currentClients,
-          },
-        ];
+    if (activeDeals.length === 0 && activeClients.length === 0) return [];
 
-    return baseMonths.map((item, idx) => {
-      if (idx === 0) return { ...item, growthPct: null };
-      const prev = baseMonths[idx - 1].simulatedNpr;
-      const growthPct = prev > 0 ? Math.round(((item.simulatedNpr - prev) / prev) * 100) : 0;
-      return { ...item, growthPct };
+    const fx = settings?.default_usd_to_npr || 135.5;
+    const todayStr = getKathmanduDateString();
+    const [curY, curM] = todayStr.split('-').map(Number);
+
+    const buckets: Array<{
+      monthKey: string;
+      monthLabel: string;
+      confirmedNpr: number;
+      simulatedNpr: number;
+      clientsOnboarded: number;
+    }> = [];
+
+    for (let offset = 4; offset >= 0; offset--) {
+      const refDate = new Date(Date.UTC(curY, curM - 1 - offset, 15, 12));
+      const y = refDate.getUTCFullYear();
+      const m = refDate.getUTCMonth() + 1;
+      const monthKey = `${y}-${String(m).padStart(2, '0')}`;
+      const bs = toBikramSambat(refDate);
+
+      let confirmedNpr = 0;
+      let openWeightedNpr = 0;
+      for (const d of activeDeals) {
+        const dealDate = (d.updated_at || d.created_at || '').slice(0, 7);
+        if (dealDate !== monthKey) continue;
+        const rawVal = d.deal_value ?? d.value ?? 0;
+        const valNpr = d.deal_value_npr || (d.currency === 'USD' ? rawVal * fx : rawVal);
+        if (d.stage === 'won') confirmedNpr += Math.round(valNpr);
+        else if (d.stage !== 'lost') {
+          const weight = STAGE_MAP[d.stage]?.weight ?? 0.3;
+          openWeightedNpr += Math.round(valNpr * weight);
+        }
+      }
+
+      const clientsOnboarded = activeClients.filter(
+        (c) => (c.created_at || c.updated_at || '').slice(0, 7) === monthKey
+      ).length;
+
+      buckets.push({
+        monthKey,
+        monthLabel: `${bs.monthNameEn} ${bs.year}`,
+        confirmedNpr,
+        simulatedNpr: confirmedNpr + openWeightedNpr,
+        clientsOnboarded,
+      });
+    }
+
+    return buckets.map((item, idx) => {
+      if (idx === 0) {
+        return {
+          monthLabel: item.monthLabel,
+          confirmedNpr: item.confirmedNpr,
+          simulatedNpr: item.simulatedNpr,
+          clientsOnboarded: item.clientsOnboarded,
+          growthPct: null,
+        };
+      }
+      const prev = buckets[idx - 1].simulatedNpr;
+      const growthPct =
+        prev > 0
+          ? Math.round(((item.simulatedNpr - prev) / prev) * 100)
+          : item.simulatedNpr > 0
+            ? 100
+            : 0;
+      return {
+        monthLabel: item.monthLabel,
+        confirmedNpr: item.confirmedNpr,
+        simulatedNpr: item.simulatedNpr,
+        clientsOnboarded: item.clientsOnboarded,
+        growthPct,
+      };
     });
   },
 
   async getCalendarEvents(): Promise<CalendarScheduleEvent[]> {
-    const db = loadLocalDb();
     const actorId = getCurrentActorId();
-    const actor = db.profiles.find((p) => p.id === actorId);
-    const isAdmin = !actor || actor.role === 'admin';
-    if (!isAdmin && actor.role !== 'sales') {
+    if (!actorId) return [];
+
+    let profilesList: Profile[] = [];
+    try {
+      profilesList = await this.getProfiles();
+    } catch {
       return [];
     }
+    const actor =
+      (authenticatedActorProfile?.id === actorId ? authenticatedActorProfile : null) ||
+      profilesList.find((p) => p.id === actorId) ||
+      null;
+    if (!actor || actor.status !== 'active') return [];
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const isAdmin = orgRole === 'admin';
+    if (!isAdmin && actorDept !== 'sales') return [];
 
-    const fx = db.settings?.default_usd_to_npr || 136.5;
-    const profileMap = new Map((db.profiles || []).map((p) => [p.id, p]));
-    const clientMap = new Map((db.clients || []).map((c) => [c.id, c]));
+    const [settings, clientsList, dealsList, activitiesList, leadsList] = await Promise.all([
+      this.getCrmSettings().catch(() => null),
+      this.getClients().catch(() => []),
+      this.getDeals().catch(() => []),
+      this.getActivities().catch(() => []),
+      this.getLeads().catch(() => []),
+    ]);
 
+    const fx = settings?.default_usd_to_npr || 135.5;
+    const profileMap = new Map(profilesList.map((p) => [p.id, p]));
+    const clientMap = new Map(clientsList.map((c) => [c.id, c]));
     const events: CalendarScheduleEvent[] = [];
 
-    // 1. Scheduled Tasks & Follow-up Activities
-    for (const act of db.activities || []) {
-      if (act.is_deleted) continue;
-      if (!act.is_task && !act.due_at) continue;
+    for (const act of activitiesList) {
+      if (act.is_deleted || (!act.is_task && !act.due_at)) continue;
       const rawDate = act.due_at || act.occurred_at || act.created_at;
       if (!rawDate) continue;
-      const dateStr = rawDate.slice(0, 10);
       const client = clientMap.get(act.client_id);
       const owner = profileMap.get(act.user_id);
       const status: CalendarEventStatus =
         act.calendar_status || (act.completed_at ? 'done' : 'scheduled');
-
       events.push({
         id: `task:${act.id}`,
         sourceType: act.type === 'follow_up' ? 'followup' : 'task',
         recordId: act.id,
-        date: dateStr,
+        date: rawDate.slice(0, 10),
         title: act.summary,
         clientOrCompany: client?.company_name || client?.contact_name || 'General Task',
         ownerId: act.user_id,
@@ -4056,26 +5370,21 @@ export const crmStore = {
       });
     }
 
-    // 2. Deals with Clients (Next Step Date / Follow-up Date / Expected Close Date)
-    for (const deal of db.deals || []) {
+    for (const deal of dealsList) {
       if (deal.is_deleted || deal.stage === 'lost') continue;
-      const rawDate =
-        deal.next_step_date || deal.next_followup_date || deal.expected_close_date;
+      const rawDate = deal.next_step_date || deal.next_followup_date || deal.expected_close_date;
       if (!rawDate) continue;
-      const dateStr = rawDate.slice(0, 10);
       const client = clientMap.get(deal.client_id);
       const owner = profileMap.get(deal.created_by || deal.owner_id);
       const valNpr =
-        deal.deal_value_npr ||
-        (deal.currency === 'USD' ? (deal.deal_value || 0) * fx : deal.deal_value || 0);
+        deal.deal_value_npr || (deal.currency === 'USD' ? (deal.deal_value || 0) * fx : deal.deal_value || 0);
       const status: CalendarEventStatus =
         deal.calendar_status || (deal.stage === 'won' ? 'done' : 'scheduled');
-
       events.push({
         id: `deal:${deal.id}`,
         sourceType: 'deal',
         recordId: deal.id,
-        date: dateStr,
+        date: rawDate.slice(0, 10),
         title: deal.next_step ? `${deal.title} — ${deal.next_step}` : deal.title,
         clientOrCompany: client?.company_name || client?.contact_name || 'Client Deal',
         ownerId: deal.owner_id,
@@ -4088,13 +5397,11 @@ export const crmStore = {
       });
     }
 
-    // 3. Open Lead Follow-up Dates
-    for (const lead of db.leads || []) {
+    for (const lead of leadsList) {
       if (lead.is_deleted || lead.status === 'converted' || lead.status === 'disqualified') continue;
       const dateStr = (lead.followup_date || lead.created_at).slice(0, 10);
       const owner = profileMap.get(lead.owner_id);
       const status: CalendarEventStatus = lead.calendar_status || 'scheduled';
-
       events.push({
         id: `lead:${lead.id}`,
         sourceType: 'followup',
@@ -4111,10 +5418,9 @@ export const crmStore = {
       });
     }
 
-    const visibleEvents = isAdmin
-      ? events
-      : events.filter((ev) => ev.ownerId === actor.id);
-
+    const db = loadLocalDb();
+    const scopedIds = getScopedUserIdsForActor(db, actor);
+    const visibleEvents = !scopedIds ? events : events.filter((ev) => scopedIds.has(ev.ownerId));
     return visibleEvents.sort((a, b) => a.date.localeCompare(b.date));
   },
 
@@ -4127,9 +5433,7 @@ export const crmStore = {
     otherStatusLabel?: string;
   }): Promise<void> {
     const desc = payload.description?.trim() || '';
-    if (!desc) {
-      throw new Error('DESCRIPTION_REQUIRED: Description is required to update a scheduled event.');
-    }
+    if (!desc) throw new Error('DESCRIPTION_REQUIRED: Description is required to update a scheduled event.');
     if (payload.status === 'postponed' && !payload.postponedDate) {
       throw new Error('POSTPONED_DATE_REQUIRED: Please select a new date when postponing an event.');
     }
@@ -4151,11 +5455,7 @@ export const crmStore = {
       act.calendar_lead_text = payload.status === 'lead' ? payload.leadText?.trim() || '' : null;
       act.calendar_other_status =
         payload.status === 'other' ? payload.otherStatusLabel?.trim() || 'Other' : null;
-      if (payload.status === 'done') {
-        act.completed_at = nowIso;
-      } else {
-        act.completed_at = null;
-      }
+      act.completed_at = payload.status === 'done' ? nowIso : null;
       if (payload.status === 'postponed' && payload.postponedDate) {
         act.due_at = `${payload.postponedDate}T10:00:00.000Z`;
         act.occurred_at = `${payload.postponedDate}T10:00:00.000Z`;
@@ -4196,8 +5496,7 @@ export const crmStore = {
       throw new Error('Unknown calendar event type.');
     }
 
-    const nextId =
-      db.auditLogs.reduce((max, item) => Math.max(max, Number(item.id) || 0), 1000) + 1;
+    const nextId = db.auditLogs.reduce((max, item) => Math.max(max, Number(item.id) || 0), 1000) + 1;
     db.auditLogs.unshift({
       id: nextId,
       table_name: 'calendar_events',
@@ -4230,14 +5529,12 @@ export const crmStore = {
       toUserId: payload.toUserId,
       reason: payload.reason || 'Handover',
     });
-
     if (payload.deactivateSourceUser) {
       await crmService.deactivateUserAndRevoke(actorId, {
         userId: payload.fromUserId,
         reason: payload.reason || 'Offboarding & Portfolio Reassigned',
       });
     }
-
     return {
       transferredClients: res.clients_moved,
       transferredDeals: res.deals_moved,
@@ -4245,9 +5542,79 @@ export const crmStore = {
     };
   },
 
-  async createInvitation(payload: { email: string; role: UserRole; invitedBy: string }) {
+  async createInvitation(payload: { email: string; role: UserRole; invitedBy: string; orgRole?: OrgRole }) {
     const actorId = payload.invitedBy || getCurrentActorId();
-    return crmService.createInvitation(actorId, payload.email, payload.role);
+    return crmService.createInvitation(actorId, payload.email, payload.role, payload.orgRole);
+  },
+
+  async listDepartments() {
+    return crmService.listDepartments();
+  },
+
+  async getEmailProvisioningRequests(status?: EmailProvisioningRequestStatus) {
+    const actorId = getCurrentActorId();
+    return crmService.listEmailProvisioningRequests(actorId, status);
+  },
+
+  async createEmailProvisioningRequest(payload: CreateEmailProvisioningRequestInput) {
+    const actorId = payload.requestedBy || getCurrentActorId();
+    const res = await crmService.createEmailProvisioningRequest(actorId, payload);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return res;
+  },
+
+  async provisionEmployeeEmail(payload: ProvisionEmployeeEmailInput) {
+    const actorId = getCurrentActorId();
+    const res = await crmService.provisionEmployeeEmail(actorId, payload);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return res;
+  },
+
+  async addTeamUser(payload: AddTeamUserInput) {
+    const actorId = getCurrentActorId();
+    const res = await crmService.addTeamUser(actorId, payload);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return res;
+  },
+
+  async updateEmployeeRoleAndDepartment(
+    userId: string,
+    updates: Parameters<typeof crmService.updateEmployeeRoleAndDepartment>[2]
+  ) {
+    const actorId = getCurrentActorId();
+    const res = await crmService.updateEmployeeRoleAndDepartment(actorId, userId, updates);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return res;
+  },
+
+  async assignDepartmentTeamLead(
+    departmentCode: Exclude<DepartmentCode, 'admin'>,
+    userId: string | null
+  ) {
+    const actorId = getCurrentActorId();
+    await crmService.assignDepartmentTeamLead(actorId, departmentCode, userId);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+  },
+
+  async setUserActiveStatus(userId: string, active: boolean) {
+    const actorId = getCurrentActorId();
+    const res = await crmService.setUserActiveStatus(actorId, userId, active);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return res;
+  },
+
+  async rejectEmailProvisioningRequest(requestId: string, reason: string) {
+    const actorId = getCurrentActorId();
+    const res = await crmService.rejectEmailProvisioningRequest(actorId, requestId, reason);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return res;
+  },
+
+  async cancelEmailProvisioningRequest(requestId: string) {
+    const actorId = getCurrentActorId();
+    const res = await crmService.cancelEmailProvisioningRequest(actorId, requestId);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return res;
   },
 
   async getAuditLogs() {
@@ -4263,35 +5630,49 @@ export const crmStore = {
   },
 
   async getDeletedRecords() {
-    const db = loadLocalDb();
-    const actorId = getCurrentActorId();
-    const actor = db.profiles.find((p) => p.id === actorId);
-    if (actor && actor.role !== 'admin') {
-      return { clients: [], deals: [], activities: [] };
-    }
-    return {
-      clients: db.clients
-        .filter((c) => c.is_deleted)
-        .map((c) => ({
+    if (isSupabaseConfigured && supabase) {
+      if (authenticatedActorProfile?.role !== 'admin') {
+        return { clients: [], deals: [], activities: [] };
+      }
+      const [clientsRes, dealsRes, actsRes] = await Promise.all([
+        supabase.from('clients').select('*').eq('is_deleted', true),
+        supabase.from('deals').select('*').eq('is_deleted', true),
+        supabase.from('activities').select('*').eq('is_deleted', true),
+      ]);
+      return {
+        clients: ((clientsRes.data || []) as Client[]).map((c) => ({
           ...c,
           name: c.contact_name,
           company: c.company_name,
           ownerId: c.owner_id,
         })),
-      deals: db.deals
-        .filter((d) => d.is_deleted)
-        .map((d) => ({
+        deals: ((dealsRes.data || []) as Deal[]).map((d) => ({
           ...d,
           value: d.deal_value,
           clientId: d.client_id,
           ownerId: d.owner_id,
         })),
-      activities: db.activities
-        .filter((a) => a.is_deleted)
-        .map((a) => ({
+        activities: ((actsRes.data || []) as Activity[]).map((a) => ({
           ...a,
           title: a.summary,
         })),
+      };
+    }
+
+    const db = loadLocalDb();
+    const actorId = getCurrentActorId();
+    const actor = db.profiles.find((p) => p.id === actorId);
+    if (!actor || resolveOrgRole(actor) !== 'admin') {
+      return { clients: [], deals: [], activities: [] };
+    }
+    return {
+      clients: db.clients
+        .filter((c) => c.is_deleted)
+        .map((c) => ({ ...c, name: c.contact_name, company: c.company_name, ownerId: c.owner_id })),
+      deals: db.deals
+        .filter((d) => d.is_deleted)
+        .map((d) => ({ ...d, value: d.deal_value, clientId: d.client_id, ownerId: d.owner_id })),
+      activities: db.activities.filter((a) => a.is_deleted).map((a) => ({ ...a, title: a.summary })),
     };
   },
 
@@ -4305,7 +5686,6 @@ export const crmStore = {
     await crmService.logAdminExport(actor, filename, 100);
   },
 
-  // Quotation & Pricing Engine
   calculateAwsPricing,
   calculateQuoteTotals,
 
@@ -4329,12 +5709,22 @@ export const crmStore = {
     return crmService.updatePriceSettings(actorId, payload);
   },
 
-  async getQuotations(filters?: { dealId?: string; clientId?: string; status?: QuotationStatus; businessLine?: BusinessLine }) {
+  async getQuotations(filters?: {
+    dealId?: string;
+    clientId?: string;
+    status?: QuotationStatus;
+    businessLine?: BusinessLine;
+  }) {
     const actorId = getCurrentActorId();
     return crmService.listQuotations(actorId, filters);
   },
 
-  async listQuotations(filters?: { dealId?: string; clientId?: string; status?: QuotationStatus; businessLine?: BusinessLine }) {
+  async listQuotations(filters?: {
+    dealId?: string;
+    clientId?: string;
+    status?: QuotationStatus;
+    businessLine?: BusinessLine;
+  }) {
     const actorId = getCurrentActorId();
     return crmService.listQuotations(actorId, filters);
   },
@@ -4368,7 +5758,10 @@ export const crmStore = {
     return crmService.rejectQuotation(actorId, id, reason);
   },
 
-  async acceptQuotationByToken(token: string, payload: Parameters<typeof crmService.acceptQuotationByToken>[1]) {
+  async acceptQuotationByToken(
+    token: string,
+    payload: Parameters<typeof crmService.acceptQuotationByToken>[1]
+  ) {
     return crmService.acceptQuotationByToken(token, payload);
   },
 
@@ -4402,7 +5795,10 @@ export const crmStore = {
     return crmService.importLeads(actorId, payload);
   },
 
-  async convertLead(leadId: string, options?: Parameters<typeof crmService.convertLeadToClientDeal>[2]) {
+  async convertLead(
+    leadId: string,
+    options?: Parameters<typeof crmService.convertLeadToClientDeal>[2]
+  ) {
     const actorId = getCurrentActorId();
     return crmService.convertLeadToClientDeal(actorId, leadId, options);
   },
@@ -4423,7 +5819,11 @@ export const crmStore = {
   },
 
   // Handoff Tasks Facade
-  async getHandoffTasks(options?: { department?: HandoffDepartment; status?: HandoffStatus; dealId?: string }) {
+  async getHandoffTasks(options?: {
+    department?: HandoffDepartment;
+    status?: HandoffStatus;
+    dealId?: string;
+  }) {
     const actorId = getCurrentActorId();
     return crmService.listHandoffTasks(actorId, options);
   },
@@ -4431,6 +5831,11 @@ export const crmStore = {
   async getHandoffTaskById(id: string) {
     const actorId = getCurrentActorId();
     return crmService.getHandoffTaskById(actorId, id);
+  },
+
+  async assignHandoffTask(taskId: string, assigneeId: string | null) {
+    const actorId = getCurrentActorId();
+    return crmService.assignHandoffTask(actorId, taskId, assigneeId);
   },
 
   async createHandoffTask(payload: Parameters<typeof crmService.createHandoffTask>[1]) {
@@ -4441,5 +5846,376 @@ export const crmStore = {
   async updateHandoffTask(id: string, patch: Partial<HandoffTask>) {
     const actorId = getCurrentActorId();
     return crmService.updateHandoffTask(actorId, id, patch);
+  },
+
+  // Admin All-Department Live Progress Aggregator
+  async getAllDepartmentsProgressOverview(): Promise<DepartmentProgressSummary[]> {
+    const actorId = getCurrentActorId();
+    const profiles = await crmService.listProfiles(actorId).catch(() => []);
+    const db = loadLocalDb();
+    const actor = profiles.find((p) => p.id === actorId) ?? null;
+
+    const [
+      blogs,
+      careers,
+      apps,
+      partnerProfiles,
+      partnerLogos,
+      tickets,
+      inquiries,
+      consultations,
+      productQueries,
+    ] = await Promise.all([
+      cmsService.listBlogs(actor).catch(() => []),
+      cmsService.listCareers(actor).catch(() => []),
+      cmsService.listCareerApplications(undefined, actor).catch(() => []),
+      cmsService.listPartnerProfiles(actor).catch(() => []),
+      cmsService.listPartnerLogos(actor).catch(() => []),
+      cmsService.listSupportTickets(actor).catch(() => []),
+      cmsService.listInquiries(actor).catch(() => []),
+      cmsService.listConsultations(actor).catch(() => []),
+      cmsService.listProductQueries(actor).catch(() => []),
+    ]);
+
+    const deals = db.deals.filter((d) => !d.is_deleted);
+    const leads = db.leads.filter((l) => !l.is_deleted);
+    const handoffs = db.handoffTasks || [];
+    const curMonthPrefix = getKathmanduDateString().slice(0, 7);
+    const monthTargets = db.targets.filter((t) => t.period_month.startsWith(curMonthPrefix));
+    const allBills = partnerProfiles.flatMap((p) => p.partner_billing || []);
+
+    const operationalDepts = DEPARTMENTS.filter(
+      (d): d is { code: Exclude<DepartmentCode, 'admin'>; name: string; homePath: string } =>
+        d.code !== 'admin'
+    );
+
+    return operationalDepts.map((dept) => {
+      const deptProfiles = profiles.filter(
+        (p) => normalizeDepartmentCode(p.department_code ?? p.role) === dept.code
+      );
+      const activeProfiles = deptProfiles.filter((p) => p.status === 'active');
+      const teamLead =
+        activeProfiles.find((p) => resolveOrgRole(p) === 'team_lead') ?? null;
+
+      if (dept.code === 'sales') {
+        const wonValue = deals
+          .filter((d) => d.stage === 'won')
+          .reduce((sum, d) => sum + (d.deal_value_npr || d.deal_value || 0), 0);
+        const totalTarget = monthTargets.reduce((sum, t) => sum + (t.revenue_target_npr || 0), 0);
+        const pct =
+          totalTarget > 0
+            ? Math.min(100, Math.round((wonValue / totalTarget) * 100))
+            : partnerProfiles.length > 0
+              ? Math.min(
+                  100,
+                  Math.round(
+                    (partnerProfiles.filter((p) => p.agreement_status === 'approved').length /
+                      partnerProfiles.length) *
+                      100
+                  )
+                )
+              : 0;
+        return {
+          code: dept.code,
+          name: dept.name,
+          homePath: dept.homePath,
+          teamLead,
+          activeCount: activeProfiles.length,
+          totalCount: deptProfiles.length,
+          headlineMetricLabel: 'Partners & Pipeline',
+          headlineMetricValue: `${partnerProfiles.length} partners · ${deals.length} deals`,
+          secondaryMetricText: `${leads.length} leads · NPR ${wonValue.toLocaleString()} won`,
+          progressPct: pct,
+        };
+      }
+
+      if (dept.code === 'marketing') {
+        const published = blogs.filter((b) => b.status === 'published').length;
+        const pct = blogs.length > 0 ? Math.round((published / blogs.length) * 100) : 0;
+        return {
+          code: dept.code,
+          name: dept.name,
+          homePath: dept.homePath,
+          teamLead,
+          activeCount: activeProfiles.length,
+          totalCount: deptProfiles.length,
+          headlineMetricLabel: 'Published Blogs',
+          headlineMetricValue: `${published}/${blogs.length} blogs`,
+          secondaryMetricText: `${careers.filter((c) => c.is_active).length} active roles · ${partnerLogos.length} partner logos`,
+          progressPct: pct,
+        };
+      }
+
+      if (dept.code === 'hr') {
+        const reviewed = apps.filter((a) => a.status && a.status !== 'New').length;
+        const pct = apps.length > 0 ? Math.round((reviewed / apps.length) * 100) : 0;
+        const pendingEmail = db.emailProvisioningRequests.filter((r) => r.status === 'pending').length;
+        return {
+          code: dept.code,
+          name: dept.name,
+          homePath: dept.homePath,
+          teamLead,
+          activeCount: activeProfiles.length,
+          totalCount: deptProfiles.length,
+          headlineMetricLabel: 'Applications Screened',
+          headlineMetricValue: `${reviewed}/${apps.length} reviewed`,
+          secondaryMetricText: `${careers.filter((c) => c.is_active).length} open roles · ${pendingEmail} email reqs`,
+          progressPct: pct,
+        };
+      }
+
+      if (dept.code === 'finance') {
+        const paidBills = allBills.filter((b) => b.payment_status === 'paid').length;
+        const finHandoffs = handoffs.filter((h) => h.department === 'accounts');
+        const pct = allBills.length > 0 ? Math.round((paidBills / allBills.length) * 100) : 0;
+        return {
+          code: dept.code,
+          name: dept.name,
+          homePath: dept.homePath,
+          teamLead,
+          activeCount: activeProfiles.length,
+          totalCount: deptProfiles.length,
+          headlineMetricLabel: 'Partner Bills Paid',
+          headlineMetricValue: `${paidBills}/${allBills.length} bills`,
+          secondaryMetricText: `${finHandoffs.filter((h) => h.status !== 'completed').length} pending billing handoffs`,
+          progressPct: pct,
+        };
+      }
+
+      // Support
+      const resolvedTickets = tickets.filter(
+        (t) => t.status === 'resolved' || t.status === 'closed'
+      ).length;
+      const pct = tickets.length > 0 ? Math.round((resolvedTickets / tickets.length) * 100) : 0;
+      const escalated = tickets.filter((t) => t.status === 'escalated').length;
+      return {
+        code: dept.code,
+        name: dept.name,
+        homePath: dept.homePath,
+        teamLead,
+        activeCount: activeProfiles.length,
+        totalCount: deptProfiles.length,
+        headlineMetricLabel: 'Tickets Resolved',
+        headlineMetricValue: `${resolvedTickets}/${tickets.length} resolved`,
+        secondaryMetricText: `${escalated} escalated · ${inquiries.length} inq · ${consultations.length} cons · ${productQueries.length} queries`,
+        progressPct: pct,
+      };
+    });
+  },
+
+  // Shared Workspace Leave & Internal Request Queues
+  async getWorkspaceLeaveRequests(options?: {
+    userId?: string;
+    departmentCode?: DepartmentCode;
+  }): Promise<WorkspaceLeaveRequest[]> {
+    await syncFromDevServerDb();
+    const db = loadLocalDb();
+    const actor = requireActiveActor(db, getCurrentActorId());
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
+
+    let list = [...(db.workspaceLeaveRequests ?? [])];
+    if (options?.userId) {
+      if (orgRole === 'employee' && options.userId !== actor.id) {
+        throw new Error('FORBIDDEN: Employees can only view their own leave requests.');
+      }
+      if (orgRole === 'team_lead' && actorDept !== 'hr' && scopedIds && !scopedIds.has(options.userId)) {
+        throw new Error('FORBIDDEN: You can only view leave requests within your department.');
+      }
+      list = list.filter((item) => item.userId === options.userId);
+    } else if (orgRole === 'employee') {
+      list = list.filter((item) => item.userId === actor.id);
+    } else if (orgRole === 'team_lead' && actorDept !== 'hr') {
+      list = list.filter((item) => {
+        if (scopedIds && item.userId && scopedIds.has(item.userId)) return true;
+        return normalizeDepartmentCode(item.dept) === actorDept;
+      });
+    }
+
+    if (options?.departmentCode && orgRole === 'admin') {
+      list = list.filter((item) => normalizeDepartmentCode(item.dept) === options.departmentCode);
+    }
+    return list
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((item) => structuredClone(item));
+  },
+
+  async createWorkspaceLeaveRequest(input: {
+    startDate: string;
+    endDate: string;
+    reason: string;
+    type?: string;
+  }): Promise<WorkspaceLeaveRequest> {
+    const db = loadLocalDb();
+    const actor = requireActiveActor(db, getCurrentActorId());
+    const reason = input.reason.trim();
+    if (reason.length < 3) {
+      throw new Error('Please enter a leave reason (at least 3 characters).');
+    }
+    const startMs = new Date(input.startDate).getTime();
+    const endMs = new Date(input.endDate).getTime();
+    const days =
+      Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+        ? Math.round((endMs - startMs) / 86400000) + 1
+        : 1;
+    const nowIso = new Date().toISOString();
+    const deptCode = normalizeDepartmentCode(actor.department_code ?? actor.role);
+
+    const entry: WorkspaceLeaveRequest = {
+      id: uid('wleave'),
+      userId: actor.id,
+      employee: actor.full_name || actor.email,
+      dept: departmentDisplayName(deptCode),
+      type: input.type?.trim() || 'Annual Leave',
+      dates: input.startDate === input.endDate ? input.startDate : `${input.startDate} – ${input.endDate}`,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      days,
+      reason,
+      status: 'pending' as LeaveRequestStatus,
+      createdAt: nowIso,
+      decidedBy: null,
+      decidedAt: null,
+    };
+
+    db.workspaceLeaveRequests = db.workspaceLeaveRequests ?? [];
+    db.workspaceLeaveRequests.unshift(entry);
+    saveLocalDb(db);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return structuredClone(entry);
+  },
+
+  async decideWorkspaceLeaveRequest(
+    requestId: string,
+    status: 'approved' | 'rejected'
+  ): Promise<WorkspaceLeaveRequest> {
+    const db = loadLocalDb();
+    const actor = requireAdminOrTeamLeadActor(db, getCurrentActorId());
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    db.workspaceLeaveRequests = db.workspaceLeaveRequests ?? [];
+    const target = db.workspaceLeaveRequests.find((item) => item.id === requestId);
+    if (!target) {
+      throw new Error('Leave request not found.');
+    }
+    if (target.userId === actor.id && orgRole !== 'admin') {
+      throw new Error('FORBIDDEN: Self-approval is not allowed for your own leave request.');
+    }
+    if (orgRole === 'team_lead' && actorDept !== 'hr') {
+      const targetUser = db.profiles.find((p) => p.id === target.userId);
+      const targetDept = targetUser
+        ? normalizeDepartmentCode(targetUser.department_code ?? targetUser.role)
+        : normalizeDepartmentCode(target.dept);
+      if (targetDept !== actorDept) {
+        throw new Error('FORBIDDEN: Team Leads can only approve leave within their own department.');
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    target.status = status;
+    target.decidedBy = actor.id;
+    target.decidedAt = nowIso;
+    saveLocalDb(db);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return structuredClone(target);
+  },
+
+  async getWorkspaceInternalRequests(options?: {
+    userId?: string;
+    departmentCode?: DepartmentCode;
+  }): Promise<WorkspaceInternalRequest[]> {
+    await syncFromDevServerDb();
+    const db = loadLocalDb();
+    const actor = requireActiveActor(db, getCurrentActorId());
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const scopedIds = getScopedUserIdsForActor(db, actor);
+
+    let list = [...(db.workspaceInternalRequests ?? [])];
+    if (options?.userId) {
+      if (orgRole === 'employee' && options.userId !== actor.id) {
+        throw new Error('FORBIDDEN: Employees can only view their own internal requests.');
+      }
+      if (orgRole === 'team_lead' && scopedIds && !scopedIds.has(options.userId)) {
+        throw new Error('FORBIDDEN: You can only view internal requests within your department.');
+      }
+      list = list.filter((item) => item.userId === options.userId);
+    } else if (orgRole === 'employee') {
+      list = list.filter((item) => item.userId === actor.id);
+    } else if (orgRole === 'team_lead') {
+      list = list.filter((item) => {
+        if (scopedIds && item.userId && scopedIds.has(item.userId)) return true;
+        return normalizeDepartmentCode(item.dept) === actorDept;
+      });
+    }
+
+    if (options?.departmentCode && orgRole === 'admin') {
+      list = list.filter((item) => normalizeDepartmentCode(item.dept) === options.departmentCode);
+    }
+    return list
+      .sort((a, b) => b.created.localeCompare(a.created))
+      .map((item) => structuredClone(item));
+  },
+
+  async createWorkspaceInternalRequest(input: {
+    subject: string;
+    type?: InternalRequestType;
+  }): Promise<WorkspaceInternalRequest> {
+    const db = loadLocalDb();
+    const actor = requireActiveActor(db, getCurrentActorId());
+    const subject = input.subject.trim();
+    if (subject.length < 3) {
+      throw new Error('Please enter request details (at least 3 characters).');
+    }
+    const nowIso = new Date().toISOString();
+    const deptCode = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const entry: WorkspaceInternalRequest = {
+      id: uid('wreq'),
+      userId: actor.id,
+      employee: actor.full_name || actor.email,
+      dept: departmentDisplayName(deptCode),
+      type: input.type || 'other',
+      subject,
+      status: 'open',
+      created: nowIso.slice(0, 10),
+      handledBy: null,
+      updatedAt: nowIso,
+    };
+    db.workspaceInternalRequests = db.workspaceInternalRequests ?? [];
+    db.workspaceInternalRequests.unshift(entry);
+    saveLocalDb(db);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return structuredClone(entry);
+  },
+
+  async updateWorkspaceInternalRequestStatus(
+    requestId: string,
+    status: InternalRequestStatus
+  ): Promise<WorkspaceInternalRequest> {
+    const db = loadLocalDb();
+    const actor = requireAdminOrTeamLeadActor(db, getCurrentActorId());
+    const orgRole = resolveOrgRole(actor);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    db.workspaceInternalRequests = db.workspaceInternalRequests ?? [];
+    const target = db.workspaceInternalRequests.find((item) => item.id === requestId);
+    if (!target) {
+      throw new Error('Internal request not found.');
+    }
+    if (orgRole === 'team_lead') {
+      const targetUser = db.profiles.find((p) => p.id === target.userId);
+      const targetDept = targetUser
+        ? normalizeDepartmentCode(targetUser.department_code ?? targetUser.role)
+        : normalizeDepartmentCode(target.dept);
+      if (targetDept !== actorDept) {
+        throw new Error('FORBIDDEN: Team Leads can only handle requests within their own department.');
+      }
+    }
+    target.status = status;
+    target.handledBy = actor.id;
+    target.updatedAt = new Date().toISOString();
+    saveLocalDb(db);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return structuredClone(target);
   },
 };

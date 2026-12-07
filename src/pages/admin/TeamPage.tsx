@@ -1,26 +1,54 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
-  Plus,
   DotsThree,
   ArrowsLeftRight,
   Target,
   MagnifyingGlass,
   X,
+  EnvelopeSimple,
+  CheckCircle,
+  XCircle,
+  Key,
+  UserPlus,
+  PencilSimple,
+  Crown,
+  Prohibit,
 } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import {
+  DEPARTMENTS,
+  departmentDisplayName,
+  isAdminProfile,
+  orgRoleDisplayName,
+  resolveDepartmentCode,
+  resolveOrgRole,
+} from '../../lib/rbac';
 import {
   Profile,
   SalesPersonPerformance,
   UserRole,
   UserStatus,
   CurrencyCode,
+  type DepartmentCode,
+  type OrgRole,
+  type EmailProvisioningRequest,
 } from '../../types/crm';
 import { formatCurrency } from '../../lib/formatters';
-import { InviteUserModal } from '../../components/admin/InviteUserModal';
+import { AddUserModal } from '../../components/admin/AddUserModal';
 import { SetTargetModal } from '../../components/admin/SetTargetModal';
 import { PortfolioTransferModal } from '../../components/admin/PortfolioTransferModal';
+import { ProvisionEmailModal } from '../../components/admin/ProvisionEmailModal';
+import {
+  filterTeamProfiles,
+  parseTeamDepartmentFilter,
+  parseTeamStatusFilter,
+  teamFilterStatusLabel,
+  type TeamDepartmentFilter,
+  type TeamStatusFilter,
+} from '../../lib/teamFilters';
 
 const ROLE_DISPLAY_NAMES: Record<UserRole, string> = {
   admin: 'Admin',
@@ -39,10 +67,16 @@ export const TeamPage: React.FC = () => {
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [performanceList, setPerformanceList] = useState<SalesPersonPerformance[]>([]);
+  const [emailRequests, setEmailRequests] = useState<EmailProvisioningRequest[]>([]);
+  const [showRequestHistory, setShowRequestHistory] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [isInviteOpen, setIsInviteOpen] = useState(false);
+  const [isAddUserOpen, setIsAddUserOpen] = useState(false);
+  const [provisionModalState, setProvisionModalState] = useState<{
+    isOpen: boolean;
+    request: EmailProvisioningRequest | null;
+  }>({ isOpen: false, request: null });
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [targetModalState, setTargetModalState] = useState<{
     profile: Profile;
@@ -54,20 +88,65 @@ export const TeamPage: React.FC = () => {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const headerMenuRef = useRef<HTMLDivElement>(null);
+  const [editUserState, setEditUserState] = useState<{
+    profile: Profile;
+    fullName: string;
+    departmentCode: DepartmentCode;
+    orgRole: OrgRole;
+    jobTitle: string;
+    phone: string;
+    saving: boolean;
+  } | null>(null);
 
-  const isAdmin = currentUserProfile?.role === UserRole.ADMIN;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const departmentFilter = parseTeamDepartmentFilter(searchParams.get('department'));
+  const statusFilter = parseTeamStatusFilter(searchParams.get('status'));
+
+  const updateDrilldownFilter = (
+    key: 'department' | 'status',
+    value: TeamDepartmentFilter | TeamStatusFilter,
+  ) => {
+    const next = new URLSearchParams(searchParams);
+    const encoded =
+      key === 'status'
+        ? value === 'inactive'
+          ? 'deactivated'
+          : value
+        : value;
+    if (encoded === 'all') {
+      next.delete(key);
+    } else {
+      next.set(key, encoded);
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const clearDrilldownFilters = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('department');
+    next.delete('status');
+    setSearchParams(next, { replace: true });
+  };
+
+  const isAdmin = isAdminProfile(currentUserProfile);
+  const operationalDepartments = DEPARTMENTS.filter(
+    (d): d is (typeof DEPARTMENTS)[number] & { code: Exclude<DepartmentCode, 'admin'> } =>
+      d.code !== 'admin'
+  );
   const currentYear = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
 
   const loadData = async () => {
     try {
       setLoading(true);
-      const [allProfiles, perf] = await Promise.all([
+      const [allProfiles, perf, requests] = await Promise.all([
         crmStore.getProfiles(),
         crmStore.getSalesPerformanceSummary(currentYear, currentMonth),
+        isAdmin ? crmStore.getEmailProvisioningRequests().catch(() => []) : Promise.resolve([]),
       ]);
       setProfiles(allProfiles);
       setPerformanceList(perf);
+      setEmailRequests(requests);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load team details';
       showToast(message, 'error');
@@ -109,20 +188,91 @@ export const TeamPage: React.FC = () => {
 
   const perfByUser = new Map(performanceList.map((p) => [p.userId, p]));
 
-  const filteredProfiles = profiles.filter((p) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    const fullName = (p.fullName || p.full_name || '').toLowerCase();
-    const email = (p.email || '').toLowerCase();
-    const roleName = (ROLE_DISPLAY_NAMES[p.role] || p.role).toLowerCase();
-    return fullName.includes(q) || email.includes(q) || roleName.includes(q);
+  const filteredProfiles = filterTeamProfiles(profiles, {
+    department: departmentFilter,
+    status: statusFilter,
+    search: searchQuery,
   });
+  const hasDrilldownFilters = departmentFilter !== 'all' || statusFilter !== 'all';
 
   const activeCount = profiles.filter((p) => p.status !== UserStatus.DEACTIVATED).length;
   const salesCount = profiles.filter(
-    (p) => p.role === UserRole.SALES && p.status !== UserStatus.DEACTIVATED
+    (p) => resolveDepartmentCode(p) === 'sales' && p.status !== UserStatus.DEACTIVATED
   ).length;
   const totalSimulated = performanceList.reduce((s, p) => s + p.totalSimulatedEarningNpr, 0);
+  const pendingEmailRequests = emailRequests.filter((r) => r.status === 'pending');
+  const historyEmailRequests = emailRequests.filter((r) => r.status !== 'pending');
+
+  const handleRejectRequest = async (req: EmailProvisioningRequest) => {
+    const reason = window.prompt(`Reason for rejecting email request for ${req.full_name}:`, 'Incomplete details');
+    if (reason === null) return;
+    try {
+      await crmStore.rejectEmailProvisioningRequest(req.id, reason);
+      showToast(`Rejected email request for ${req.full_name}`, 'info');
+      loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to reject request';
+      showToast(msg, 'error');
+    }
+  };
+
+  const handleAssignLead = async (
+    deptCode: Exclude<DepartmentCode, 'admin'>,
+    userId: string | null
+  ) => {
+    try {
+      await crmStore.assignDepartmentTeamLead(deptCode, userId);
+      showToast(
+        userId
+          ? `Updated ${departmentDisplayName(deptCode)} Team Lead`
+          : `Cleared ${departmentDisplayName(deptCode)} Team Lead`,
+        'success'
+      );
+      loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to assign team lead';
+      showToast(msg, 'error');
+    }
+  };
+
+  const handleToggleUserStatus = async (targetProfile: Profile) => {
+    const nextActive = targetProfile.status === UserStatus.DEACTIVATED;
+    try {
+      await crmStore.setUserActiveStatus(targetProfile.id, nextActive);
+      showToast(
+        `${nextActive ? 'Activated' : 'Deactivated'} ${
+          targetProfile.fullName || targetProfile.full_name || targetProfile.email
+        }`,
+        'success'
+      );
+      loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update employee status';
+      showToast(msg, 'error');
+    }
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editUserState) return;
+    try {
+      setEditUserState((prev) => (prev ? { ...prev, saving: true } : prev));
+      await crmStore.updateEmployeeRoleAndDepartment(editUserState.profile.id, {
+        fullName: editUserState.fullName.trim() || undefined,
+        departmentCode: editUserState.departmentCode,
+        orgRole: editUserState.orgRole,
+        jobTitle: editUserState.jobTitle.trim() || undefined,
+        phone: editUserState.phone.trim() || undefined,
+      });
+      showToast('Updated employee role & department', 'success');
+      setEditUserState(null);
+      loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update employee';
+      showToast(msg, 'error');
+      setEditUserState((prev) => (prev ? { ...prev, saving: false } : prev));
+    }
+  };
 
   return (
     <div className="crm-page">
@@ -153,6 +303,210 @@ export const TeamPage: React.FC = () => {
         </div>
       </div>
 
+      {/* HR Email Provisioning Requests */}
+      {isAdmin && (pendingEmailRequests.length > 0 || historyEmailRequests.length > 0) && (
+        <div className="crm-card overflow-hidden">
+          <div className="crm-section-header flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <EnvelopeSimple weight="duotone" size={18} className="text-blue-600" />
+              <h2 className="crm-section-title">
+                New Hire Email Requests
+              </h2>
+              {pendingEmailRequests.length > 0 && (
+                <span className="crm-badge crm-badge-amber tabular-nums">
+                  {pendingEmailRequests.length} pending
+                </span>
+              )}
+            </div>
+            {historyEmailRequests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowRequestHistory((prev) => !prev)}
+                className="text-xs font-medium text-blue-600 hover:text-blue-700"
+              >
+                {showRequestHistory
+                  ? 'Hide history'
+                  : `View history (${historyEmailRequests.length})`}
+              </button>
+            )}
+          </div>
+
+          {pendingEmailRequests.length === 0 ? (
+            <div className="px-4 py-3 text-xs text-slate-500">
+              No pending email requests from HR.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="crm-table">
+                <thead>
+                  <tr>
+                    <th>Employee Name</th>
+                    <th>New Company Email</th>
+                    <th>Personal Email (Welcome Mail)</th>
+                    <th>Department</th>
+                    <th>Requested By</th>
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pendingEmailRequests.map((req) => (
+                    <tr key={req.id}>
+                      <td>
+                        <div className="font-semibold text-slate-900">{req.full_name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {req.job_title || 'New Employee'}
+                          {req.notes ? ` · ${req.notes}` : ''}
+                        </div>
+                      </td>
+                      <td className="font-mono text-xs text-slate-800">
+                        {req.requested_company_email || '—'}
+                      </td>
+                      <td className="text-xs text-slate-600">{req.personal_email}</td>
+                      <td>
+                        <span className="crm-badge crm-badge-neutral">
+                          {departmentDisplayName(req.department_code)}
+                        </span>
+                      </td>
+                      <td className="text-xs text-slate-500">
+                        <div>{req.requested_by_name || 'HR Team'}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {new Date(req.created_at).toLocaleDateString()}
+                        </div>
+                      </td>
+                      <td className="text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setProvisionModalState({ isOpen: true, request: req })}
+                            className="crm-btn-primary h-7 px-2.5 text-xs"
+                          >
+                            <Key aria-hidden="true" weight="bold" size={13} />
+                            <span>Create Email</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRejectRequest(req)}
+                            className="crm-btn-secondary h-7 px-2 text-xs text-rose-600 hover:bg-rose-50"
+                            title="Reject request"
+                          >
+                            <XCircle aria-hidden="true" size={14} />
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {showRequestHistory && historyEmailRequests.length > 0 && (
+            <div className="border-t border-slate-100 bg-slate-50/50 overflow-x-auto">
+              <table className="crm-table">
+                <thead>
+                  <tr>
+                    <th>Employee</th>
+                    <th>Company Email</th>
+                    <th>Department</th>
+                    <th>Status</th>
+                    <th>Welcome Mail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historyEmailRequests.map((req) => (
+                    <tr key={req.id}>
+                      <td className="text-xs font-medium text-slate-800">{req.full_name}</td>
+                      <td className="font-mono text-[11px] text-slate-600">
+                        {req.provisioned_email || '—'}
+                      </td>
+                      <td className="text-xs text-slate-600">
+                        {departmentDisplayName(req.department_code)}
+                      </td>
+                      <td>
+                        <span
+                          className={`crm-badge capitalize ${
+                            req.status === 'provisioned'
+                              ? 'crm-badge-emerald'
+                              : req.status === 'rejected'
+                                ? 'crm-badge-rose'
+                                : 'crm-badge-neutral'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      </td>
+                      <td className="text-xs text-slate-500">
+                        {req.status === 'provisioned' ? (
+                          <span className="inline-flex items-center gap-1">
+                            {req.welcome_email_status === 'sent' ? (
+                              <CheckCircle size={13} className="text-emerald-600" />
+                            ) : null}
+                            <span className="capitalize">{req.welcome_email_status.replace('_', ' ')}</span>
+                          </span>
+                        ) : (
+                          req.rejection_reason || '—'
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Department Team Leads Strip */}
+      {isAdmin && (
+        <div className="crm-card overflow-hidden">
+          <div className="crm-section-header">
+            <div>
+              <h2 className="crm-section-title">Department Team Leads</h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Assign one active Team Lead per operational department (previous lead is demoted automatically).
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:gap-px bg-slate-100">
+            {operationalDepartments.map((dept) => {
+              const deptMembers = profiles.filter(
+                (p) =>
+                  resolveDepartmentCode(p) === dept.code &&
+                  p.status !== UserStatus.DEACTIVATED
+              );
+              const currentLead = deptMembers.find((p) => resolveOrgRole(p) === 'team_lead');
+              return (
+                <div key={dept.code} className="bg-white p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900">{dept.name}</span>
+                    <span className="text-[11px] font-mono text-slate-400">
+                      {deptMembers.length} active
+                    </span>
+                  </div>
+                  <select
+                    aria-label={`${dept.name} Team Lead`}
+                    value={currentLead?.id || ''}
+                    disabled={deptMembers.length === 0}
+                    onChange={(e) => handleAssignLead(dept.code, e.target.value || null)}
+                    className="crm-select w-full h-8 text-xs"
+                  >
+                    <option value="">
+                      {deptMembers.length === 0 ? 'No dept members' : '-- Unassigned --'}
+                    </option>
+                    {deptMembers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.fullName || m.full_name || m.email}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Main Directory & Targets Table */}
       <div className="crm-card overflow-visible">
         <div className="crm-toolbar">
@@ -179,6 +533,66 @@ export const TeamPage: React.FC = () => {
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                 >
                   <X weight="bold" className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                <span>Department</span>
+                <select
+                  aria-label="Filter employees by department"
+                  value={departmentFilter}
+                  onChange={(e) =>
+                    updateDrilldownFilter('department', e.target.value as TeamDepartmentFilter)
+                  }
+                  className="crm-select h-8 text-xs"
+                >
+                  <option value="all">All Departments</option>
+                  {DEPARTMENTS.map((dept) => (
+                    <option key={dept.code} value={dept.code}>
+                      {dept.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                <span>Status</span>
+                <select
+                  aria-label="Filter employees by status"
+                  value={statusFilter}
+                  onChange={(e) =>
+                    updateDrilldownFilter('status', e.target.value as TeamStatusFilter)
+                  }
+                  className="crm-select h-8 text-xs"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </label>
+
+              {hasDrilldownFilters && (
+                <button
+                  type="button"
+                  onClick={clearDrilldownFilters}
+                  className="crm-btn-secondary h-8 px-2.5 text-xs"
+                >
+                  <X aria-hidden="true" weight="bold" size={12} />
+                  <span>
+                    Clear drill-down
+                    {departmentFilter !== 'all' || statusFilter !== 'all'
+                      ? ` (${[
+                          departmentFilter !== 'all'
+                            ? departmentDisplayName(departmentFilter)
+                            : null,
+                          statusFilter !== 'all' ? teamFilterStatusLabel(statusFilter) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')})`
+                      : ''}
+                  </span>
                 </button>
               )}
             </div>
@@ -222,11 +636,11 @@ export const TeamPage: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setIsInviteOpen(true)}
+                onClick={() => setIsAddUserOpen(true)}
                 className="crm-btn-primary"
               >
-                <Plus aria-hidden="true" weight="bold" size={14} />
-                <span>Invite Member</span>
+                <UserPlus aria-hidden="true" weight="bold" size={14} />
+                <span>Add User</span>
               </button>
             </div>
           )}
@@ -243,15 +657,20 @@ export const TeamPage: React.FC = () => {
           <div className="crm-empty">
             <h3 className="text-sm font-semibold text-slate-900">No employees found</h3>
             <p className="mt-1 text-xs text-slate-500">
-              {searchQuery ? 'No team members match your search.' : 'Invite your first team member to get started.'}
+              {searchQuery || hasDrilldownFilters
+                ? 'No team members match your current search or drill-down filters.'
+                : 'Invite your first team member to get started.'}
             </p>
-            {searchQuery && (
+            {(searchQuery || hasDrilldownFilters) && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setSearchQuery('');
+                  clearDrilldownFilters();
+                }}
                 className="crm-btn-secondary mt-3"
               >
-                Clear search
+                Clear search &amp; filters
               </button>
             )}
           </div>
@@ -262,6 +681,7 @@ export const TeamPage: React.FC = () => {
                 <tr>
                   <th>Employee</th>
                   <th>Department</th>
+                  <th>Role</th>
                   <th>Status</th>
                   <th>Client Target</th>
                   <th>Earning Target</th>
@@ -310,8 +730,25 @@ export const TeamPage: React.FC = () => {
 
                       <td>
                         <span className="crm-badge crm-badge-neutral">
-                          {ROLE_DISPLAY_NAMES[profile.role] || profile.role}
+                          {departmentDisplayName(resolveDepartmentCode(profile))}
                         </span>
+                      </td>
+
+                      <td>
+                        {(() => {
+                          const orgRole = resolveOrgRole(profile);
+                          const badgeCls =
+                            orgRole === 'admin'
+                              ? 'crm-badge-blue'
+                              : orgRole === 'team_lead'
+                                ? 'crm-badge-amber'
+                                : 'crm-badge-neutral';
+                          return (
+                            <span className={`crm-badge ${badgeCls}`}>
+                              {orgRoleDisplayName(orgRole)}
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       <td>
@@ -422,6 +859,61 @@ export const TeamPage: React.FC = () => {
                                   <ArrowsLeftRight aria-hidden="true" size={14} className="text-slate-400" />
                                   <span>Reassign Clients</span>
                                 </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setEditUserState({
+                                      profile,
+                                      fullName: profile.fullName || profile.full_name || '',
+                                      departmentCode: resolveDepartmentCode(profile),
+                                      orgRole: resolveOrgRole(profile),
+                                      jobTitle: profile.job_title || '',
+                                      phone: profile.phone || '',
+                                      saving: false,
+                                    });
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <PencilSimple aria-hidden="true" size={14} className="text-slate-400" />
+                                  <span>Edit Role &amp; Dept</span>
+                                </button>
+                                {resolveDepartmentCode(profile) !== 'admin' &&
+                                  resolveOrgRole(profile) !== 'team_lead' &&
+                                  !isDeactivated && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMenuId(null);
+                                        const dept = resolveDepartmentCode(profile);
+                                        if (dept !== 'admin') handleAssignLead(dept, profile.id);
+                                      }}
+                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-amber-700 hover:bg-amber-50"
+                                    >
+                                      <Crown aria-hidden="true" size={14} className="text-amber-500" />
+                                      <span>Make Team Lead</span>
+                                    </button>
+                                  )}
+                                {profile.id !== currentUserProfile?.id && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      handleToggleUserStatus(profile);
+                                    }}
+                                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium ${
+                                      isDeactivated
+                                        ? 'text-emerald-700 hover:bg-emerald-50'
+                                        : 'text-rose-600 hover:bg-rose-50'
+                                    }`}
+                                  >
+                                    <Prohibit aria-hidden="true" size={14} />
+                                    <span>{isDeactivated ? 'Activate User' : 'Deactivate User'}</span>
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -436,11 +928,21 @@ export const TeamPage: React.FC = () => {
         )}
       </div>
 
-      <InviteUserModal
-        isOpen={isInviteOpen}
-        onClose={() => setIsInviteOpen(false)}
-        onInvited={() => {
-          setIsInviteOpen(false);
+      <AddUserModal
+        isOpen={isAddUserOpen}
+        onClose={() => setIsAddUserOpen(false)}
+        onAdded={() => {
+          setIsAddUserOpen(false);
+          loadData();
+        }}
+      />
+
+      <ProvisionEmailModal
+        isOpen={provisionModalState.isOpen}
+        request={provisionModalState.request}
+        onClose={() => setProvisionModalState({ isOpen: false, request: null })}
+        onProvisioned={() => {
+          setProvisionModalState({ isOpen: false, request: null });
           loadData();
         }}
       />
@@ -466,6 +968,151 @@ export const TeamPage: React.FC = () => {
           loadData();
         }}
       />
+
+      {editUserState && (
+        <div
+          className="crm-modal-backdrop"
+          onClick={() => !editUserState.saving && setEditUserState(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-role-modal-title"
+            className="crm-modal max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="crm-modal-header">
+              <h3 id="edit-role-modal-title" className="text-sm font-semibold text-slate-900">
+                Edit Role &amp; Department
+              </h3>
+              <button
+                type="button"
+                disabled={editUserState.saving}
+                onClick={() => setEditUserState(null)}
+                className="crm-icon-btn"
+              >
+                <X weight="bold" size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditUser} className="flex flex-col flex-1 min-h-0">
+              <div className="crm-modal-body space-y-3">
+                <div>
+                  <label className="crm-label">Full Name</label>
+                  <input
+                    type="text"
+                    value={editUserState.fullName}
+                    onChange={(e) =>
+                      setEditUserState((prev) => (prev ? { ...prev, fullName: e.target.value } : prev))
+                    }
+                    className="crm-input w-full"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="crm-label">Organization Role</label>
+                    <select
+                      value={editUserState.orgRole}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as OrgRole;
+                        setEditUserState((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                orgRole: nextRole,
+                                departmentCode:
+                                  nextRole === 'admin'
+                                    ? 'admin'
+                                    : prev.departmentCode === 'admin'
+                                      ? 'sales'
+                                      : prev.departmentCode,
+                              }
+                            : prev
+                        );
+                      }}
+                      className="crm-select w-full"
+                    >
+                      <option value="employee">Employee</option>
+                      <option value="team_lead">Team Lead</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="crm-label">Department</label>
+                    <select
+                      value={editUserState.departmentCode}
+                      onChange={(e) => {
+                        const nextDept = e.target.value as DepartmentCode;
+                        setEditUserState((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                departmentCode: nextDept,
+                                orgRole:
+                                  nextDept === 'admin'
+                                    ? 'admin'
+                                    : prev.orgRole === 'admin'
+                                      ? 'employee'
+                                      : prev.orgRole,
+                              }
+                            : prev
+                        );
+                      }}
+                      className="crm-select w-full"
+                    >
+                      {DEPARTMENTS.map((d) => (
+                        <option key={d.code} value={d.code}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="crm-label">Job Title</label>
+                    <input
+                      type="text"
+                      value={editUserState.jobTitle}
+                      onChange={(e) =>
+                        setEditUserState((prev) => (prev ? { ...prev, jobTitle: e.target.value } : prev))
+                      }
+                      className="crm-input w-full"
+                    />
+                  </div>
+                  <div>
+                    <label className="crm-label">Phone</label>
+                    <input
+                      type="text"
+                      value={editUserState.phone}
+                      onChange={(e) =>
+                        setEditUserState((prev) => (prev ? { ...prev, phone: e.target.value } : prev))
+                      }
+                      className="crm-input w-full"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="crm-modal-footer">
+                <button
+                  type="button"
+                  disabled={editUserState.saving}
+                  onClick={() => setEditUserState(null)}
+                  className="crm-btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editUserState.saving}
+                  className="crm-btn-primary"
+                >
+                  {editUserState.saving ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

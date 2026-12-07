@@ -3,6 +3,8 @@ node_modules/
 .pnp/
 .pnp.js
 
+ACCESS_AND_FEATURE_MATRIX.md
+
 # Production & Build Outputs
 dist/
 dist-ssr/
@@ -54,6 +56,4 @@ DESIGN.md
 IMPLEMENTATION_PLAN.md
 assest/
 .assest
-
-assest/
-.assest
+.local-crm-db.json
