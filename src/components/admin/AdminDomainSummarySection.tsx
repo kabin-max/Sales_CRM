@@ -44,6 +44,10 @@ export interface AdminDomainSummarySectionProps {
   employeeDrilldownPath: string;
   /** When false, hides employee-directory drill-down links (role-scoped views). */
   employeeDirectoryVisible?: boolean;
+  /** When true, hides Active-Inactive/Progress cards (personal view). */
+  hideWorkforceCards?: boolean;
+  /** When true, omits the Employees table column so Recent Activity spans full width. */
+  hideEmployeesTable?: boolean;
   teamLeadName?: string | null;
   headcount: number;
   activeCount: number;
@@ -85,6 +89,8 @@ export const AdminDomainSummarySection: React.FC<AdminDomainSummarySectionProps>
   dashboardLabel,
   employeeDrilldownPath,
   employeeDirectoryVisible = true,
+  hideWorkforceCards = false,
+  hideEmployeesTable = false,
   teamLeadName,
   headcount,
   activeCount,
@@ -147,66 +153,57 @@ export const AdminDomainSummarySection: React.FC<AdminDomainSummarySectionProps>
           </div>
         </div>
 
-      {/* Standardized Key Stats Strip: Headcount · Active/Inactive · Progress · Domain KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 p-4 border-b border-slate-100 bg-slate-50/50">
-        {employeeDirectoryVisible ? (
-          <Link to={employeeDrilldownPath} className="crm-kpi-card group">
-            <span className="crm-kpi-label">Headcount</span>
-            <div className="mt-1 crm-kpi-value">{headcount}</div>
-            <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
-              <span>View employee list</span>
-              <ArrowUpRight aria-hidden="true" weight="bold" size={11} className="text-blue-600" />
-            </div>
-          </Link>
-        ) : (
+      {/* Standardized Key Stats Strip: Active/Inactive · Progress · Domain KPIs */}
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          hideWorkforceCards ? 'sm:grid-cols-3 lg:grid-cols-3' : 'lg:grid-cols-5'
+        } gap-3 p-4 border-b border-slate-100 bg-slate-50/50`}
+      >
+        {!hideWorkforceCards && (
           <div className="crm-kpi-card">
-            <span className="crm-kpi-label">Headcount</span>
-            <div className="mt-1 crm-kpi-value">{headcount}</div>
-            <div className="mt-1 text-[11px] text-slate-500">In this scope</div>
+            <span className="crm-kpi-label">Active / Inactive</span>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {employeeDirectoryVisible ? (
+                <>
+                  <Link to={activeFilterPath} className="crm-badge crm-badge-emerald hover:opacity-85">
+                    {activeCount} active
+                  </Link>
+                  <Link to={inactiveFilterPath} className="crm-badge crm-badge-rose hover:opacity-85">
+                    {inactiveCount} inactive
+                  </Link>
+                </>
+              ) : (
+                <>
+                  <span className="crm-badge crm-badge-emerald">{activeCount} active</span>
+                  <span className="crm-badge crm-badge-rose">{inactiveCount} inactive</span>
+                </>
+              )}
+            </div>
+            <div className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+              {headcount > 0
+                ? `${Math.round((activeCount / headcount) * 100)}% workforce active`
+                : 'No members assigned'}
+            </div>
           </div>
         )}
 
-        <div className="crm-kpi-card">
-          <span className="crm-kpi-label">Active / Inactive</span>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {employeeDirectoryVisible ? (
-              <>
-                <Link to={activeFilterPath} className="crm-badge crm-badge-emerald hover:opacity-85">
-                  {activeCount} active
-                </Link>
-                <Link to={inactiveFilterPath} className="crm-badge crm-badge-rose hover:opacity-85">
-                  {inactiveCount} inactive
-                </Link>
-              </>
-            ) : (
-              <>
-                <span className="crm-badge crm-badge-emerald">{activeCount} active</span>
-                <span className="crm-badge crm-badge-rose">{inactiveCount} inactive</span>
-              </>
-            )}
+        {!hideWorkforceCards && (
+          <div className="crm-kpi-card">
+            <div className="flex items-center justify-between gap-2">
+              <span className="crm-kpi-label">{progressLabel}</span>
+              <span className="text-xs font-mono font-bold text-blue-600 tabular-nums">
+                {clampedProgress}%
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-blue-600 transition-all"
+                style={{ width: `${clampedProgress}%` }}
+              />
+            </div>
+            <div className="mt-1.5 text-[11px] text-slate-500 truncate">{progressDetail}</div>
           </div>
-          <div className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
-            {headcount > 0
-              ? `${Math.round((activeCount / headcount) * 100)}% workforce active`
-              : 'No members assigned'}
-          </div>
-        </div>
-
-        <div className="crm-kpi-card">
-          <div className="flex items-center justify-between gap-2">
-            <span className="crm-kpi-label">{progressLabel}</span>
-            <span className="text-xs font-mono font-bold text-blue-600 tabular-nums">
-              {clampedProgress}%
-            </span>
-          </div>
-          <div className="mt-2 h-2 w-full rounded-full bg-slate-100 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-blue-600 transition-all"
-              style={{ width: `${clampedProgress}%` }}
-            />
-          </div>
-          <div className="mt-1.5 text-[11px] text-slate-500 truncate">{progressDetail}</div>
-        </div>
+        )}
 
         {highlights.slice(0, 3).map((stat) =>
           stat.to ? (
@@ -230,10 +227,14 @@ export const AdminDomainSummarySection: React.FC<AdminDomainSummarySectionProps>
         )}
       </div>
 
-      {/* Two-Column Detail: Employees Roster + Recent Activity */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-slate-100">
-        {/* Left: Grouped Employees */}
-        <div className="flex flex-col justify-between">
+      {/* Detail Columns: Employees Roster (optional) + Recent Activity */}
+      <div
+        className={`grid grid-cols-1 ${
+          hideEmployeesTable ? '' : 'xl:grid-cols-2 xl:divide-x'
+        } divide-y xl:divide-y-0 divide-slate-100`}
+      >
+        {!hideEmployeesTable && (
+          <div className="flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 bg-slate-50/40">
               <span className="text-xs font-semibold text-slate-800">
@@ -314,7 +315,8 @@ export const AdminDomainSummarySection: React.FC<AdminDomainSummarySectionProps>
               </Link>
             </div>
           )}
-        </div>
+          </div>
+        )}
 
         {/* Right: Recent Activity */}
         <div className="flex flex-col">
@@ -384,6 +386,8 @@ export interface AdminGroupedSummarySectionProps {
   /** Stable keys matching `sections` (defaults to each section's `id` or `title`). */
   sectionKeys?: readonly string[];
   toolbar?: React.ReactNode;
+  /** When true, omits the outer title/description/toolbar header (avoids duplicates). */
+  hideHeader?: boolean;
   emptyMessage?: string;
 }
 
@@ -408,6 +412,7 @@ export const AdminGroupedSummarySection: React.FC<AdminGroupedSummarySectionProp
   visibleSectionKeys,
   sectionKeys,
   toolbar,
+  hideHeader = false,
   emptyMessage = 'No summary sections are available for your role.',
 }) => {
   const visibleSections = sections
@@ -416,13 +421,15 @@ export const AdminGroupedSummarySection: React.FC<AdminGroupedSummarySectionProp
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="font-display text-sm font-bold text-slate-900">{title}</h2>
-          {description && <p className="text-[11px] text-slate-500">{description}</p>}
+      {!hideHeader && (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="font-display text-sm font-bold text-slate-900">{title}</h2>
+            {description && <p className="text-[11px] text-slate-500">{description}</p>}
+          </div>
+          {toolbar}
         </div>
-        {toolbar}
-      </div>
+      )}
 
       {visibleSections.length === 0 ? (
         <div className="crm-card p-6 text-center text-xs text-slate-500">{emptyMessage}</div>

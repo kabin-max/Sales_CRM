@@ -11,7 +11,7 @@ import {
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { resolveDepartmentCode } from '../lib/rbac';
+import { resolveDepartmentCode, resolveOrgRole } from '../lib/rbac';
 import {
   CalendarEventStatus,
   CalendarScheduleEvent,
@@ -191,6 +191,9 @@ export const DashboardPage: React.FC = () => {
   const { showToast } = useToast();
   const location = useLocation();
   const isAdmin = resolveDepartmentCode(profile) === 'admin';
+  const isSalesTeamLead =
+    resolveOrgRole(profile) === 'team_lead' && resolveDepartmentCode(profile) === 'sales';
+  const canViewTeam = isAdmin || isSalesTeamLead;
 
   const [clients, setClients] = useState<Client[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -208,7 +211,7 @@ export const DashboardPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const [clientPieMode, setClientPieMode] = useState<'salesperson' | 'source'>(
-    isAdmin ? 'salesperson' : 'source',
+    canViewTeam ? 'salesperson' : 'source',
   );
   const [salesChartMode, setSalesChartMode] = useState<'bars' | 'pie'>('bars');
   const [isExploreTargetsOpen, setIsExploreTargetsOpen] = useState<boolean>(false);
@@ -254,12 +257,12 @@ export const DashboardPage: React.FC = () => {
   };
 
   useEffect(() => {
-    setClientPieMode(isAdmin ? 'salesperson' : 'source');
+    setClientPieMode(canViewTeam ? 'salesperson' : 'source');
     loadDashboard();
     const handleUpdate = () => loadDashboard();
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
-  }, [user?.id, isAdmin]);
+  }, [user?.id, canViewTeam]);
 
   useEffect(() => {
     if (location.hash === '#schedule-calendar') {
@@ -511,7 +514,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </Link>
 
-        <Link to="/leads" className="crm-kpi-card group">
+        <Link to="/leads/pipeline" className="crm-kpi-card group">
           <span className="crm-kpi-label">Simulated Earnings</span>
           <div className="mt-2 w-full">
             <div className="crm-kpi-value">
@@ -557,10 +560,10 @@ export const DashboardPage: React.FC = () => {
         <div className="crm-card p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
             <h2 className="crm-section-title">
-              {isAdmin ? 'Client Onboarding' : 'My Client Onboarding'}
+              {canViewTeam ? 'Client Onboarding' : 'My Client Onboarding'}
             </h2>
 
-            {isAdmin ? (
+            {canViewTeam ? (
               <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
                 <button
                   type="button"
@@ -621,7 +624,7 @@ export const DashboardPage: React.FC = () => {
         <div className="crm-card p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
             <h2 className="crm-section-title">
-              {isAdmin ? 'Monthly Sales Growth' : 'My Monthly Sales Growth'}
+              {canViewTeam ? 'Monthly Sales Growth' : 'My Monthly Sales Growth'}
             </h2>
 
             <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
@@ -964,7 +967,7 @@ export const DashboardPage: React.FC = () => {
           >
             <div className="crm-modal-header">
               <h3 id="targets-modal-title" className="text-sm font-semibold text-slate-900">
-                {isAdmin ? 'Team Targets & Simulated Earnings' : 'My Targets & Simulated Earnings'}
+                {canViewTeam ? 'Team Targets & Simulated Earnings' : 'My Targets & Simulated Earnings'}
               </h3>
               <button
                 type="button"

@@ -129,9 +129,10 @@ export const TeamPage: React.FC = () => {
   };
 
   const isAdmin = isAdminProfile(currentUserProfile);
+  const ownDepartment = resolveDepartmentCode(currentUserProfile);
   const operationalDepartments = DEPARTMENTS.filter(
     (d): d is (typeof DEPARTMENTS)[number] & { code: Exclude<DepartmentCode, 'admin'> } =>
-      d.code !== 'admin'
+      d.code !== 'admin' && (isAdmin || d.code === ownDepartment)
   );
   const currentYear = new Date().getFullYear();
   const currentMonth = new Date().getMonth() + 1;
@@ -188,15 +189,20 @@ export const TeamPage: React.FC = () => {
 
   const perfByUser = new Map(performanceList.map((p) => [p.userId, p]));
 
-  const filteredProfiles = filterTeamProfiles(profiles, {
+  // Team Leads only see members of their own department.
+  const scopedProfiles = isAdmin
+    ? profiles
+    : profiles.filter((p) => resolveDepartmentCode(p) === ownDepartment);
+
+  const filteredProfiles = filterTeamProfiles(scopedProfiles, {
     department: departmentFilter,
     status: statusFilter,
     search: searchQuery,
   });
   const hasDrilldownFilters = departmentFilter !== 'all' || statusFilter !== 'all';
 
-  const activeCount = profiles.filter((p) => p.status !== UserStatus.DEACTIVATED).length;
-  const salesCount = profiles.filter(
+  const activeCount = scopedProfiles.filter((p) => p.status !== UserStatus.DEACTIVATED).length;
+  const salesCount = scopedProfiles.filter(
     (p) => resolveDepartmentCode(p) === 'sales' && p.status !== UserStatus.DEACTIVATED
   ).length;
   const totalSimulated = performanceList.reduce((s, p) => s + p.totalSimulatedEarningNpr, 0);
@@ -549,7 +555,7 @@ export const TeamPage: React.FC = () => {
                   className="crm-select h-8 text-xs"
                 >
                   <option value="all">All Departments</option>
-                  {DEPARTMENTS.map((dept) => (
+                  {operationalDepartments.map((dept) => (
                     <option key={dept.code} value={dept.code}>
                       {dept.name}
                     </option>

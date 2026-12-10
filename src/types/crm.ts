@@ -1,5 +1,18 @@
 export type DepartmentCode = 'admin' | 'marketing' | 'hr' | 'sales' | 'finance' | 'support';
 
+/** Admin management dashboard domains (employee portal departments + management-only domains). */
+export type AdminDepartmentSlug =
+  | 'sales'
+  | 'marketing'
+  | 'hr'
+  | 'finance'
+  | 'support'
+  | 'operations'
+  | 'workspace';
+
+export type TargetLifecycleStatus = 'active' | 'paused' | 'archived';
+export type TargetProgressStatus = 'achieved' | 'on_track' | 'at_risk' | 'behind' | 'not_set';
+
 export type OrgRole = 'admin' | 'team_lead' | 'employee';
 
 export const ORG_ROLE_LABELS: Record<OrgRole, string> = {
@@ -116,6 +129,132 @@ export const LEAD_INTERESTS: LeadInterest[] = [
 
 export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'converted' | 'disqualified';
 
+/** Canonical lead status labels shared by employee, board and admin UI. */
+export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
+  new: 'New',
+  contacted: 'Spoken',
+  qualified: 'Interested',
+  converted: 'Onboarded',
+  disqualified: 'Not Interested',
+};
+
+/** Board column order (left → right). `converted` is system-only via Convert. */
+export const LEAD_PIPELINE_COLUMNS: readonly LeadStatus[] = [
+  'new',
+  'contacted',
+  'qualified',
+  'converted',
+  'disqualified',
+];
+
+export type LeadPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+export const LEAD_PRIORITY_LABELS: Record<LeadPriority, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  urgent: 'Urgent',
+};
+
+/** Statuses a user may set manually. `converted` is system-only via Convert. */
+export const LEAD_MANUAL_STATUSES: readonly LeadStatus[] = [
+  'new',
+  'contacted',
+  'qualified',
+  'disqualified',
+];
+
+export function isLeadManualStatus(status: LeadStatus): boolean {
+  return (LEAD_MANUAL_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * Allowed manual transitions on the pipeline board.
+ * `converted` is intentionally absent — only the Convert action may set it.
+ * `disqualified` may transition back to an open status via Reopen (reason required).
+ */
+export const LEAD_STATUS_TRANSITIONS: Record<LeadStatus, readonly LeadStatus[]> = {
+  new: ['contacted', 'qualified', 'disqualified'],
+  contacted: ['new', 'qualified', 'disqualified'],
+  qualified: ['contacted', 'disqualified'],
+  converted: [],
+  disqualified: ['new', 'contacted', 'qualified'],
+};
+
+export function isValidLeadStatusTransition(from: LeadStatus, to: LeadStatus): boolean {
+  return LEAD_STATUS_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+export function transitionRequiresReason(from: LeadStatus, to: LeadStatus): boolean {
+  if (to === 'disqualified') return true;
+  return from === 'disqualified';
+}
+export interface LeadBoardQuery {
+  search?: string;
+  interest?: LeadInterest | 'all';
+  source?: LeadSource | 'all';
+  ownerId?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  overdueOnly?: boolean;
+  /** Max leads per column (default 25). */
+  perStatus?: number;
+  /** Per-column offset map for "load more". */
+  cursorByStatus?: Partial<Record<LeadStatus, number>>;
+}
+
+export interface LeadBoardColumn {
+  status: LeadStatus;
+  label: string;
+  totalCount: number;
+  leads: Lead[];
+  nextCursor: number | null;
+}
+
+export type LeadNoteKind = 'note' | 'system';
+
+export interface LeadNote {
+  id: string;
+  lead_id: string;
+  author_id: string;
+  body: string;
+  kind: LeadNoteKind;
+  created_at: string;
+  updated_at: string;
+  is_deleted: boolean;
+}
+
+export type LeadActivityType =
+  | 'created'
+  | 'status_changed'
+  | 'note_added'
+  | 'followup_added'
+  | 'followup_completed'
+  | 'field_edited'
+  | 'reassigned'
+  | 'converted'
+  | 'denied'
+  | 'reopened';
+
+export interface LeadActivity {
+  id: string;
+  lead_id: string;
+  actor_id: string;
+  type: LeadActivityType;
+  body: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface LeadTimelineItem {
+  id: string;
+  lead_id: string;
+  actor_id: string;
+  type: LeadActivityType;
+  body: string;
+  created_at: string;
+  metadata?: Record<string, unknown>;
+}
 export interface Lead {
   id: string;
   name: string;
@@ -132,6 +271,14 @@ export interface Lead {
   notes: string;
   estimated_value_npr?: number;
   is_contact_hidden?: boolean;
+  /** Pipeline board fields (Phase A+). */
+  priority?: LeadPriority;
+  expected_value_npr?: number;
+  tags?: string[];
+  board_position?: number;
+  denied_reason?: string | null;
+  denied_at?: string | null;
+  denied_by?: string | null;
   followup_date?: string | null;
   calendar_status?: CalendarEventStatus;
   calendar_lead_text?: string | null;
@@ -222,6 +369,10 @@ export interface Profile {
   status: UserStatus;
   deactivated_at?: string | null;
   deactivated_by?: string | null;
+  /** Set only by the local development seed script (never by production auth). */
+  dev_seed_id?: string;
+  /** PBKDF2 hash used only by the development credential login form. */
+  dev_test_password_hash?: string;
   created_at: string;
   updated_at: string;
 }
@@ -258,6 +409,15 @@ export interface Client {
   email_normalized: string | null;
   is_contact_hidden?: boolean;
   address: string;
+  /** City copied from the originating lead (kept synced with address). */
+  city?: string;
+  /** Service interests copied from the originating lead. */
+  services?: LeadInterest[];
+  pan?: string | null;
+  /** 1:1 link back to the lead this client was converted from. */
+  source_lead_id?: string | null;
+  /** Timestamp of conversion from lead. */
+  converted_at?: string | null;
   source: LeadSource;
   leadSource?: string;
   tags: string[];
@@ -335,8 +495,12 @@ export interface DealStageHistory {
 
 export interface Activity {
   id: string;
-  client_id: string;
-  clientId?: string;
+  /** Nullable when the activity is scheduled against a lead. */
+  client_id: string | null;
+  clientId?: string | null;
+  /** Set when the activity is scheduled against a lead (retained after convert). */
+  lead_id?: string | null;
+  leadId?: string | null;
   deal_id?: string | null;
   dealId?: string | null;
   user_id: string;
@@ -346,6 +510,8 @@ export interface Activity {
   summary: string;
   title?: string;
   description?: string;
+  /** Follow-up meeting/call note, kept separate from completion outcome. */
+  notes?: string | null;
   occurred_at: string;
   activityDate?: string;
   is_task: boolean;
@@ -361,6 +527,13 @@ export interface Activity {
   deleted_by?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ConvertLeadResult {
+  client: Client;
+  deal: Deal | null;
+  lead: Lead;
+  alreadyConverted: boolean;
 }
 
 export interface DailyProgressLog {
@@ -387,6 +560,36 @@ export interface DailyProgressLog {
   createdAt?: string;
   updated_at?: string;
   updatedAt?: string;
+}
+
+/**
+ * Query for the daily-report history API. `userId` may only target another
+ * user when the caller is an administrator; non-admin callers are forced to
+ * (or rejected for) their own id by the service layer.
+ */
+export interface DailyProgressReportQuery {
+  userId?: string;
+  /** Exact report date (YYYY-MM-DD). */
+  logDate?: string;
+  /** Inclusive lower bound (YYYY-MM-DD). */
+  fromDate?: string;
+  /** Inclusive upper bound (YYYY-MM-DD). */
+  toDate?: string;
+  /** 1-based page number. */
+  page?: number;
+  pageSize?: number;
+}
+
+export interface DailyProgressReportPage {
+  logs: DailyProgressLog[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  /** Whose reports were returned. */
+  userId: string;
+  /** True when the requested user is the signed-in actor. */
+  isOwn: boolean;
 }
 
 export interface SalesTarget {
@@ -436,6 +639,8 @@ export interface CalendarScheduleEvent {
   id: string;
   sourceType: 'task' | 'deal' | 'followup';
   recordId: string;
+  /** Lead associated with the event (set for lead follow-up/task events). */
+  leadId?: string | null;
   date: string; // YYYY-MM-DD
   title: string;
   clientOrCompany: string;
@@ -446,6 +651,93 @@ export interface CalendarScheduleEvent {
   otherStatusLabel?: string;
   description: string;
   dealValueNpr?: number;
+}
+
+export interface CalendarDayCell {
+  dateStr: string | null;
+  dayNum: number | null;
+}
+
+export type CalendarViewMode = 'month' | 'week' | 'day';
+
+export interface CalendarDateRange {
+  from: string;
+  to: string;
+}
+
+/** Local-date key (YYYY-MM-DD) using the browser's calendar, not UTC. */
+export function toCalendarDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function addDaysToDateKey(dateKey: string, days: number): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + days);
+  return toCalendarDateKey(date);
+}
+
+/** Sunday-first week range containing `dateKey`. */
+export function getCalendarWeekRange(dateKey: string): CalendarDateRange {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  const start = new Date(date);
+  start.setDate(date.getDate() - date.getDay());
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  return { from: toCalendarDateKey(start), to: toCalendarDateKey(end) };
+}
+
+/** Month grid cells (Sunday-first) with leading blanks. */
+export function buildCalendarMonthCells(monthDate: Date): CalendarDayCell[] {
+  const year = monthDate.getFullYear();
+  const month = monthDate.getMonth();
+  const firstDayOfWeek = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells: CalendarDayCell[] = [];
+  for (let i = 0; i < firstDayOfWeek; i += 1) {
+    cells.push({ dateStr: null, dayNum: null });
+  }
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    cells.push({
+      dateStr: `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+      dayNum: day,
+    });
+  }
+  return cells;
+}
+
+/** Seven day keys for the week containing `dateKey`. */
+export function getCalendarWeekDays(dateKey: string): string[] {
+  const { from } = getCalendarWeekRange(dateKey);
+  return Array.from({ length: 7 }, (_, index) => addDaysToDateKey(from, index));
+}
+
+export function isCalendarEventOverdue(
+  event: Pick<CalendarScheduleEvent, 'date' | 'status'>,
+  todayKey: string
+): boolean {
+  return (
+    event.date < todayKey && event.status !== 'done' && event.status !== 'cancelled'
+  );
+}
+
+export function groupCalendarEventsByDate(
+  events: CalendarScheduleEvent[]
+): Map<string, CalendarScheduleEvent[]> {
+  const map = new Map<string, CalendarScheduleEvent[]>();
+  for (const event of events) {
+    const list = map.get(event.date) || [];
+    list.push(event);
+    map.set(event.date, list);
+  }
+  for (const list of map.values()) {
+    list.sort((a, b) => a.title.localeCompare(b.title));
+  }
+  return map;
 }
 
 export interface OwnershipTransfer {
@@ -782,11 +1074,28 @@ export type TargetPeriodType = 'month' | 'quarter' | 'year';
 export interface EmployeeTarget {
   id: string;
   user_id: string;
+  department_code?: AdminDepartmentSlug;
   period_type: TargetPeriodType;
   period_start: string;
   metric: string;
   target_value: number;
+  status?: TargetLifecycleStatus;
+  notes?: string | null;
   set_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DepartmentTarget {
+  id: string;
+  department_code: AdminDepartmentSlug;
+  period_type: TargetPeriodType;
+  period_start: string;
+  metric: string;
+  target_value: number;
+  status: TargetLifecycleStatus;
+  notes?: string | null;
+  set_by: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -835,12 +1144,17 @@ export interface LeaveRequest {
  * development database. Kept denormalized (employee/department/type labels) so
  * employee self-service, HR approval queues and Team Lead queues all read the
  * exact same rows instead of browser-local copies.
+ *
+ * `deptCode` is the canonical department code at creation time (Phase 0 fix for M1).
+ * Filters must use `deptCode`; `dept` is kept for display only.
  */
 export interface WorkspaceLeaveRequest {
   id: string;
   userId: string;
   employee: string;
   dept: string;
+  /** Canonical department code — never a display name. Added Phase 0. */
+  deptCode: string;
   type: string;
   dates: string;
   startDate: string;
@@ -862,6 +1176,8 @@ export interface WorkspaceInternalRequest {
   userId: string;
   employee: string;
   dept: string;
+  /** Canonical department code — never a display name. Added Phase 0. */
+  deptCode: string;
   type: InternalRequestType;
   subject: string;
   status: InternalRequestStatus;

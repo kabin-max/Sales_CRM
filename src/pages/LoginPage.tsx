@@ -5,6 +5,10 @@ import { useAuth } from '../context/AuthContext';
 import { getPrimaryAllowedDomain } from '../lib/supabase';
 import { departmentHomePath } from '../lib/rbac';
 import { preloadGoogleIdentityScript } from '../lib/googleAuth';
+import { DevQuickLoginPanel, isDevQuickLoginAvailable } from '@dev-quick-login';
+
+const showDevQuickLogin =
+  isDevQuickLoginAvailable && import.meta.env.VITE_DEV_QUICK_LOGIN === 'true';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -98,6 +102,17 @@ export const LoginPage: React.FC = () => {
             )}
             <span>{loading ? 'Signing in with Google...' : 'Continue with Google'}</span>
           </button>
+
+          {showDevQuickLogin && (
+            <>
+              <div className="flex items-center gap-2">
+                <div className="h-px flex-1 bg-slate-200" />
+                <span className="text-[10px] uppercase tracking-wide text-slate-400">or</span>
+                <div className="h-px flex-1 bg-slate-200" />
+              </div>
+              <DevQuickLoginPanel />
+            </>
+          )}
 
           {allowedDomain && (
             <p className="text-center text-[11px] text-slate-400">

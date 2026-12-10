@@ -60,7 +60,7 @@ const OPERATIONAL_DEPARTMENTS = DEPARTMENTS.filter(
 const DEPT_QUEUE_LINKS: Record<Exclude<DepartmentCode, 'admin'>, { label: string; path: string }[]> = {
   sales: [
     { label: 'Sales Dashboard', path: '/dashboard' },
-    { label: 'Leads Pipeline', path: '/leads' },
+    { label: 'Leads Pipeline', path: '/leads/pipeline' },
     { label: 'Partner Onboarding', path: '/partner-onboarding' },
   ],
   marketing: [

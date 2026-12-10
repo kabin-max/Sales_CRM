@@ -11,8 +11,13 @@ import {
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { PERMISSIONS, hasPermission, resolvePermissions } from '../lib/rbac';
-import { Client, Deal, Profile, LEAD_SOURCES, UserRole } from '../types/crm';
+import {
+  PERMISSIONS,
+  canViewDepartmentRecords,
+  hasPermission,
+  resolvePermissions,
+} from '../lib/rbac';
+import { Client, Deal, Profile, LEAD_SOURCE_LABELS, UserRole } from '../types/crm';
 import { CreateClientModal } from '../components/clients/CreateClientModal';
 import { ClientDrawer } from '../components/clients/ClientDrawer';
 
@@ -25,6 +30,7 @@ export const ClientsPage: React.FC = () => {
   const [deals, setDeals] = useState<Deal[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSource, setSelectedSource] = useState<string>('all');
@@ -38,12 +44,14 @@ export const ClientsPage: React.FC = () => {
   const actionsMenuRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = profile?.role === UserRole.ADMIN;
+  const canManageDepartment = canViewDepartmentRecords(profile, 'sales');
   const canViewSalesDashboard =
     isAdmin || hasPermission(resolvePermissions(profile), PERMISSIONS.LEAD_MANAGE, 'any');
 
   const loadData = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const [allClients, allDeals, allProfiles] = await Promise.all([
         crmStore.getClients(),
         crmStore.getDeals(),
@@ -54,6 +62,7 @@ export const ClientsPage: React.FC = () => {
       setProfiles(allProfiles);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load clients';
+      setLoadError(message);
       showToast(message, 'error');
     } finally {
       setLoading(false);
@@ -61,8 +70,18 @@ export const ClientsPage: React.FC = () => {
   };
 
   useEffect(() => {
+    const clientId = searchParams.get('clientId');
     setSelectedOwnerId(searchParams.get('owner') === 'mine' && user?.id ? user.id : 'all');
-  }, [searchParams, user?.id]);
+    if (clientId) {
+      const match = clients.find((client) => client.id === clientId);
+      if (match) setSelectedClientForDrawer(match);
+    }
+  }, [searchParams, user?.id, clients]);
+
+  useEffect(() => {
+    const source = searchParams.get('source');
+    if (source) setSelectedSource(source);
+  }, [searchParams]);
 
   useEffect(() => {
     loadData();
@@ -217,6 +236,15 @@ export const ClientsPage: React.FC = () => {
         )}
       </div>
 
+      {loadError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-center justify-between gap-3">
+          <span className="text-xs font-medium text-rose-700">{loadError}</span>
+          <button type="button" onClick={loadData} className="crm-btn-secondary h-8 text-xs">
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Toolbar & Clients Table */}
       <div className="crm-card overflow-visible">
         <div className="crm-toolbar">
@@ -254,14 +282,16 @@ export const ClientsPage: React.FC = () => {
               className="crm-select"
             >
               <option value="all">All Sources</option>
-              {LEAD_SOURCES.map((source) => (
-                <option key={source} value={source}>
-                  {source}
+              {Object.entries(LEAD_SOURCE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
                 </option>
               ))}
             </select>
 
-            {(isAdmin || profile?.role === UserRole.ACCOUNTS || profile?.role === UserRole.FINANCE) && (
+            {(canManageDepartment ||
+              profile?.role === UserRole.ACCOUNTS ||
+              profile?.role === UserRole.FINANCE) && (
               <select
                 value={selectedOwnerId}
                 onChange={(e) => setSelectedOwnerId(e.target.value)}
@@ -367,9 +397,9 @@ export const ClientsPage: React.FC = () => {
               <thead>
                 <tr>
                   <th>Client &amp; Company</th>
-                  <th>Phone</th>
-                  <th>Email</th>
-                  <th>Source</th>
+                  <th>Contact</th>
+                  <th>City &amp; Services</th>
+                  <th>Source / Source Lead</th>
                   <th>Owner</th>
                   <th className="text-right">Deals</th>
                   <th className="text-right">Last Contacted</th>
@@ -384,7 +414,7 @@ export const ClientsPage: React.FC = () => {
                   const dealCount = dealCountByClient.get(client.id) || 0;
                   const isHiddenContact = Boolean(
                     client.is_contact_hidden ||
-                      (!isAdmin && clientOwnerId && clientOwnerId !== user?.id)
+                      (!canManageDepartment && clientOwnerId && clientOwnerId !== user?.id)
                   );
                   const lastContact = client.lastContactedAt || client.last_contacted_at;
 
@@ -419,29 +449,51 @@ export const ClientsPage: React.FC = () => {
                             <span>Private ({ownerFirstName})</span>
                           </span>
                         ) : (
-                          <span className="font-mono font-medium tabular-nums text-slate-800">
-                            {client.phone || '—'}
-                          </span>
+                          <div className="space-y-0.5">
+                            <div className="font-mono font-medium tabular-nums text-slate-800">
+                              {client.phone || '—'}
+                            </div>
+                            <div className="truncate max-w-[190px] text-[11px] text-slate-500">
+                              {client.email || '—'}
+                            </div>
+                          </div>
                         )}
                       </td>
 
                       <td>
-                        {isHiddenContact ? (
-                          <span className="crm-badge crm-badge-neutral">
-                            <LockKey aria-hidden="true" weight="fill" size={11} className="text-slate-400" />
-                            <span>Private ({ownerFirstName})</span>
-                          </span>
-                        ) : (
-                          <span className="block truncate max-w-[190px] text-slate-600">
-                            {client.email || <span className="text-slate-400">—</span>}
-                          </span>
-                        )}
+                        <div className="text-xs text-slate-700">{client.city || client.address || '—'}</div>
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {(client.services && client.services.length > 0
+                            ? client.services
+                            : client.tags || []
+                          ).slice(0, 3).map((service) => (
+                            <span key={service} className="crm-badge crm-badge-neutral">
+                              {service}
+                            </span>
+                          ))}
+                        </div>
                       </td>
 
                       <td>
-                        <span className="crm-badge crm-badge-neutral capitalize">
-                          {(client.leadSource || client.source || 'Direct').replace('_', ' ')}
+                        <span className="crm-badge crm-badge-neutral">
+                          {(() => {
+                            const sourceKey = String(client.leadSource || client.source || '');
+                            return (
+                              LEAD_SOURCE_LABELS[sourceKey as keyof typeof LEAD_SOURCE_LABELS] ||
+                              sourceKey.replace('_', ' ') ||
+                              'Direct'
+                            );
+                          })()}
                         </span>
+                        {client.source_lead_id && (
+                          <Link
+                            to={`/leads/pipeline/${client.source_lead_id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-0.5 block text-[11px] font-medium text-blue-600 hover:underline"
+                          >
+                            Source Lead
+                          </Link>
+                        )}
                       </td>
 
                       <td className="font-medium text-slate-700 whitespace-nowrap">

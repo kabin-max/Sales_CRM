@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   AdminDomainActivityItem,
   AdminDomainSummarySectionProps,
 } from '@/components/admin/AdminDomainSummarySection';
@@ -18,7 +18,30 @@ import {
   type AdminOverviewSummaryInput,
 } from './adminOverviewSummaryShared';
 import { formatCurrency } from './formatters';
-import { CurrencyCode } from '@/types/crm';
+import { CurrencyCode, type Profile } from '@/types/crm';
+import {
+  PERMISSIONS,
+  hasPermission,
+  resolveOrgRole,
+  resolvePermissions,
+} from './rbac';
+
+export interface AdminOverviewBuildOptions {
+  viewerProfile?: Pick<
+    Profile,
+    'id' | 'role' | 'department_code' | 'org_role' | 'status'
+  > | null;
+}
+
+function viewerContext(options?: AdminOverviewBuildOptions) {
+  const viewer = options?.viewerProfile;
+  const orgRole = viewer ? resolveOrgRole(viewer) : 'admin';
+  const isAdminViewer = orgRole === 'admin';
+  const granted = viewer ? resolvePermissions(viewer) : null;
+  const canManageLeads =
+    isAdminViewer || (granted ? hasPermission(granted, PERMISSIONS.LEAD_MANAGE) : true);
+  return { orgRole, isAdminViewer, canManageLeads };
+}
 
 type EmployeeRow = ReturnType<typeof buildEmployeeRow>;
 type DepartmentKey = Exclude<ReturnType<typeof departmentOf>, 'admin'>;
@@ -68,7 +91,7 @@ function departmentEmployeeMetrics(
       const pendingLeaves = input.leaves.filter((leave) => leave.status === 'pending').length;
       result.set(
         member.id,
-        `${applications} assigned applications · ${pendingLeaves} pending leaves company-wide · ${workspace}`,
+        `${applications} assigned applications · ${pendingLeaves} pending leaves in queue · ${workspace}`,
       );
     } else if (department === 'finance') {
       const handoffs = input.handoffs.filter(
@@ -129,47 +152,62 @@ function employeeRowsFor(
 
 export function buildSalesSection(
   input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
 ): AdminDomainSummarySectionProps {
+  const { isAdminViewer } = viewerContext(options);
   const employees = employeeRowsFor(input, 'sales');
+  const att = attendance(employees);
   const wonValue = input.deals
     .filter((deal) => deal.stage === 'won')
     .reduce((sum, deal) => sum + (deal.deal_value_npr || deal.deal_value || 0), 0);
   const partnerBills = input.partnerProfiles.flatMap((partner) => partner.partner_billing || []);
+  const convertedLeads = input.leads.filter((lead) => lead.status === 'converted').length;
+  const hasLeads = input.leads.length > 0;
   return {
     id: 'admin-summary-sales',
     title: 'Sales',
     subtitle: 'Leads, clients, closed deals, partner onboarding, and rep activity.',
-    dashboardPath: '/dashboard',
+    dashboardPath: isAdminViewer ? '/admin/sales/dashboard' : '/dashboard',
     dashboardLabel: 'Sales Dashboard',
-    employeeDrilldownPath: '/admin/team?department=sales',
+    employeeDrilldownPath: isAdminViewer ? '/admin/team?department=sales' : '/team',
     teamLeadName: leadName(employees),
-    ...attendance(employees),
-    progressLabel: 'Active Workforce',
+    ...att,
+    progressPct: hasLeads ? (convertedLeads / input.leads.length) * 100 : att.progressPct,
+    progressLabel: hasLeads ? 'Lead Conversion' : 'Active Workforce',
+    progressDetail: hasLeads
+      ? `${convertedLeads} of ${input.leads.length} leads onboarded`
+      : att.progressDetail,
     highlights: [
       {
         label: 'Leads',
         value: input.leads.length,
         subtext: `${input.clients.length} clients`,
-        to: '/leads',
+        to: isAdminViewer ? '/admin/sales/leads' : '/leads/pipeline',
       },
       {
         label: 'Deals',
         value: input.deals.length,
         subtext: `${formatCurrency(wonValue, CurrencyCode.NPR)} won`,
-        to: '/dashboard',
+        to: isAdminViewer ? '/admin/sales/deals' : '/dashboard',
       },
       {
         label: 'Onboarded Partners',
         value: input.partnerProfiles.length,
         subtext: `${partnerBills.length} partner bills`,
-        to: '/partner-onboarding',
+        to: isAdminViewer ? '/admin/sales/partners' : '/sales/partner-onboarding',
       },
     ],
-    quickLinks: [
-      { label: 'Leads', to: '/leads' },
-      { label: 'Clients', to: '/clients' },
-      { label: 'Partners', to: '/partner-onboarding' },
-    ],
+    quickLinks: isAdminViewer
+      ? [
+          { label: 'Leads', to: '/admin/sales/leads' },
+          { label: 'Clients', to: '/admin/sales/clients' },
+          { label: 'Follow-ups', to: '/admin/sales/follow-ups' },
+        ]
+      : [
+          { label: 'Leads', to: '/leads/pipeline' },
+          { label: 'Clients', to: '/clients' },
+          { label: 'Follow-ups', to: '/follow-ups' },
+        ],
     employees,
     recentActivity: recent(input.deals, (deal) => deal.created_at).map((deal) => ({
       id: deal.id,
@@ -178,7 +216,7 @@ export function buildSalesSection(
       status: deal.stage,
       statusTone: toneForStatus(deal.stage),
       date: formatDate(deal.created_at),
-      to: '/dashboard',
+      to: isAdminViewer ? '/admin/sales/deals' : '/dashboard',
     })),
     emptyActivityText: 'No sales deals recorded yet.',
   };
@@ -186,7 +224,9 @@ export function buildSalesSection(
 
 export function buildMarketingSection(
   input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
 ): AdminDomainSummarySectionProps {
+  const { isAdminViewer } = viewerContext(options);
   const employees = employeeRowsFor(input, 'marketing');
   const published = input.blogs.filter((blog) => blog.status === 'published');
   const pending = input.blogs.filter((blog) => blog.status !== 'published');
@@ -196,9 +236,9 @@ export function buildMarketingSection(
     title: 'Marketing',
     subtitle:
       'Blog publishing pipeline, website careers, partner showcase logos, and client reviews.',
-    dashboardPath: '/marketing',
+    dashboardPath: isAdminViewer ? '/admin/marketing/dashboard' : '/marketing',
     dashboardLabel: 'Marketing Dashboard',
-    employeeDrilldownPath: '/admin/team?department=marketing',
+    employeeDrilldownPath: isAdminViewer ? '/admin/team?department=marketing' : '/team',
     teamLeadName: leadName(employees),
     ...attendance(employees),
     progressPct: input.blogs.length ? (published.length / input.blogs.length) * 100 : 0,
@@ -209,26 +249,32 @@ export function buildMarketingSection(
         label: 'Total Blogs',
         value: input.blogs.length,
         subtext: `${pending.length} drafts / review`,
-        to: '/blogs',
+        to: isAdminViewer ? '/admin/marketing/blogs' : '/marketing/blogs',
       },
       {
         label: 'Active Careers',
         value: `${activeCareers.length}/${input.careers.length}`,
         subtext: 'Open vacancies',
-        to: '/careers',
+        to: isAdminViewer ? '/admin/marketing/careers' : '/marketing/careers',
       },
       {
         label: 'Partners & Reviews',
         value: `${input.partnerLogos.length} / ${input.partnerReviews.length}`,
         subtext: 'Showcase entries',
-        to: '/partners',
+        to: isAdminViewer ? '/admin/marketing/partner-listings' : '/marketing/partners',
       },
     ],
-    quickLinks: [
-      { label: 'Blogs', to: '/blogs' },
-      { label: 'Careers', to: '/careers' },
-      { label: 'Partner Listings', to: '/partners' },
-    ],
+    quickLinks: isAdminViewer
+      ? [
+          { label: 'Blogs', to: '/admin/marketing/blogs' },
+          { label: 'Careers', to: '/admin/marketing/careers' },
+          { label: 'Partner Listings', to: '/admin/marketing/partner-listings' },
+        ]
+      : [
+          { label: 'Blogs', to: '/marketing/blogs' },
+          { label: 'Careers', to: '/marketing/careers' },
+          { label: 'Partner Listings', to: '/marketing/partners' },
+        ],
     employees,
     recentActivity: recent(input.blogs, (blog) => blog.created_at).map((blog) => ({
       id: blog.id,
@@ -237,7 +283,7 @@ export function buildMarketingSection(
       status: blog.status.replace(/_/g, ' '),
       statusTone: toneForStatus(blog.status),
       date: formatDate(blog.created_at),
-      to: `/editor/${blog.id}`,
+      to: `/marketing/blogs/${blog.id}`,
     })),
     emptyActivityText: 'No blogs or careers found.',
   };
@@ -245,7 +291,9 @@ export function buildMarketingSection(
 
 export function buildHrSection(
   input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
 ): AdminDomainSummarySectionProps {
+  const { isAdminViewer } = viewerContext(options);
   const employees = employeeRowsFor(input, 'hr');
   const pendingLeaves = input.leaves.filter((leave) => leave.status === 'pending');
   const pendingEmailRequests = input.emailRequests.filter(
@@ -263,7 +311,7 @@ export function buildHrSection(
     status: app.status || 'New',
     statusTone: toneForStatus(app.status || 'new'),
     date: formatDate(app.created_at),
-    to: '/hr/applications',
+    to: isAdminViewer ? '/admin/hr/applications' : '/hr/applications',
   }));
   const leaveActivity: AdminDomainActivityItem[] = recent(
     input.leaves,
@@ -275,7 +323,7 @@ export function buildHrSection(
     status: leave.status,
     statusTone: toneForStatus(leave.status),
     date: formatDate(leave.created),
-    to: '/hr/leave',
+    to: isAdminViewer ? '/admin/hr/leave-requests' : '/hr/leave',
   }));
 
   return {
@@ -283,9 +331,9 @@ export function buildHrSection(
     title: 'Human Resources',
     subtitle:
       'Recruitment applications, leave approval queue, and company email provisioning requests.',
-    dashboardPath: '/hr',
+    dashboardPath: isAdminViewer ? '/admin/hr/dashboard' : '/hr',
     dashboardLabel: 'HR Dashboard',
-    employeeDrilldownPath: '/admin/team?department=hr',
+    employeeDrilldownPath: isAdminViewer ? '/admin/team?department=hr' : '/team',
     teamLeadName: leadName(employees),
     ...attendance(employees),
     progressLabel: 'Active Workforce',
@@ -294,26 +342,32 @@ export function buildHrSection(
         label: 'Job Applications',
         value: input.applications.length,
         subtext: `${input.applications.filter((app) => app.status === 'New').length} new`,
-        to: '/hr/applications',
+        to: isAdminViewer ? '/admin/hr/applications' : '/hr/applications',
       },
       {
         label: 'Pending Leaves',
         value: pendingLeaves.length,
         subtext: `${input.leaves.length} total requests`,
-        to: '/hr/leave',
+        to: isAdminViewer ? '/admin/hr/leave-requests' : '/hr/leave',
       },
       {
         label: 'Pending Email Reqs',
         value: pendingEmailRequests.length,
         subtext: `${input.emailRequests.length} total requests`,
-        to: '/admin/team',
+        to: isAdminViewer ? '/admin/team' : '/hr/employees',
       },
     ],
-    quickLinks: [
-      { label: 'Applications', to: '/hr/applications' },
-      { label: 'Leave Queue', to: '/hr/leave' },
-      { label: 'Employees', to: '/hr/employees' },
-    ],
+    quickLinks: isAdminViewer
+      ? [
+          { label: 'Applications', to: '/admin/hr/applications' },
+          { label: 'Leave Queue', to: '/admin/hr/leave-requests' },
+          { label: 'Employees', to: '/admin/hr/employees' },
+        ]
+      : [
+          { label: 'Applications', to: '/hr/applications' },
+          { label: 'Leave Queue', to: '/hr/leave' },
+          { label: 'Employees', to: '/hr/employees' },
+        ],
     employees,
     recentActivity: [...applicationActivity, ...leaveActivity]
       .sort((a, b) => activityDateOf(b.date) - activityDateOf(a.date))
@@ -324,7 +378,9 @@ export function buildHrSection(
 
 export function buildFinanceSection(
   input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
 ): AdminDomainSummarySectionProps {
+  const { isAdminViewer } = viewerContext(options);
   const employees = employeeRowsFor(input, 'finance');
   const partnerBills = input.partnerProfiles.flatMap((partner) =>
     (partner.partner_billing || []).map((bill) => ({
@@ -342,9 +398,9 @@ export function buildFinanceSection(
     id: 'admin-summary-finance',
     title: 'Finance',
     subtitle: 'Partner Portal billing, payment status, and CRM accounts delivery handoffs.',
-    dashboardPath: '/finance',
+    dashboardPath: isAdminViewer ? '/admin/finance/dashboard' : '/finance',
     dashboardLabel: 'Finance Dashboard',
-    employeeDrilldownPath: '/admin/team?department=finance',
+    employeeDrilldownPath: isAdminViewer ? '/admin/team?department=finance' : '/team',
     teamLeadName: leadName(employees),
     ...attendance(employees),
     progressPct: partnerBills.length ? (paidBills.length / partnerBills.length) * 100 : 0,
@@ -355,25 +411,30 @@ export function buildFinanceSection(
         label: 'Partner Bills',
         value: partnerBills.length,
         subtext: `${partnerBills.length - paidBills.length} unpaid`,
-        to: '/billing',
+        to: isAdminViewer ? '/admin/finance/billing' : '/finance/billing',
       },
       {
         label: 'Total Billed',
         value: formatCurrency(totalBilled, CurrencyCode.USD),
         subtext: `${paidBills.length} paid`,
-        to: '/billing',
+        to: isAdminViewer ? '/admin/finance/billing' : '/finance/billing',
       },
       {
         label: 'Accounts Handoffs',
         value: accountsHandoffs.length,
         subtext: `${accountsHandoffs.filter((handoff) => handoff.status !== 'completed').length} open`,
-        to: '/handoff?tab=accounts',
+        to: isAdminViewer ? '/admin/finance/accounts-handoffs' : '/handoff?tab=accounts',
       },
     ],
-    quickLinks: [
-      { label: 'Billing', to: '/billing' },
-      { label: 'Accounts Handoffs', to: '/handoff?tab=accounts' },
-    ],
+    quickLinks: isAdminViewer
+      ? [
+          { label: 'Billing', to: '/admin/finance/billing' },
+          { label: 'Accounts Handoffs', to: '/admin/finance/accounts-handoffs' },
+        ]
+      : [
+          { label: 'Billing', to: '/finance/billing' },
+          { label: 'Accounts Handoffs', to: '/handoff?tab=accounts' },
+        ],
     employees,
     recentActivity: recent(partnerBills, (bill) => bill.created_at).map((bill) => ({
       id: bill.id,
@@ -382,7 +443,7 @@ export function buildFinanceSection(
       status: bill.payment_status,
       statusTone: toneForStatus(bill.payment_status),
       date: formatDate(bill.created_at),
-      to: '/billing',
+      to: isAdminViewer ? '/admin/finance/billing' : '/finance/billing',
     })),
     emptyActivityText: 'No partner billing invoices found.',
   };
@@ -390,7 +451,9 @@ export function buildFinanceSection(
 
 export function buildSupportSection(
   input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
 ): AdminDomainSummarySectionProps {
+  const { isAdminViewer } = viewerContext(options);
   const employees = employeeRowsFor(input, 'support');
   const escalated = input.tickets.filter((ticket) => ticket.status === 'escalated').length;
   const ticketActivity: AdminDomainActivityItem[] = recent(
@@ -418,7 +481,7 @@ export function buildSupportSection(
     status: (inquiry.status || 'new').replace(/_/g, ' '),
     statusTone: toneForStatus(inquiry.status || 'new'),
     date: formatDate(inquiry.created_at),
-    to: '/inquiries',
+    to: isAdminViewer ? '/admin/support/inquiries' : '/support/inquiries',
   }));
 
   return {
@@ -426,9 +489,9 @@ export function buildSupportSection(
     title: 'Support',
     subtitle:
       'Partner tickets, escalated threads, website inquiries, consultations, and product queries.',
-    dashboardPath: '/support',
+    dashboardPath: isAdminViewer ? '/admin/support/dashboard' : '/support',
     dashboardLabel: 'Support Dashboard',
-    employeeDrilldownPath: '/admin/team?department=support',
+    employeeDrilldownPath: isAdminViewer ? '/admin/team?department=support' : '/team',
     teamLeadName: leadName(employees),
     ...attendance(employees),
     progressPct: input.tickets.length ? (escalated / input.tickets.length) * 100 : 0,
@@ -439,26 +502,32 @@ export function buildSupportSection(
         label: 'Support Tickets',
         value: input.tickets.length,
         subtext: `${escalated} escalated`,
-        to: '/support/tickets',
+        to: isAdminViewer ? '/admin/support/tickets' : '/support/tickets',
       },
       {
         label: 'Inquiries',
         value: input.inquiries.length,
         subtext: `${input.inquiries.filter((inquiry) => (inquiry.status || 'new') === 'new').length} new`,
-        to: '/inquiries',
+        to: isAdminViewer ? '/admin/support/inquiries' : '/support/inquiries',
       },
       {
         label: 'Consultations / Queries',
         value: `${input.consultations.length} / ${input.productQueries.length}`,
         subtext: 'Scheduled & product questions',
-        to: '/consultations',
+        to: isAdminViewer ? '/admin/support/consultations' : '/support/consultations',
       },
     ],
-    quickLinks: [
-      { label: 'Tickets', to: '/support/tickets' },
-      { label: 'Inquiries', to: '/inquiries' },
-      { label: 'Consultations', to: '/consultations' },
-    ],
+    quickLinks: isAdminViewer
+      ? [
+          { label: 'Tickets', to: '/admin/support/tickets' },
+          { label: 'Inquiries', to: '/admin/support/inquiries' },
+          { label: 'Consultations', to: '/admin/support/consultations' },
+        ]
+      : [
+          { label: 'Tickets', to: '/support/tickets' },
+          { label: 'Inquiries', to: '/support/inquiries' },
+          { label: 'Consultations', to: '/support/consultations' },
+        ],
     employees,
     recentActivity: [...ticketActivity, ...inquiryActivity]
       .sort((a, b) => activityDateOf(b.date) - activityDateOf(a.date))
@@ -469,7 +538,19 @@ export function buildSupportSection(
 
 export function buildWorkspaceSection(
   input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
 ): AdminDomainSummarySectionProps {
+  const { orgRole, isAdminViewer, canManageLeads } = viewerContext(options);
+  const isTeamLeadViewer = orgRole === 'team_lead';
+  const isEmployeeViewer = orgRole === 'employee';
+  const dailyReportPath = isAdminViewer
+    ? '/admin/workspace/daily-logs'
+    : canManageLeads
+      ? '/daily-progress'
+      : undefined;
+  const leavePath = isAdminViewer ? '/admin/workspace/leave' : '/me/leave';
+  const requestsPath = isAdminViewer ? '/admin/workspace/requests' : '/me/requests';
+
   const employees = input.profiles.map((profile) => {
     const nameKey = profileNameKey(profile);
     const logs = input.dailyLogs.filter(
@@ -504,7 +585,7 @@ export function buildWorkspaceSection(
       status: 'logged',
       statusTone: 'emerald',
       date: formatDate(log.logDate || log.log_date),
-      to: '/daily-progress',
+      to: dailyReportPath,
     };
   });
   const leaveActivity: AdminDomainActivityItem[] = recent(
@@ -518,7 +599,7 @@ export function buildWorkspaceSection(
     status: leave.status,
     statusTone: toneForStatus(leave.status),
     date: formatDate(leave.created),
-    to: '/me/leave',
+    to: leavePath,
   }));
   const requestActivity: AdminDomainActivityItem[] = recent(
     input.requests,
@@ -531,17 +612,38 @@ export function buildWorkspaceSection(
     status: request.status,
     statusTone: toneForStatus(request.status),
     date: formatDate(request.created),
-    to: '/me/requests',
+    to: requestsPath,
   }));
 
   return {
     id: 'admin-summary-workspace',
-    title: 'My Workspace',
-    subtitle:
-      'Aggregated employee daily progress logs, leave requests, and internal requests across the company.',
-    dashboardPath: '/daily-progress',
-    dashboardLabel: 'Review Workspace',
-    employeeDrilldownPath: '/admin/team',
+    title: isEmployeeViewer
+      ? 'My Self-Service & Activity'
+      : isTeamLeadViewer
+        ? 'Team Workspace'
+        : 'My Workspace',
+    subtitle: isEmployeeViewer
+      ? 'Your submitted check-ins, leave applications, and internal requests.'
+      : isTeamLeadViewer
+        ? 'Daily progress check-ins, leave requests, and internal requests across your department.'
+        : 'Aggregated employee daily progress logs, leave requests, and internal requests across the company.',
+    dashboardPath: isAdminViewer
+      ? '/admin/workspace/dashboard'
+      : isTeamLeadViewer
+        ? '/team'
+        : canManageLeads
+          ? '/daily-progress'
+          : '/me/leave',
+    dashboardLabel: isAdminViewer
+      ? 'Workspace Dashboard'
+      : isTeamLeadViewer
+        ? 'My Team & Targets'
+        : canManageLeads
+          ? 'Log Daily Report'
+          : 'Apply for Leave',
+    employeeDrilldownPath: isAdminViewer ? '/admin/team' : '/team',
+    hideWorkforceCards: isEmployeeViewer,
+    hideEmployeesTable: isEmployeeViewer,
     teamLeadName: undefined,
     ...attendance(employees),
     progressLabel: 'Active Workforce',
@@ -549,26 +651,34 @@ export function buildWorkspaceSection(
       {
         label: 'Daily Progress Logs',
         value: input.dailyLogs.length,
-        subtext: 'Submitted check-ins',
-        to: '/daily-progress',
+        subtext: isEmployeeViewer ? 'Your check-ins' : 'Submitted check-ins',
+        to: dailyReportPath,
       },
       {
         label: 'Leave Requests',
         value: input.leaves.length,
         subtext: `${pendingLeaves.length} pending`,
-        to: '/me/leave',
+        to: leavePath,
       },
       {
         label: 'Internal Requests',
         value: input.requests.length,
         subtext: `${openRequests.length} open`,
-        to: '/me/requests',
+        to: requestsPath,
       },
     ],
-    quickLinks: [
-      { label: 'My Leave', to: '/me/leave' },
-      { label: 'My Requests', to: '/me/requests' },
-    ],
+    quickLinks: isAdminViewer
+      ? [
+          { label: 'Daily Logs', to: '/admin/workspace/daily-logs' },
+          { label: 'Leave Requests', to: '/admin/workspace/leave' },
+          { label: 'Internal Requests', to: '/admin/workspace/requests' },
+        ]
+      : [
+          ...(canManageLeads ? [{ label: 'Daily Report', to: '/daily-progress' }] : []),
+          { label: 'My Leave', to: '/me/leave' },
+          { label: 'My Requests', to: '/me/requests' },
+          ...(isEmployeeViewer ? [{ label: 'My Profile', to: '/profile' }] : []),
+        ],
     employees,
     recentActivity: [...logActivity, ...leaveActivity, ...requestActivity]
       .sort((a, b) => activityDateOf(b.date) - activityDateOf(a.date))
@@ -578,17 +688,98 @@ export function buildWorkspaceSection(
   };
 }
 
-/** Builds all six grouped summary sections from a shared snapshot. */
+
+export function buildOperationsSection(
+  input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
+): AdminDomainSummarySectionProps {
+  const { isAdminViewer } = viewerContext(options);
+  const opsHandoffs = input.handoffs.filter((handoff) => handoff.department === 'ops');
+  const completed = opsHandoffs.filter((handoff) => handoff.status === 'completed');
+  const pending = opsHandoffs.filter((handoff) => handoff.status !== 'completed');
+  const approvedPartners = input.partnerProfiles.filter(
+    (partner) => partner.onboarding_status === 'approved',
+  );
+  const opsProfiles = input.profiles.filter(
+    (p) => departmentOf(p) === 'support' || p.role === 'ops',
+  );
+  const opsEmployees = opsProfiles.map((member) => {
+    const assignedCount = opsHandoffs.filter((h) => h.assigned_to === member.id).length;
+    return buildEmployeeRow(
+      member,
+      `${assignedCount} ops handoffs · ${workspaceSummaryFor(input, member)}`,
+    );
+  });
+  return {
+    id: 'admin-summary-operations',
+    title: 'Operations & Delivery',
+    subtitle: 'Delivery handoffs, AWS account setups, and partner onboarding execution.',
+    dashboardPath: isAdminViewer ? '/admin/operations/dashboard' : '/handoff?tab=ops',
+    dashboardLabel: 'Operations Dashboard',
+    employeeDrilldownPath: isAdminViewer ? '/admin/team?department=support' : '/team',
+    teamLeadName: leadName(opsEmployees),
+    ...attendance(opsEmployees),
+    progressPct: opsHandoffs.length ? (completed.length / opsHandoffs.length) * 100 : 0,
+    progressLabel: 'Delivery Completion',
+    progressDetail: `${completed.length} of ${opsHandoffs.length} handoffs completed`,
+    highlights: [
+      {
+        label: 'Open Handoffs',
+        value: pending.length,
+        subtext: `${opsHandoffs.length} total`,
+        to: isAdminViewer ? '/admin/support/ops-handoffs' : '/handoff?tab=ops',
+      },
+      {
+        label: 'Approved Partners',
+        value: approvedPartners.length,
+        subtext: `${input.partnerProfiles.length} partner profiles`,
+        to: isAdminViewer ? '/admin/sales/partners' : '/partner-onboarding',
+      },
+      {
+        label: 'Completed Setups',
+        value: completed.length,
+        subtext: 'Delivered handoffs',
+        to: isAdminViewer ? '/admin/support/ops-handoffs' : '/handoff?tab=ops',
+      },
+    ],
+    quickLinks: isAdminViewer
+      ? [
+          { label: 'Delivery Handoffs', to: '/admin/support/ops-handoffs' },
+          { label: 'Partner Onboarding', to: '/admin/sales/partners' },
+        ]
+      : [
+          { label: 'Delivery Handoffs', to: '/handoff?tab=ops' },
+          { label: 'Partner Onboarding', to: '/partner-onboarding' },
+        ],
+    employees: opsEmployees,
+    recentActivity: recent(opsHandoffs, (handoff) => handoff.updated_at || handoff.created_at).map(
+      (handoff) => ({
+        id: handoff.id,
+        title: handoff.title,
+        meta: `${handoff.company_name} · ${handoff.status}`,
+        status: handoff.status,
+        statusTone: toneForStatus(handoff.status),
+        date: formatDate(handoff.updated_at || handoff.created_at),
+        to: isAdminViewer ? '/admin/support/ops-handoffs' : '/handoff?tab=ops',
+      }),
+    ),
+    emptyActivityText: 'No delivery handoffs recorded yet.',
+  };
+}
+
+/** Builds all seven grouped summary sections from a shared snapshot. */
 export function buildAdminOverviewSections(
   input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
 ): AdminDomainSummarySectionProps[] {
   return [
-    buildSalesSection(input),
-    buildMarketingSection(input),
-    buildHrSection(input),
-    buildFinanceSection(input),
-    buildSupportSection(input),
-    buildWorkspaceSection(input),
+    buildSalesSection(input, options),
+    buildMarketingSection(input, options),
+    buildHrSection(input, options),
+    buildFinanceSection(input, options),
+    buildSupportSection(input, options),
+    buildOperationsSection(input, options),
+    buildWorkspaceSection(input, options),
   ];
 }
 
@@ -598,13 +789,15 @@ export type AdminOverviewSectionKey =
   | 'hr'
   | 'finance'
   | 'support'
+  | 'operations'
   | 'workspace';
 
 /** Builds a key-addressable map for role-scoped rendering. */
 export function buildAdminOverviewSectionMap(
   input: AdminOverviewSummaryInput,
+  options?: AdminOverviewBuildOptions,
 ): Record<AdminOverviewSectionKey, AdminDomainSummarySectionProps> {
-  const [sales, marketing, hr, finance, support, workspace] =
-    buildAdminOverviewSections(input);
-  return { sales, marketing, hr, finance, support, workspace };
+  const [sales, marketing, hr, finance, support, operations, workspace] =
+    buildAdminOverviewSections(input, options);
+  return { sales, marketing, hr, finance, support, operations, workspace };
 }

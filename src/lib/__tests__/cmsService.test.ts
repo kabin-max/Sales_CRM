@@ -9,7 +9,7 @@ describe('CMS Service, RBAC & Invoice PDF Parity', () => {
     seedCmsTestState();
   });
 
-  it('keeps Admin top-level nav clean by default and exposes sub-routes when includeAdminSubItems is true', () => {
+  it('keeps Admin navigation focused on management and department dashboards', () => {
     const adminPerms = resolvePermissions({ role: 'admin', status: 'active' });
     const defaultIds = getVisibleNavItems(adminPerms).map((i) => i.id);
     const expandedIds = getVisibleNavItems(adminPerms, { includeAdminSubItems: true }).map(
@@ -17,9 +17,12 @@ describe('CMS Service, RBAC & Invoice PDF Parity', () => {
     );
 
     expect(defaultIds).not.toContain('mkt-blogs');
-    expect(expandedIds).toContain('mkt-blogs');
-    expect(expandedIds).toContain('fin-aws');
-    expect(expandedIds).toContain('sup-tickets');
+    expect(expandedIds).not.toContain('mkt-blogs');
+    expect(expandedIds).not.toContain('fin-aws');
+    expect(expandedIds).not.toContain('sup-tickets');
+    expect(expandedIds).toContain('admin-sales-dashboard');
+    expect(expandedIds).toContain('admin-marketing-dashboard');
+    expect(expandedIds).toContain('admin-employees');
   });
 
   it('enforces blog.publish RBAC gate: blocks marketing direct publish while allowing awaiting_approval and admin publish', async () => {

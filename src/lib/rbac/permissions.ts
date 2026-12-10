@@ -26,6 +26,8 @@ export const PERMISSIONS = {
   BLOG_WRITE: 'blog.write',
   CAREER_MANAGE: 'career.manage',
   PARTNER_LISTING_MANAGE: 'partner_listing.manage',
+  PROJECT_MANAGE: 'project.manage',
+  PROJECT_REPORT_WRITE: 'project_report.write',
 
   // HR
   EMPLOYEE_VIEW_DIRECTORY: 'employee.view_directory',
@@ -33,6 +35,20 @@ export const PERMISSIONS = {
   EMAIL_REQUEST_CREATE: 'email_request.create',
   JOB_APPLICATION_MANAGE: 'job_application.manage',
   LEAVE_APPROVE: 'leave.approve',
+  LEAVE_COMMENT: 'leave.comment',
+  HIRE_REQUEST_CREATE: 'hire_request.create',
+  HIRE_REQUEST_MANAGE: 'hire_request.manage',
+  RECRUITMENT_MANAGE: 'recruitment.manage',
+  EVALUATION_WRITE_HR: 'evaluation.write_hr',
+  EVALUATION_WRITE_TEAM: 'evaluation.write_team',
+  EVALUATION_READ_ALL: 'evaluation.read_all',
+  SALARY_VIEW_OWN: 'salary.view_own',
+  SALARY_MANAGE: 'salary.manage',
+  PAYROLL_RUN: 'payroll.run',
+  PAYROLL_APPROVE: 'payroll.approve',
+  ATTENDANCE_MANAGE: 'attendance.manage',
+  LIFECYCLE_MANAGE: 'lifecycle.manage',
+  NOTIFICATION_MANAGE: 'notification.manage',
 
   // Sales
   LEAD_MANAGE: 'lead.manage',
@@ -46,6 +62,7 @@ export const PERMISSIONS = {
   QUOTATION_VIEW: 'quotation.view',
   INVOICE_MANAGE: 'invoice.manage',
   CLIENT_VIEW_ALL: 'client.view_all',
+  INVOICE_FOLLOWUP_MANAGE: 'invoice_followup.manage',
 
   // Support
   INQUIRY_MANAGE: 'inquiry.manage',
@@ -69,6 +86,7 @@ const COMMON_PERMISSIONS: readonly PermissionCode[] = [
   PERMISSIONS.REQUEST_CREATE,
   PERMISSIONS.NOTIFICATION_READ,
   PERMISSIONS.PROFILE_VIEW_OWN,
+  PERMISSIONS.SALARY_VIEW_OWN,
 ];
 
 export const DEFAULT_DEPARTMENT_PERMISSIONS: Record<DepartmentCode, readonly PermissionCode[]> = {
@@ -77,6 +95,7 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: Record<DepartmentCode, readonly Per
     PERMISSIONS.BLOG_WRITE,
     PERMISSIONS.CAREER_MANAGE,
     PERMISSIONS.PARTNER_LISTING_MANAGE,
+    PERMISSIONS.PROJECT_REPORT_WRITE,
     ...COMMON_PERMISSIONS,
   ],
   hr: [
@@ -85,6 +104,13 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: Record<DepartmentCode, readonly Per
     PERMISSIONS.EMAIL_REQUEST_CREATE,
     PERMISSIONS.JOB_APPLICATION_MANAGE,
     PERMISSIONS.LEAVE_APPROVE,
+    PERMISSIONS.HIRE_REQUEST_CREATE,
+    PERMISSIONS.RECRUITMENT_MANAGE,
+    PERMISSIONS.EVALUATION_WRITE_HR,
+    PERMISSIONS.SALARY_MANAGE,
+    PERMISSIONS.PAYROLL_RUN,
+    PERMISSIONS.ATTENDANCE_MANAGE,
+    PERMISSIONS.LIFECYCLE_MANAGE,
     ...COMMON_PERMISSIONS,
   ],
   sales: [
@@ -100,6 +126,8 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: Record<DepartmentCode, readonly Per
     PERMISSIONS.QUOTATION_VIEW,
     PERMISSIONS.INVOICE_MANAGE,
     PERMISSIONS.CLIENT_VIEW_ALL,
+    PERMISSIONS.INVOICE_FOLLOWUP_MANAGE,
+    PERMISSIONS.PAYROLL_RUN,
     ...COMMON_PERMISSIONS,
   ],
   support: [
@@ -111,14 +139,18 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: Record<DepartmentCode, readonly Per
   ],
 };
 
-/** Maps legacy CRM roles (`accounts`, `ops`) to the 6 platform departments (D4). */
+/** Maps legacy CRM roles (`accounts`, `ops`) to the 6 platform departments (D4).
+ * Trims input and recognises display names ('human resources' → hr, 'digital marketing' → marketing)
+ * as defence in depth against display-name-based cross-department leaks. */
 export function normalizeDepartmentCode(role?: UserRole | DepartmentCode | string | null): DepartmentCode {
-  switch ((role || '').toLowerCase()) {
+  switch ((role || '').trim().toLowerCase()) {
     case 'admin':
       return 'admin';
     case 'marketing':
+    case 'digital marketing':
       return 'marketing';
     case 'hr':
+    case 'human resources':
       return 'hr';
     case 'accounts':
     case 'finance':
@@ -180,6 +212,21 @@ export function isEmployeeProfile(
   return Boolean(profile && profile.status === 'active' && resolveOrgRole(profile) === 'employee');
 }
 
+/**
+ * True when the active profile may view and manage every record in the given
+ * department: Admins org-wide, or the Team Lead of that department.
+ * Employees remain restricted to their own records.
+ */
+export function canViewDepartmentRecords(
+  profile: Pick<Profile, 'role' | 'department_code' | 'org_role' | 'status'> | null | undefined,
+  department: DepartmentCode,
+): boolean {
+  if (!profile || profile.status !== 'active') return false;
+  const orgRole = resolveOrgRole(profile);
+  if (orgRole === 'admin') return true;
+  return orgRole === 'team_lead' && resolveDepartmentCode(profile) === department;
+}
+
 export function orgRoleDisplayName(orgRole: OrgRole): string {
   return ORG_ROLE_LABELS[orgRole] ?? 'Employee';
 }
@@ -201,11 +248,12 @@ export const EMPLOYEE_RESTRICTED_PERMISSIONS: readonly PermissionCode[] = [
   PERMISSIONS.TARGET_MANAGE,
   PERMISSIONS.AUDIT_VIEW,
   PERMISSIONS.BLOG_PUBLISH,
-  PERMISSIONS.EMPLOYEE_EDIT_HR,
-  PERMISSIONS.EMAIL_REQUEST_CREATE,
-  PERMISSIONS.LEAVE_APPROVE,
   PERMISSIONS.PARTNER_ONBOARDING_MANAGE,
   PERMISSIONS.CLIENT_VIEW_ALL,
+  PERMISSIONS.HIRE_REQUEST_MANAGE,
+  PERMISSIONS.EVALUATION_READ_ALL,
+  PERMISSIONS.PAYROLL_APPROVE,
+  PERMISSIONS.NOTIFICATION_MANAGE,
 ];
 
 /** Resolves effective permission set for a user across Department + OrgRole (Admin / Team Lead / Employee). */
@@ -227,9 +275,12 @@ export function resolvePermissions(
   const base = new Set<PermissionCode>(DEFAULT_DEPARTMENT_PERMISSIONS[dept]);
   if (profile.org_role === 'team_lead') {
     base.add(PERMISSIONS.TARGET_MANAGE);
-    base.add(PERMISSIONS.LEAVE_APPROVE);
+    // Team Leads may view and comment on leave, but only HR may approve it.
+    base.add(PERMISSIONS.LEAVE_COMMENT);
+    base.add(PERMISSIONS.EVALUATION_WRITE_TEAM);
     if (dept === 'marketing') {
       base.add(PERMISSIONS.BLOG_PUBLISH);
+      base.add(PERMISSIONS.PROJECT_MANAGE);
     }
     return base;
   }

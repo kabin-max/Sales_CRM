@@ -19,6 +19,8 @@ export interface VerifiedGoogleUser {
   accessToken?: string;
   issuedAt: number;
   expiresAt: number;
+  /** Dev-only: signed server session token from /__dev_login */
+  devToken?: string;
 }
 
 interface GoogleTokenResponse {
@@ -54,6 +56,7 @@ declare global {
             client_id: string;
             scope: string;
             hosted_domain?: string;
+            hint?: string;
             prompt?: string;
             callback: (response: GoogleTokenResponse) => void;
             error_callback?: (error: GoogleTokenError) => void;
@@ -277,6 +280,55 @@ export async function signInWithGooglePopup(): Promise<VerifiedGoogleUser> {
     });
 
     tokenClient.requestAccessToken();
+  });
+}
+
+/**
+ * Silently re-acquire a Google access token using GIS requestAccessToken.
+ * Returns true if the saved session was updated, false otherwise.
+ * Used by callCmsBridge to handle TOKEN_EXPIRED without a full sign-out.
+ */
+export async function reacquireGoogleToken(): Promise<boolean> {
+  const saved = loadSavedGoogleSession();
+  if (!saved || saved.devToken) return false; // dev sessions can't re-acquire
+
+  if (!window.google?.accounts?.oauth2) return false;
+  const oauth2 = window.google.accounts.oauth2;
+  const clientId = getGoogleClientId();
+  if (!clientId) return false;
+
+  return new Promise<boolean>((resolve) => {
+    const tokenClient = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: 'openid email profile',
+      hint: saved.email,
+      prompt: '',
+      hosted_domain: getPrimaryAllowedDomain() || '',
+      callback: async (tokenResponse: { access_token?: string; error?: string }) => {
+        if (!tokenResponse.access_token) {
+          resolve(false);
+          return;
+        }
+        try {
+          const updated = await verifyGoogleAccessToken(tokenResponse.access_token);
+          if (updated.email.toLowerCase() === saved.email.toLowerCase()) {
+            if (typeof window !== 'undefined' && window.localStorage) {
+              window.localStorage.setItem(
+                GOOGLE_SESSION_STORAGE_KEY,
+                JSON.stringify(updated),
+              );
+            }
+            resolve(true);
+          } else {
+            resolve(false);
+          }
+        } catch {
+          resolve(false);
+        }
+      },
+      error_callback: () => resolve(false),
+    });
+    tokenClient.requestAccessToken({ prompt: '' });
   });
 }
 

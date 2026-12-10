@@ -1,107 +1,46 @@
-import { defineConfig, loadEnv, type Connect, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import path from 'path';
 import fs from 'node:fs';
+import { pbkdf2, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+import type { Connect } from 'vite';
 import {
   shouldAdoptRemoteProfile,
 } from './src/lib/profileAuthority';
+import {
+  resolveActor,
+  filterRowsForActor,
+  applyOverlayToRows,
+  isRowAssignedToActor,
+  employeeCanWriteTable,
+  verifyEmployeeOwnsRow,
+  checkStorageAllowed,
+  checkFunctionAllowed,
+  isSafeSelectString,
+  isSafeStoragePath,
+  isMissingColumnError,
+  stripOverlayColumns,
+  sanitizeDbStateForClient,
+  issueDevSessionToken,
+  verifyDevSessionToken,
+  ALLOWED_CMS_TABLES,
+  OVERLAY_ONLY_COLUMNS,
+  normalizeDeptLocal,
+  resolveOrgRoleLocal,
+  isDesignatedAdminLocal,
+  type OrgRole,
+  type CmsAssignmentOverlay,
+  type DevDbRecord,
+  type BridgeActorContext,
+} from './server/cmsBridge';
 
-type OrgRole = 'admin' | 'team_lead' | 'employee';
-
-interface CmsAssignmentOverlay {
-  assigned_to?: string | null;
-  assigned_name?: string | null;
-  assigned_email?: string | null;
-  assigned_admin_email?: string | null;
-  author_email?: string | null;
-  author_id?: string | null;
-}
-
-interface DevDbRecord {
-  profiles?: Array<Record<string, unknown>>;
-  invitations?: Array<Record<string, unknown>>;
-  emailProvisioningRequests?: Array<Record<string, unknown>>;
-  departments?: Array<Record<string, unknown>>;
-  auditLogs?: Array<Record<string, unknown>>;
-  cmsAssignments?: Record<string, Record<string, CmsAssignmentOverlay>>;
-  [key: string]: unknown;
-}
-
-interface BridgeActorContext {
-  id: string;
-  email: string;
-  fullName: string;
-  departmentCode: string;
-  orgRole: OrgRole;
-  status: string;
-}
+// ---------------------------------------------------------------------------
+// DB helpers
+// ---------------------------------------------------------------------------
 
 const DB_PATH = path.resolve(__dirname, '.local-crm-db.json');
-
-const ALLOWED_CMS_TABLES = new Set([
-  'blogs',
-  'careers',
-  'career_applications',
-  'partners',
-  'reviews',
-  'partner_onboarding',
-  'partner_profiles',
-  'partner_contracts',
-  'partner_kyc',
-  'partner_billing',
-  'partner_announcements',
-  'support_tickets',
-  'support_ticket_messages',
-  'inquiries',
-  'consultations',
-  'product_queries',
-  'admin_settings',
-]);
-
-const OVERLAY_ONLY_COLUMNS = [
-  'assigned_to',
-  'assigned_name',
-  'assigned_email',
-  'author_email',
-  'author_id',
-];
-
-function isDesignatedAdminLocal(email: string): boolean {
-  const norm = email.trim().toLowerCase();
-  const localPart = norm.split('@')[0];
-  return localPart === 'admin' || localPart === 'kabin';
-}
-
-function normalizeDeptLocal(role?: unknown): string {
-  switch (String(role || '').trim().toLowerCase()) {
-    case 'admin':
-      return 'admin';
-    case 'marketing':
-      return 'marketing';
-    case 'hr':
-      return 'hr';
-    case 'accounts':
-    case 'finance':
-      return 'finance';
-    case 'ops':
-    case 'support':
-      return 'support';
-    case 'sales':
-    default:
-      return 'sales';
-  }
-}
-
-function resolveOrgRoleLocal(prof: Record<string, unknown>): OrgRole {
-  const email = String(prof.email ?? '').trim().toLowerCase();
-  const dept = normalizeDeptLocal(prof.department_code ?? prof.role);
-  if (dept === 'admin' || isDesignatedAdminLocal(email)) return 'admin';
-  const raw = String(prof.org_role ?? '').trim().toLowerCase();
-  if (raw === 'admin' || raw === 'team_lead' || raw === 'employee') return raw;
-  return 'employee';
-}
 
 function readDevDb(): DevDbRecord {
   if (!fs.existsSync(DB_PATH)) return {};
@@ -116,6 +55,10 @@ function writeDevDb(state: DevDbRecord): void {
   fs.writeFileSync(DB_PATH, JSON.stringify(state, null, 2), 'utf8');
 }
 
+// ---------------------------------------------------------------------------
+// Merge helpers
+// ---------------------------------------------------------------------------
+
 function mergeAuditLogs(
   existingLogs: Array<Record<string, unknown>>,
   incomingLogs: Array<Record<string, unknown>>,
@@ -128,14 +71,10 @@ function mergeAuditLogs(
     }
     return `id:${String(log.id ?? '')}:${String(log.table_name ?? '')}:${String(log.record_id ?? '')}`;
   };
-  for (const log of existingLogs) {
-    byKey.set(makeKey(log), log);
-  }
+  for (const log of existingLogs) byKey.set(makeKey(log), log);
   for (const log of incomingLogs) {
     const k = makeKey(log);
-    if (!byKey.has(k)) {
-      byKey.set(k, log);
-    }
+    if (!byKey.has(k)) byKey.set(k, log);
   }
   return Array.from(byKey.values()).sort((a, b) => {
     const ta = Date.parse(String(a.created_at ?? '')) || 0;
@@ -145,10 +84,137 @@ function mergeAuditLogs(
   });
 }
 
+function mergeByIdWithTimestamp(
+  existingRows: Array<Record<string, unknown>>,
+  incomingRows: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of existingRows) {
+    const id = String(row.id ?? '');
+    if (id) byId.set(id, row);
+  }
+  for (const row of incomingRows) {
+    const id = String(row.id ?? '');
+    if (!id) continue;
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, row);
+      continue;
+    }
+    const existingTime =
+      Date.parse(String(existing.updated_at ?? existing.created_at ?? '')) || 0;
+    const incomingTime =
+      Date.parse(String(row.updated_at ?? row.created_at ?? '')) || 0;
+    if (incomingTime >= existingTime) byId.set(id, row);
+  }
+  return Array.from(byId.values());
+}
+
+/**
+ * Merge leave requests: a decided (approved/rejected) leave MUST NOT revert
+ * to pending regardless of which copy is newer.
+ */
+function mergeLeaveRequests(
+  existingRows: Array<Record<string, unknown>>,
+  incomingRows: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of existingRows) {
+    const id = String(row.id ?? '');
+    if (id) byId.set(id, row);
+  }
+  for (const row of incomingRows) {
+    const id = String(row.id ?? '');
+    if (!id) continue;
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, row);
+      continue;
+    }
+    // Preferred timestamp: decidedAt > createdAt
+    const ts = (r: Record<string, unknown>) =>
+      Date.parse(String(r.decidedAt ?? r.createdAt ?? '')) || 0;
+    const existingDecided =
+      existing.status === 'approved' || existing.status === 'rejected';
+    const incomingDecided = row.status === 'approved' || row.status === 'rejected';
+
+    if (existingDecided && !incomingDecided) {
+      // Keep existing decided record; never revert to pending
+      continue;
+    }
+    if (!existingDecided && incomingDecided) {
+      byId.set(id, row);
+      continue;
+    }
+    // Both decided or both pending: pick the most recent
+    if (ts(row) >= ts(existing)) byId.set(id, row);
+  }
+  return Array.from(byId.values());
+}
+
+/**
+ * Merge internal requests: preserve any non-open status.
+ */
+function mergeInternalRequests(
+  existingRows: Array<Record<string, unknown>>,
+  incomingRows: Array<Record<string, unknown>>,
+): Array<Record<string, unknown>> {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of existingRows) {
+    const id = String(row.id ?? '');
+    if (id) byId.set(id, row);
+  }
+  for (const row of incomingRows) {
+    const id = String(row.id ?? '');
+    if (!id) continue;
+    const existing = byId.get(id);
+    if (!existing) {
+      byId.set(id, row);
+      continue;
+    }
+    const ts = (r: Record<string, unknown>) =>
+      Date.parse(String(r.updatedAt ?? r.created ?? '')) || 0;
+    const existingOpen = existing.status === 'open';
+    const incomingOpen = row.status === 'open';
+
+    if (!existingOpen && incomingOpen) continue; // keep decided
+    if (existingOpen && !incomingOpen) {
+      byId.set(id, row);
+      continue;
+    }
+    if (ts(row) >= ts(existing)) byId.set(id, row);
+  }
+  return Array.from(byId.values());
+}
+
 function mergeDevDbStates(existing: DevDbRecord, incoming: DevDbRecord): DevDbRecord {
   const existingLogs = Array.isArray(existing.auditLogs) ? existing.auditLogs : [];
   const incomingLogs = Array.isArray(incoming.auditLogs) ? incoming.auditLogs : [];
   const mergedLogs = mergeAuditLogs(existingLogs, incomingLogs);
+
+  const col = (key: string) =>
+    mergeByIdWithTimestamp(
+      Array.isArray(existing[key]) ? (existing[key] as Array<Record<string, unknown>>) : [],
+      Array.isArray(incoming[key]) ? (incoming[key] as Array<Record<string, unknown>>) : [],
+    );
+
+  const mergedLeaveRequests = mergeLeaveRequests(
+    Array.isArray(existing.workspaceLeaveRequests)
+      ? (existing.workspaceLeaveRequests as Array<Record<string, unknown>>)
+      : [],
+    Array.isArray(incoming.workspaceLeaveRequests)
+      ? (incoming.workspaceLeaveRequests as Array<Record<string, unknown>>)
+      : [],
+  );
+
+  const mergedInternalRequests = mergeInternalRequests(
+    Array.isArray(existing.workspaceInternalRequests)
+      ? (existing.workspaceInternalRequests as Array<Record<string, unknown>>)
+      : [],
+    Array.isArray(incoming.workspaceInternalRequests)
+      ? (incoming.workspaceInternalRequests as Array<Record<string, unknown>>)
+      : [],
+  );
 
   const profileByEmail = new Map<string, Record<string, unknown>>();
   for (const prof of existing.profiles ?? []) {
@@ -183,11 +249,6 @@ function mergeDevDbStates(existing: DevDbRecord, incoming: DevDbRecord): DevDbRe
       continue;
     }
 
-    // The shared dev DB is authoritative for Admin-managed directory fields.
-    // This prevents a browser's stale self-bootstrap Sales profile from
-    // overwriting an Admin's Support/HR/Finance assignment. The existing
-    // (server-side) record is passed as the preferred candidate so ties keep
-    // the authoritative shared copy.
     const keepExisting = shouldAdoptRemoteProfile(
       prev as { id: string; email?: string; updated_at?: string },
       existingLogs,
@@ -253,72 +314,84 @@ function mergeDevDbStates(existing: DevDbRecord, incoming: DevDbRecord): DevDbRe
     profiles: Array.from(profileByEmail.values()),
     invitations: Array.from(inviteByEmail.values()),
     emailProvisioningRequests: Array.from(reqById.values()),
+    departmentTargets: col('departmentTargets'),
+    employeeTargets: col('employeeTargets'),
+    leads: col('leads'),
+    clients: col('clients'),
+    deals: col('deals'),
+    activities: col('activities'),
+    stageHistory: col('stageHistory'),
+    targets: col('targets'),
+    handoffTasks: col('handoffTasks'),
+    dailyLogs: col('dailyLogs'),
+    leadNotes: col('leadNotes'),
+    leadActivities: col('leadActivities'),
+    quotations: col('quotations'),
+    quotationItems: col('quotationItems'),
+    quoteEvents: col('quoteEvents'),
+    settings: col('settings'),
+    workspaceLeaveRequests: mergedLeaveRequests,
+    workspaceInternalRequests: mergedInternalRequests,
     auditLogs: mergedLogs,
     cmsAssignments: mergedAssignments,
   };
 }
 
-function localCrmDevSyncPlugin(): Plugin {
-  const register = (middlewares: Connect.Server) => {
-    middlewares.use('/__local_crm_db', (req, res) => {
-      res.setHeader('Content-Type', 'application/json');
-      if (req.method === 'GET') {
-        if (!fs.existsSync(DB_PATH)) {
-          res.end(JSON.stringify({ exists: false }));
-          return;
-        }
-        try {
-          res.end(JSON.stringify({ exists: true, state: readDevDb() }));
-        } catch {
-          res.end(JSON.stringify({ exists: false }));
-        }
-        return;
-      }
-      if (req.method === 'POST') {
-        let body = '';
-        req.on('data', (chunk) => {
-          body += String(chunk);
-        });
-        req.on('end', () => {
-          try {
-            const incoming = JSON.parse(body || '{}') as DevDbRecord;
-            const isReset = String(req.url || '').includes('reset=1');
-            const nextState = !isReset && fs.existsSync(DB_PATH)
-              ? mergeDevDbStates(readDevDb(), incoming)
-              : incoming;
-            writeDevDb(nextState);
-            res.end(JSON.stringify({ ok: true }));
-          } catch {
-            res.statusCode = 400;
-            res.end(JSON.stringify({ ok: false }));
-          }
-        });
-        return;
-      }
-      res.statusCode = 405;
-      res.end(JSON.stringify({ error: 'Method not allowed' }));
-    });
-  };
+// ---------------------------------------------------------------------------
+// CSRF / origin validation helpers
+// ---------------------------------------------------------------------------
 
-  return {
-    name: 'local-crm-dev-sync',
-    configureServer(server) {
-      register(server.middlewares);
-    },
-    configurePreviewServer(server) {
-      register(server.middlewares);
-    },
-  };
+function isLocalhostRequest(req: IncomingMessage, devPort: number): boolean {
+  const host = String(req.headers['host'] ?? '').split(':')[0].toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1';
 }
+
+function rejectCrossOrigin(req: IncomingMessage, res: ServerResponse, devPort: number): boolean {
+  const ct = String(req.headers['content-type'] ?? '').toLowerCase();
+  if (!ct.startsWith('application/json')) {
+    sendJson(res, 400, { error: 'Content-Type must be application/json' });
+    return true;
+  }
+
+  const fetchSite = String(req.headers['sec-fetch-site'] ?? '').toLowerCase();
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    sendJson(res, 403, { error: 'CSRF: cross-site requests are not allowed' });
+    return true;
+  }
+
+  const origin = String(req.headers['origin'] ?? '').toLowerCase();
+  if (origin) {
+    try {
+      const url = new URL(origin);
+      const h = url.hostname;
+      if (h !== 'localhost' && h !== '127.0.0.1') {
+        sendJson(res, 403, { error: 'CSRF: origin not allowed' });
+        return true;
+      }
+    } catch {
+      sendJson(res, 403, { error: 'CSRF: invalid origin header' });
+      return true;
+    }
+  }
+
+  if (!isLocalhostRequest(req, devPort)) {
+    sendJson(res, 403, { error: 'Requests must come from localhost' });
+    return true;
+  }
+
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
 
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     let body = '';
     req.on('data', (chunk) => {
       body += String(chunk);
-      if (body.length > 15 * 1024 * 1024) {
-        reject(new Error('Request body too large'));
-      }
+      if (body.length > 15 * 1024 * 1024) reject(new Error('Request body too large'));
     });
     req.on('end', () => {
       try {
@@ -337,227 +410,201 @@ function sendJson(res: ServerResponse, statusCode: number, data: unknown): void 
   res.end(JSON.stringify(data));
 }
 
-function applyOverlayToRows(
-  table: string,
-  rows: Array<Record<string, unknown>>,
-  assignments?: Record<string, Record<string, CmsAssignmentOverlay>>
-): Array<Record<string, unknown>> {
-  const tableMap = assignments?.[table];
-  if (!tableMap) return rows;
-  return rows.map((row) => {
-    const id = String(row.id ?? '');
-    const overlay = tableMap[id];
-    return overlay ? { ...row, ...overlay } : row;
+// ---------------------------------------------------------------------------
+// Plugin: local CRM dev-sync  (/__local_crm_db)
+// ---------------------------------------------------------------------------
+
+function localCrmDevSyncPlugin(devPort: number): Plugin {
+  const register = (middlewares: Connect.Server) => {
+    middlewares.use('/__local_crm_db', (req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+
+      if (req.method === 'GET') {
+        if (!fs.existsSync(DB_PATH)) {
+          res.end(JSON.stringify({ exists: false }));
+          return;
+        }
+        try {
+          const state = readDevDb();
+          // Strip dev_test_password_hash before sending to any browser
+          const sanitized = sanitizeDbStateForClient(state);
+          res.end(JSON.stringify({ exists: true, state: sanitized }));
+        } catch {
+          res.end(JSON.stringify({ exists: false }));
+        }
+        return;
+      }
+
+      if (req.method === 'POST') {
+        // CSRF / origin protection
+        if (rejectCrossOrigin(req, res, devPort)) return;
+
+        const url = new URL(req.url || '/', `http://localhost:${devPort}`);
+        const isReset = url.searchParams.get('reset') === '1';
+
+        // Reset is only allowed when explicitly enabled in env
+        if (isReset && process.env.DIGO_ALLOW_DEV_RESET !== 'true') {
+          sendJson(res, 403, {
+            error: 'FORBIDDEN: ?reset=1 is disabled. Set DIGO_ALLOW_DEV_RESET=true to enable.',
+          });
+          return;
+        }
+
+        let body = '';
+        req.on('data', (chunk) => {
+          body += String(chunk);
+        });
+        req.on('end', () => {
+          try {
+            const incoming = JSON.parse(body || '{}') as DevDbRecord;
+            const nextState =
+              !isReset && fs.existsSync(DB_PATH)
+                ? mergeDevDbStates(readDevDb(), incoming)
+                : incoming;
+            writeDevDb(nextState);
+            res.end(JSON.stringify({ ok: true }));
+          } catch {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ ok: false }));
+          }
+        });
+        return;
+      }
+
+      res.statusCode = 405;
+      res.end(JSON.stringify({ error: 'Method not allowed' }));
+    });
+  };
+
+  return {
+    name: 'local-crm-dev-sync',
+    configureServer(server) {
+      register(server.middlewares);
+    },
+    // NOT registered in configurePreviewServer — preview should not expose dev DB
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Plugin: dev login  (/__dev_login)
+// ---------------------------------------------------------------------------
+
+function devLoginPlugin(devPort: number, devQuickLoginEnabled: boolean): Plugin {
+  const register = (middlewares: Connect.Server) => {
+    middlewares.use('/__dev_login', async (req, res) => {
+      if (req.method !== 'POST') {
+        sendJson(res, 405, { error: 'Method not allowed' });
+        return;
+      }
+      if (!devQuickLoginEnabled) {
+        sendJson(res, 403, { error: 'Dev quick-login is disabled.' });
+        return;
+      }
+      if (rejectCrossOrigin(req, res, devPort)) return;
+
+      try {
+        const body = await readJsonBody(req);
+        const email = String(body.email ?? '').trim().toLowerCase();
+        const password = String(body.password ?? '');
+
+        if (!email || !password) {
+          sendJson(res, 400, { error: 'email and password are required.' });
+          return;
+        }
+
+        const db = readDevDb();
+        const profile = (db.profiles ?? []).find(
+          (p) =>
+            String(p.email ?? '').trim().toLowerCase() === email &&
+            p.status === 'active',
+        );
+
+        if (!profile?.dev_test_password_hash) {
+          sendJson(res, 401, {
+            error: 'Test users are not seeded. Run npm run dev:seed-users first.',
+          });
+          return;
+        }
+
+        // Verify PBKDF2 hash server-side
+        const valid = await verifyPbkdf2Server(
+          password,
+          String(profile.dev_test_password_hash),
+        );
+        if (!valid) {
+          sendJson(res, 401, { error: 'Invalid test user email or password.' });
+          return;
+        }
+
+        const token = issueDevSessionToken(email);
+        sendJson(res, 200, { token, email });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Dev login failed';
+        sendJson(res, 500, { error: msg });
+      }
+    });
+  };
+
+  return {
+    name: 'dev-login',
+    configureServer(server) {
+      register(server.middlewares);
+    },
+    // NOT registered in configurePreviewServer
+  };
+}
+
+// Server-side PBKDF2 verification (mirrors client devTestAuth logic)
+async function verifyPbkdf2Server(password: string, encodedHash: string): Promise<boolean> {
+  const [algorithm, iterationsRaw, saltHex, expectedHex] = encodedHash.split('$');
+  if (algorithm !== 'pbkdf2-sha256' || !iterationsRaw || !saltHex || !expectedHex)
+    return false;
+  const iterations = Number(iterationsRaw);
+  if (!Number.isInteger(iterations) || iterations <= 0) return false;
+
+  function hexToBytes(hex: string): Buffer | null {
+    if (!/^[0-9a-f]+$/i.test(hex) || hex.length % 2 !== 0) return null;
+    return Buffer.from(hex, 'hex');
+  }
+
+  const salt = hexToBytes(saltHex);
+  const expected = hexToBytes(expectedHex);
+  if (!salt || !expected) return false;
+
+  return new Promise((resolve) => {
+    // Use Node's built-in crypto.pbkdf2 for server-side verification
+    pbkdf2(password, salt, iterations, expected.length, 'sha256', (err: Error | null, actual: Buffer) => {
+      if (err) {
+        resolve(false);
+        return;
+      }
+      try {
+        resolve(timingSafeEqual(actual, expected));
+      } catch {
+        resolve(false);
+      }
+    });
   });
 }
 
-function isRowAssignedToActor(row: Record<string, unknown>, actor: BridgeActorContext): boolean {
-  const assignedTo = String(row.assigned_to ?? '').trim();
-  const assignedEmail = String(row.assigned_email ?? '').trim().toLowerCase();
-  const assignedAdminEmail = String(row.assigned_admin_email ?? '').trim().toLowerCase();
-  return (
-    (Boolean(assignedTo) && assignedTo === actor.id) ||
-    (Boolean(assignedEmail) && assignedEmail === actor.email) ||
-    (Boolean(assignedAdminEmail) && assignedAdminEmail === actor.email)
-  );
-}
-
-function filterRowsForActor(
-  table: string,
-  rows: Array<Record<string, unknown>>,
-  actor: BridgeActorContext,
-  assignedTicketIds?: Set<string>
-): Array<Record<string, unknown>> {
-  if (actor.orgRole === 'admin') return rows;
-  if (actor.orgRole === 'team_lead') {
-    // Team leads control all queues relevant to their department
-    switch (table) {
-      case 'blogs':
-      case 'partners':
-      case 'reviews':
-        return actor.departmentCode === 'marketing' ? rows : [];
-      case 'careers':
-        return actor.departmentCode === 'marketing' || actor.departmentCode === 'hr' ? rows : [];
-      case 'career_applications':
-        return actor.departmentCode === 'hr' ? rows : [];
-      case 'partner_onboarding':
-      case 'partner_profiles':
-      case 'partner_contracts':
-      case 'partner_kyc':
-      case 'partner_announcements':
-        return actor.departmentCode === 'sales' || actor.departmentCode === 'finance' || actor.departmentCode === 'support'
-          ? rows
-          : [];
-      case 'partner_billing':
-      case 'admin_settings':
-        return actor.departmentCode === 'finance' || actor.departmentCode === 'sales' ? rows : [];
-      case 'support_tickets':
-      case 'support_ticket_messages':
-      case 'consultations':
-      case 'product_queries':
-        return actor.departmentCode === 'support' ? rows : [];
-      case 'inquiries':
-        return actor.departmentCode === 'support' || actor.departmentCode === 'sales' ? rows : [];
-      default:
-        return rows;
-    }
-  }
-
-  // Strictly scoped Employee access
-  switch (table) {
-    case 'blogs':
-      if (actor.departmentCode !== 'marketing') return [];
-      return rows.filter((row) => {
-        const authorId = String(row.author_id ?? '').trim();
-        const authorEmail = String(row.author_email ?? '').trim().toLowerCase();
-        const authorName = String(row.author_name ?? '').trim().toLowerCase();
-        return (
-          (Boolean(authorId) && authorId === actor.id) ||
-          (Boolean(authorEmail) && authorEmail === actor.email) ||
-          (Boolean(authorName) && authorName === actor.fullName.toLowerCase())
-        );
-      });
-    case 'careers':
-      return actor.departmentCode === 'marketing' || actor.departmentCode === 'hr' ? rows : [];
-    case 'partners':
-    case 'reviews':
-      return actor.departmentCode === 'marketing' ? rows : [];
-    case 'career_applications':
-      if (actor.departmentCode !== 'hr') return [];
-      return rows.filter((row) => isRowAssignedToActor(row, actor));
-    case 'support_tickets':
-      if (actor.departmentCode !== 'support') return [];
-      return rows.filter((row) => isRowAssignedToActor(row, actor));
-    case 'support_ticket_messages':
-      if (actor.departmentCode !== 'support') return [];
-      return rows.filter((row) => assignedTicketIds?.has(String(row.ticket_id ?? '')) ?? false);
-    case 'inquiries':
-      if (actor.departmentCode !== 'support' && actor.departmentCode !== 'sales') return [];
-      return rows.filter((row) => isRowAssignedToActor(row, actor));
-    case 'consultations':
-    case 'product_queries':
-      if (actor.departmentCode !== 'support') return [];
-      return rows.filter((row) => isRowAssignedToActor(row, actor));
-    case 'partner_profiles':
-    case 'partner_billing':
-    case 'partner_contracts':
-    case 'partner_kyc':
-    case 'partner_onboarding':
-    case 'partner_announcements':
-    case 'admin_settings':
-      return actor.departmentCode === 'finance' ? rows : [];
-    default:
-      return [];
-  }
-}
-
-function isMissingColumnError(error: { code?: string; message?: string } | null | undefined): boolean {
-  if (!error) return false;
-  const msg = String(error.message || '');
-  return error.code === '42703' || error.code === 'PGRST204' || msg.includes('Could not find the');
-}
-
-function stripOverlayColumns(payload: Record<string, unknown>): Record<string, unknown> {
-  const next = { ...payload };
-  for (const col of OVERLAY_ONLY_COLUMNS) {
-    delete next[col];
-  }
-  return next;
-}
+// ---------------------------------------------------------------------------
+// Plugin: Digo CMS bridge  (/__digo_cms_bridge)
+// ---------------------------------------------------------------------------
 
 function digoCmsBridgePlugin(config: {
   supabaseUrl: string;
   serviceRoleKey: string;
   allowedDomains: string[];
+  googleClientId: string;
+  devQuickLoginEnabled: boolean;
+  devPort: number;
 }): Plugin {
-  const tokenCache = new Map<string, { email: string; expiresAt: number }>();
   const adminClient: SupabaseClient | null =
     config.supabaseUrl && config.serviceRoleKey
       ? createClient(config.supabaseUrl, config.serviceRoleKey, {
           auth: { persistSession: false, autoRefreshToken: false },
         })
       : null;
-
-  async function verifyGoogleTokenCached(token: string): Promise<string | null> {
-    const cached = tokenCache.get(token);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.email;
-    }
-    try {
-      const resp = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!resp.ok) return null;
-      const data = (await resp.json()) as { email?: string; email_verified?: boolean };
-      if (!data.email || !data.email_verified) return null;
-      const norm = data.email.trim().toLowerCase();
-      tokenCache.set(token, { email: norm, expiresAt: Date.now() + 15 * 60 * 1000 });
-      return norm;
-    } catch {
-      return null;
-    }
-  }
-
-  async function resolveActor(req: IncomingMessage): Promise<BridgeActorContext> {
-    const rawEmail = String(req.headers['x-digo-actor-email'] ?? '').trim().toLowerCase();
-    const rawId = String(req.headers['x-digo-actor-id'] ?? '').trim();
-    const rawRoleHeader = String(req.headers['x-digo-actor-org-role'] ?? '').trim().toLowerCase();
-    const rawDeptHeader = String(req.headers['x-digo-actor-dept'] ?? '').trim().toLowerCase();
-    const authHeader = String(req.headers['authorization'] ?? '').trim();
-
-    if (!rawEmail || !rawEmail.includes('@')) {
-      throw new Error('UNAUTHORIZED: Missing company actor email.');
-    }
-    const domain = rawEmail.split('@')[1] || '';
-    if (config.allowedDomains.length > 0 && !config.allowedDomains.includes(domain)) {
-      throw new Error(`DOMAIN_NOT_ALLOWED: Access denied for @${domain}.`);
-    }
-
-    if (authHeader.startsWith('Bearer ')) {
-      const token = authHeader.slice(7).trim();
-      if (token) {
-        const verifiedEmail = await verifyGoogleTokenCached(token);
-        if (verifiedEmail && verifiedEmail !== rawEmail) {
-          throw new Error('UNAUTHORIZED: Actor email does not match Google session.');
-        }
-      }
-    }
-
-    const db = readDevDb();
-    const storedProfile = (db.profiles ?? []).find(
-      (p) => String(p.email ?? '').trim().toLowerCase() === rawEmail
-    );
-
-    if (storedProfile) {
-      const status = String(storedProfile.status ?? 'active');
-      if (status !== 'active') {
-        throw new Error('ACCOUNT_DEACTIVATED: Your CRM account is deactivated.');
-      }
-      return {
-        id: String(storedProfile.id ?? (rawId || rawEmail)),
-        email: rawEmail,
-        fullName: String(storedProfile.full_name ?? rawEmail.split('@')[0]),
-        departmentCode: normalizeDeptLocal(storedProfile.department_code ?? storedProfile.role),
-        orgRole: resolveOrgRoleLocal(storedProfile),
-        status,
-      };
-    }
-
-    if (isDesignatedAdminLocal(rawEmail)) {
-      return {
-        id: rawId || rawEmail,
-        email: rawEmail,
-        fullName: rawEmail.split('@')[0],
-        departmentCode: 'admin',
-        orgRole: 'admin',
-        status: 'active',
-      };
-    }
-
-    throw new Error(
-      'EMPLOYEE_NOT_REGISTERED: Access denied. Employee email is not registered in /admin/team.'
-    );
-  }
 
   const register = (middlewares: Connect.Server) => {
     middlewares.use('/__digo_cms_bridge', async (req, res) => {
@@ -580,12 +627,26 @@ function digoCmsBridgePlugin(config: {
         }
 
         if (!adminClient) {
-          sendJson(res, 503, { error: 'Digo-CMS Supabase credentials are not configured on server.' });
+          sendJson(res, 503, {
+            error: 'Digo-CMS Supabase credentials are not configured on server.',
+          });
           return;
         }
 
-        const actor = await resolveActor(req);
+        // --- Identity: token-first, x-digo-actor-email is ignored for identity ---
+        const authHeader = String(req.headers['authorization'] ?? '').trim();
+        const devTokenHeader = String(req.headers['x-digo-dev-token'] ?? '').trim();
 
+        const actor = await resolveActor(
+          authHeader,
+          devTokenHeader,
+          config.allowedDomains,
+          config.devQuickLoginEnabled,
+          config.googleClientId,
+          readDevDb,
+        );
+
+        // ------------------------------------------------------------------
         if (action === 'query') {
           const table = String(body.table ?? '');
           if (!ALLOWED_CMS_TABLES.has(table)) {
@@ -593,7 +654,17 @@ function digoCmsBridgePlugin(config: {
             return;
           }
 
-          const select = typeof body.select === 'string' ? body.select : '*';
+          // Validate select: plain column list only, no PostgREST embedding
+          const selectRaw = typeof body.select === 'string' ? body.select : '*';
+          if (!isSafeSelectString(selectRaw)) {
+            sendJson(res, 400, {
+              error:
+                'INVALID_SELECT: select must be a plain comma-separated column list (no parentheses).',
+            });
+            return;
+          }
+          const select = selectRaw;
+
           let query = adminClient.from(table).select<string, Record<string, unknown>>(select);
           if (body.eq && typeof body.eq === 'object') {
             for (const [k, v] of Object.entries(body.eq as Record<string, unknown>)) {
@@ -607,21 +678,15 @@ function digoCmsBridgePlugin(config: {
           }
           if (body.order && typeof body.order === 'object') {
             const ord = body.order as { column?: string; ascending?: boolean };
-            if (ord.column) query = query.order(ord.column, { ascending: ord.ascending ?? false });
+            if (ord.column)
+              query = query.order(ord.column, { ascending: ord.ascending ?? false });
           }
           if (typeof body.limit === 'number' && body.limit > 0) {
             query = query.limit(body.limit);
           }
 
-          let { data, error } = await query;
-          if (error && select !== '*') {
-            // Retry with simple select if relation select failed
-            const fallback = await adminClient
-              .from(table)
-              .select<string, Record<string, unknown>>('*');
-            data = fallback.data;
-            error = fallback.error;
-          }
+          const { data, error } = await query;
+          // No filter-dropping fallback — if the select fails, fail cleanly
           if (error) {
             sendJson(res, 400, { error: error.message, code: error.code });
             return;
@@ -637,21 +702,27 @@ function digoCmsBridgePlugin(config: {
 
           let assignedTicketIds: Set<string> | undefined;
           if (table === 'support_ticket_messages' && actor.orgRole === 'employee') {
-            const { data: ticketRows } = await adminClient.from('support_tickets').select('id, assigned_admin_email');
+            const { data: ticketRows } = await adminClient
+              .from('support_tickets')
+              .select('id, assigned_admin_email');
             const overlaidTickets = applyOverlayToRows(
               'support_tickets',
               (ticketRows || []) as Array<Record<string, unknown>>,
-              db.cmsAssignments
+              db.cmsAssignments,
             );
             assignedTicketIds = new Set(
-              overlaidTickets.filter((t) => isRowAssignedToActor(t, actor)).map((t) => String(t.id))
+              overlaidTickets
+                .filter((t) => isRowAssignedToActor(t, actor))
+                .map((t) => String(t.id)),
             );
           }
 
           const scoped = filterRowsForActor(table, overlaid, actor, assignedTicketIds);
           if (body.single) {
             if (scoped.length === 0) {
-              sendJson(res, 403, { error: 'FORBIDDEN: Record not found or access restricted.' });
+              sendJson(res, 403, {
+                error: 'FORBIDDEN: Record not found or access restricted.',
+              });
               return;
             }
             sendJson(res, 200, { data: scoped[0] });
@@ -661,9 +732,11 @@ function digoCmsBridgePlugin(config: {
           return;
         }
 
+        // ------------------------------------------------------------------
         if (action === 'mutate') {
           const table = String(body.table ?? '');
           const op = String(body.op ?? 'update') as 'insert' | 'update' | 'upsert' | 'delete';
+
           if (!ALLOWED_CMS_TABLES.has(table)) {
             sendJson(res, 400, { error: `Table "${table}" is not allowed.` });
             return;
@@ -703,9 +776,81 @@ function digoCmsBridgePlugin(config: {
             const allowedForDept = teamLeadAllowedTables[actor.departmentCode];
             if (!allowedForDept || !allowedForDept.has(table)) {
               sendJson(res, 403, {
-                error: 'FORBIDDEN: Team Leads can only modify records belonging to their own department.',
+                error:
+                  'FORBIDDEN: Team Leads can only modify records belonging to their own department.',
               });
               return;
+            }
+          }
+
+          // Employee: check department + ownership
+          if (actor.orgRole === 'employee') {
+            if (!employeeCanWriteTable(table, actor)) {
+              sendJson(res, 403, {
+                error: `FORBIDDEN: Your department (${actor.departmentCode}) cannot write to ${table}.`,
+              });
+              return;
+            }
+
+            const payload =
+              body.payload && typeof body.payload === 'object'
+                ? (body.payload as Record<string, unknown>)
+                : {};
+            const match =
+              body.match && typeof body.match === 'object'
+                ? (body.match as Record<string, unknown>)
+                : {};
+
+            // Employees cannot change assignment fields (except support self-takeover)
+            const isAssignmentChange =
+              'assigned_to' in payload ||
+              'assigned_email' in payload ||
+              'assigned_admin_email' in payload;
+
+            const isEmployeeSelfTicketTakeover =
+              table === 'support_tickets' &&
+              actor.departmentCode === 'support' && // support dept only
+              'assigned_admin_email' in payload &&
+              String(payload.assigned_admin_email ?? '').trim().toLowerCase() ===
+                actor.email &&
+              !('assigned_to' in payload) &&
+              !('assigned_email' in payload);
+
+            if (isAssignmentChange && !isEmployeeSelfTicketTakeover) {
+              sendJson(res, 403, {
+                error: 'FORBIDDEN: Only Team Leads or Admin can assign records.',
+              });
+              return;
+            }
+
+            // Employees cannot change author_* fields
+            if (
+              'author_id' in payload ||
+              'author_email' in payload ||
+              'author_name' in payload
+            ) {
+              sendJson(res, 403, {
+                error: 'FORBIDDEN: Employees cannot change authorship fields.',
+              });
+              return;
+            }
+
+            // For update/upsert: verify the employee owns or is assigned the row
+            if ((op === 'update' || op === 'upsert') && match.id) {
+              const db = readDevDb();
+              const owns = await verifyEmployeeOwnsRow(
+                adminClient,
+                table,
+                match,
+                actor,
+                db.cmsAssignments,
+              );
+              if (!owns) {
+                sendJson(res, 403, {
+                  error: 'FORBIDDEN: You can only modify records assigned to or owned by you.',
+                });
+                return;
+              }
             }
           }
 
@@ -718,33 +863,34 @@ function digoCmsBridgePlugin(config: {
               ? (body.match as Record<string, unknown>)
               : {};
 
-          const isAssignmentChange =
-            'assigned_to' in payload ||
-            'assigned_email' in payload ||
-            'assigned_admin_email' in payload;
-          const isEmployeeSelfTicketTakeover =
-            table === 'support_tickets' &&
-            'assigned_admin_email' in payload &&
-            String(payload.assigned_admin_email ?? '').trim().toLowerCase() === actor.email &&
-            !('assigned_to' in payload) &&
-            !('assigned_email' in payload);
-          if (
-            isAssignmentChange &&
-            actor.orgRole === 'employee' &&
-            !isEmployeeSelfTicketTakeover
-          ) {
-            sendJson(res, 403, { error: 'FORBIDDEN: Only Team Leads or Admin can assign records.' });
-            return;
-          }
-
+          // Blog-specific rules for employees
           if (table === 'blogs' && actor.orgRole === 'employee') {
             if (payload.status === 'published') {
               sendJson(res, 403, {
-                error: 'PERMISSION_DENIED: Employees cannot publish blogs. Submit for Team Lead review instead.',
+                error:
+                  'PERMISSION_DENIED: Employees cannot publish blogs. Submit for Team Lead review instead.',
               });
               return;
             }
-            if (op === 'insert' || !payload.id) {
+            // Employees cannot unpublish live posts
+            if (op === 'update' || op === 'upsert') {
+              // Fetch current row to check if it is published
+              const { data: existing } = await adminClient
+                .from('blogs')
+                .select('status')
+                .eq('id', (match.id ?? payload.id) as string)
+                .limit(1)
+                .single();
+              if (existing && (existing as Record<string, unknown>).status === 'published') {
+                sendJson(res, 403, {
+                  error:
+                    'PERMISSION_DENIED: Employees cannot modify published posts. Ask your Team Lead.',
+                });
+                return;
+              }
+            }
+            // Stamp author server-side on insert; never accept client-supplied values
+            if (op === 'insert') {
               payload.author_email = actor.email;
               payload.author_id = actor.id;
             }
@@ -752,23 +898,24 @@ function digoCmsBridgePlugin(config: {
 
           const runMutation = async (bodyPayload: Record<string, unknown>) => {
             if (op === 'insert') {
-              return adminClient.from(table).insert([bodyPayload]).select('*');
+              return adminClient!.from(table).insert([bodyPayload]).select('*');
             }
             if (op === 'upsert') {
-              const onConflict = typeof body.onConflict === 'string' ? body.onConflict : undefined;
-              return adminClient
+              const onConflict =
+                typeof body.onConflict === 'string' ? body.onConflict : undefined;
+              return adminClient!
                 .from(table)
                 .upsert(bodyPayload, onConflict ? { onConflict } : undefined)
                 .select('*');
             }
             if (op === 'delete') {
-              let q = adminClient.from(table).delete();
+              let q = adminClient!.from(table).delete();
               for (const [k, v] of Object.entries(match)) {
                 q = q.eq(k, v as string | number | boolean);
               }
               return q;
             }
-            let q = adminClient.from(table).update(bodyPayload);
+            let q = adminClient!.from(table).update(bodyPayload);
             for (const [k, v] of Object.entries(match)) {
               q = q.eq(k, v as string | number | boolean);
             }
@@ -784,28 +931,35 @@ function digoCmsBridgePlugin(config: {
             return;
           }
 
-          // Persist overlay assignment/author metadata locally so non-migrated live tables support assignment
+          // Persist overlay assignment/author metadata locally
           const rows = Array.isArray(result.data)
             ? (result.data as Array<Record<string, unknown>>)
             : result.data
               ? [result.data as Record<string, unknown>]
               : [];
           const recordId = String(match.id ?? payload.id ?? rows[0]?.id ?? '');
-          const hasOverlayFields = OVERLAY_ONLY_COLUMNS.some((col) => col in payload) || 'assigned_admin_email' in payload;
+          const hasOverlayFields =
+            OVERLAY_ONLY_COLUMNS.some((col) => col in payload) ||
+            'assigned_admin_email' in payload;
           if (recordId && hasOverlayFields) {
             const db = readDevDb();
             db.cmsAssignments = db.cmsAssignments || {};
             db.cmsAssignments[table] = db.cmsAssignments[table] || {};
             const prevOverlay = db.cmsAssignments[table][recordId] || {};
             const nextOverlay: CmsAssignmentOverlay = { ...prevOverlay };
-            if ('assigned_to' in payload) nextOverlay.assigned_to = (payload.assigned_to as string | null) ?? null;
-            if ('assigned_name' in payload) nextOverlay.assigned_name = (payload.assigned_name as string | null) ?? null;
-            if ('assigned_email' in payload) nextOverlay.assigned_email = (payload.assigned_email as string | null) ?? null;
-            if ('assigned_admin_email' in payload) {
-              nextOverlay.assigned_admin_email = (payload.assigned_admin_email as string | null) ?? null;
-            }
-            if ('author_email' in payload) nextOverlay.author_email = (payload.author_email as string | null) ?? null;
-            if ('author_id' in payload) nextOverlay.author_id = (payload.author_id as string | null) ?? null;
+            if ('assigned_to' in payload)
+              nextOverlay.assigned_to = (payload.assigned_to as string | null) ?? null;
+            if ('assigned_name' in payload)
+              nextOverlay.assigned_name = (payload.assigned_name as string | null) ?? null;
+            if ('assigned_email' in payload)
+              nextOverlay.assigned_email = (payload.assigned_email as string | null) ?? null;
+            if ('assigned_admin_email' in payload)
+              nextOverlay.assigned_admin_email =
+                (payload.assigned_admin_email as string | null) ?? null;
+            if ('author_email' in payload)
+              nextOverlay.author_email = (payload.author_email as string | null) ?? null;
+            if ('author_id' in payload)
+              nextOverlay.author_id = (payload.author_id as string | null) ?? null;
             db.cmsAssignments[table][recordId] = nextOverlay;
             writeDevDb(db);
           }
@@ -816,11 +970,27 @@ function digoCmsBridgePlugin(config: {
           return;
         }
 
+        // ------------------------------------------------------------------
         if (action === 'storageSignedUrl') {
           const bucket = String(body.bucket ?? '');
           const filePath = String(body.path ?? '');
+
+          if (!isSafeStoragePath(filePath)) {
+            sendJson(res, 400, { error: 'INVALID_PATH: Path must not contain traversal sequences.' });
+            return;
+          }
+          if (!checkStorageAllowed('signedUrl', bucket, actor)) {
+            sendJson(res, 403, {
+              error: `FORBIDDEN: Your role/department cannot access bucket "${bucket}".`,
+            });
+            return;
+          }
+
           const expiresIn = typeof body.expiresIn === 'number' ? body.expiresIn : 3600;
-          const { data, error } = await adminClient.storage.from(bucket).createSignedUrl(filePath, expiresIn);
+          const { data, error } = await adminClient
+            .storage
+            .from(bucket)
+            .createSignedUrl(filePath, expiresIn);
           if (error) {
             sendJson(res, 400, { error: error.message });
             return;
@@ -829,9 +999,22 @@ function digoCmsBridgePlugin(config: {
           return;
         }
 
+        // ------------------------------------------------------------------
         if (action === 'storageUpload') {
           const bucket = String(body.bucket ?? '');
           const filePath = String(body.path ?? '');
+
+          if (!isSafeStoragePath(filePath)) {
+            sendJson(res, 400, { error: 'INVALID_PATH: Path must not contain traversal sequences.' });
+            return;
+          }
+          if (!checkStorageAllowed('upload', bucket, actor)) {
+            sendJson(res, 403, {
+              error: `FORBIDDEN: Your role/department cannot upload to bucket "${bucket}".`,
+            });
+            return;
+          }
+
           const contentType = String(body.contentType ?? 'application/octet-stream');
           const base64Data = String(body.base64Data ?? '');
           const upsert = Boolean(body.upsert ?? true);
@@ -849,10 +1032,20 @@ function digoCmsBridgePlugin(config: {
           return;
         }
 
+        // ------------------------------------------------------------------
         if (action === 'invokeFunction') {
           const functionName = String(body.functionName ?? '');
+          if (!checkFunctionAllowed(functionName, actor)) {
+            sendJson(res, 403, {
+              error: `FORBIDDEN: Your role/department cannot invoke function "${functionName}".`,
+            });
+            return;
+          }
+
           const fnBody = (body.body ?? {}) as Record<string, unknown>;
-          const { data, error } = await adminClient.functions.invoke(functionName, { body: fnBody });
+          const { data, error } = await adminClient.functions.invoke(functionName, {
+            body: fnBody,
+          });
           if (error) {
             sendJson(res, 400, { error: error.message });
             return;
@@ -864,14 +1057,15 @@ function digoCmsBridgePlugin(config: {
         sendJson(res, 400, { error: `Unknown action "${action}".` });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Bridge request failed';
-        const statusCode = msg.startsWith('UNAUTHORIZED') || msg.startsWith('DOMAIN_NOT_ALLOWED')
-          ? 401
-          : msg.startsWith('ACCOUNT_DEACTIVATED') ||
-              msg.startsWith('EMPLOYEE_NOT_REGISTERED') ||
-              msg.startsWith('FORBIDDEN') ||
-              msg.startsWith('PERMISSION_DENIED')
-            ? 403
-            : 500;
+        const statusCode =
+          msg.startsWith('UNAUTHORIZED') || msg.startsWith('DOMAIN_NOT_ALLOWED')
+            ? 401
+            : msg.startsWith('ACCOUNT_DEACTIVATED') ||
+                msg.startsWith('EMPLOYEE_NOT_REGISTERED') ||
+                msg.startsWith('FORBIDDEN') ||
+                msg.startsWith('PERMISSION_DENIED')
+              ? 403
+              : 500;
         sendJson(res, statusCode, { error: msg });
       }
     });
@@ -882,19 +1076,22 @@ function digoCmsBridgePlugin(config: {
     configureServer(server) {
       register(server.middlewares);
     },
-    configurePreviewServer(server) {
-      register(server.middlewares);
-    },
+    // NOT registered in configurePreviewServer — preview must not expose service role
   };
 }
 
-export default defineConfig(({ mode }) => {
+// ---------------------------------------------------------------------------
+// Vite config
+// ---------------------------------------------------------------------------
+
+export default defineConfig(({ mode, command }) => {
   const cmsDir = path.resolve(__dirname, '../Digo-CMS');
   const cmsEnv = fs.existsSync(cmsDir) ? loadEnv(mode, cmsDir, '') : {};
   const localEnv = loadEnv(mode, __dirname, '');
 
   const publicSupabaseUrl = localEnv.VITE_SUPABASE_URL || cmsEnv.VITE_SUPABASE_URL || '';
-  const publicSupabaseAnonKey = localEnv.VITE_SUPABASE_ANON_KEY || cmsEnv.VITE_SUPABASE_ANON_KEY || '';
+  const publicSupabaseAnonKey =
+    localEnv.VITE_SUPABASE_ANON_KEY || cmsEnv.VITE_SUPABASE_ANON_KEY || '';
   const serverServiceRoleKey =
     localEnv.SUPABASE_SERVICE_ROLE_KEY ||
     cmsEnv.VITE_SUPABASE_SERVICE_ROLE_KEY ||
@@ -902,20 +1099,33 @@ export default defineConfig(({ mode }) => {
     '';
 
   const allowedDomainEnv =
-    localEnv.VITE_ALLOWED_EMAIL_DOMAIN || cmsEnv.VITE_ALLOWED_EMAIL_DOMAIN || 'digosolution.com';
+    localEnv.VITE_ALLOWED_EMAIL_DOMAIN ||
+    cmsEnv.VITE_ALLOWED_EMAIL_DOMAIN ||
+    'digosolution.com';
   const allowedDomains = allowedDomainEnv
     .split(',')
-    .map((d) => d.trim().toLowerCase().replace(/^@+/, ''))
+    .map((d: string) => d.trim().toLowerCase().replace(/^@+/, ''))
     .filter(Boolean);
+
+  const googleClientId = localEnv.VITE_GOOGLE_CLIENT_ID || 'unconfigured';
+
+  // Quick-login is opt-in: only when VITE_DEV_QUICK_LOGIN === 'true'
+  const devQuickLoginEnabled = localEnv.VITE_DEV_QUICK_LOGIN === 'true';
+
+  const devPort = 5173;
 
   return {
     plugins: [
       react(),
-      localCrmDevSyncPlugin(),
+      localCrmDevSyncPlugin(devPort),
+      devLoginPlugin(devPort, devQuickLoginEnabled),
       digoCmsBridgePlugin({
         supabaseUrl: publicSupabaseUrl,
         serviceRoleKey: serverServiceRoleKey,
         allowedDomains,
+        googleClientId,
+        devQuickLoginEnabled,
+        devPort,
       }),
     ],
     define: {
@@ -926,17 +1136,22 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
+        '@dev-quick-login': path.resolve(
+          __dirname,
+          command === 'serve'
+            ? './src/dev-quick-login/index.tsx'
+            : './src/dev-quick-login/stub.tsx',
+        ),
       },
     },
     server: {
-      host: true,
-      port: 5173,
-      allowedHosts: ['.nip.io', '.sslip.io', '.npi.io', 'localhost', '127.0.0.1'],
+      host: 'localhost', // localhost only — no LAN/nip.io exposure
+      port: devPort,
+      // No allowedHosts wildcards for nip.io/sslip.io
     },
     preview: {
-      host: true,
+      host: 'localhost',
       port: 4173,
-      allowedHosts: ['.nip.io', '.sslip.io', '.npi.io', 'localhost', '127.0.0.1'],
     },
     build: {
       rollupOptions: {

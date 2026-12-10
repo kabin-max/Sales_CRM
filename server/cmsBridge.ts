@@ -1,0 +1,665 @@
+/**
+ * server/cmsBridge.ts
+ *
+ * Pure business-logic module for the /__digo_cms_bridge Vite middleware.
+ * Extracted so individual functions can be unit-tested without starting a
+ * dev server.  vite.config.ts imports and registers these.
+ *
+ * Security model (Phase 0):
+ *  - Identity: REQUIRED Authorization: Bearer <google access token>.
+ *    Verified via tokeninfo, checking aud/azp == VITE_GOOGLE_CLIENT_ID,
+ *    email_verified == true, not expired.
+ *    Actor email is ALWAYS taken from the verified token, never from request
+ *    headers.
+ *  - Dev quick-login users: accepted only via a short-lived HMAC-signed dev
+ *    session token from /__dev_login (when VITE_DEV_QUICK_LOGIN == 'true').
+ *  - select strings are validated against a plain column-list pattern.
+ *  - Employee writes are gated by a per-table department allowlist.
+ *  - Blog authorship stamped server-side; employees cannot change published status.
+ *  - Ticket self-takeover only for support department employees.
+ *  - Storage and function invocations use an explicit allowlist.
+ */
+
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { IncomingMessage } from 'node:http';
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+// ---------------------------------------------------------------------------
+// Shared types
+// ---------------------------------------------------------------------------
+
+export type OrgRole = 'admin' | 'team_lead' | 'employee';
+
+export interface CmsAssignmentOverlay {
+  assigned_to?: string | null;
+  assigned_name?: string | null;
+  assigned_email?: string | null;
+  assigned_admin_email?: string | null;
+  author_email?: string | null;
+  author_id?: string | null;
+}
+
+export interface DevDbRecord {
+  profiles?: Array<Record<string, unknown>>;
+  invitations?: Array<Record<string, unknown>>;
+  emailProvisioningRequests?: Array<Record<string, unknown>>;
+  departments?: Array<Record<string, unknown>>;
+  auditLogs?: Array<Record<string, unknown>>;
+  cmsAssignments?: Record<string, Record<string, CmsAssignmentOverlay>>;
+  [key: string]: unknown;
+}
+
+export interface BridgeActorContext {
+  id: string;
+  email: string;
+  fullName: string;
+  departmentCode: string;
+  orgRole: OrgRole;
+  status: string;
+}
+
+// ---------------------------------------------------------------------------
+// Token / session cache
+// ---------------------------------------------------------------------------
+
+interface CachedToken {
+  email: string;
+  expiresAt: number; // Date.now() milliseconds
+}
+
+const tokenCache = new Map<string, CachedToken>();
+
+/** Dev session tokens (HMAC-SHA256, 15 min TTL) */
+export interface DevSessionToken {
+  email: string;
+  issuedAt: number;
+  sig: string;
+}
+
+// Secret generated once per server start
+const DEV_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+const DEV_SESSION_TTL_MS = 15 * 60 * 1000;
+
+export function issueDevSessionToken(email: string): string {
+  const payload = { email, issuedAt: Date.now() };
+  const data = JSON.stringify(payload);
+  const sig = crypto
+    .createHmac('sha256', DEV_SESSION_SECRET)
+    .update(data)
+    .digest('hex');
+  return Buffer.from(JSON.stringify({ ...payload, sig })).toString('base64url');
+}
+
+export function verifyDevSessionToken(raw: string): string | null {
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(raw, 'base64url').toString('utf8')
+    ) as DevSessionToken;
+    if (!decoded.email || !decoded.issuedAt || !decoded.sig) return null;
+    if (Date.now() - decoded.issuedAt > DEV_SESSION_TTL_MS) return null;
+    const { sig, ...payload } = decoded;
+    const expected = crypto
+      .createHmac('sha256', DEV_SESSION_SECRET)
+      .update(JSON.stringify(payload))
+      .digest('hex');
+    // constant-time compare
+    const a = Buffer.from(sig, 'hex');
+    const b = Buffer.from(expected, 'hex');
+    if (a.length !== b.length) return null;
+    if (!crypto.timingSafeEqual(a, b)) return null;
+    return decoded.email;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+export const ALLOWED_CMS_TABLES = new Set([
+  'blogs',
+  'careers',
+  'career_applications',
+  'partners',
+  'reviews',
+  'partner_onboarding',
+  'partner_profiles',
+  'partner_contracts',
+  'partner_kyc',
+  'partner_billing',
+  'partner_announcements',
+  'support_tickets',
+  'support_ticket_messages',
+  'inquiries',
+  'consultations',
+  'product_queries',
+  'admin_settings',
+]);
+
+export const OVERLAY_ONLY_COLUMNS = [
+  'assigned_to',
+  'assigned_name',
+  'assigned_email',
+  'author_email',
+  'author_id',
+];
+
+/** Safe column-list pattern: letters, digits, underscores, commas, spaces, * */
+const SAFE_SELECT_RE = /^[a-z_*][a-z0-9_,\s*]*$/i;
+
+export function isSafeSelectString(select: unknown): boolean {
+  if (typeof select !== 'string') return false;
+  // Reject anything with parentheses (PostgREST embedding / functions)
+  if (select.includes('(') || select.includes(')')) return false;
+  return SAFE_SELECT_RE.test(select);
+}
+
+export function isDesignatedAdminLocal(email: string): boolean {
+  const norm = email.trim().toLowerCase();
+  const localPart = norm.split('@')[0];
+  return localPart === 'admin' || localPart === 'kabin';
+}
+
+export function normalizeDeptLocal(role?: unknown): string {
+  switch (String(role || '').trim().toLowerCase()) {
+    case 'admin':
+      return 'admin';
+    case 'marketing':
+      return 'marketing';
+    case 'hr':
+    case 'human resources':
+      return 'hr';
+    case 'accounts':
+    case 'finance':
+      return 'finance';
+    case 'ops':
+    case 'support':
+      return 'support';
+    case 'sales':
+    default:
+      return 'sales';
+  }
+}
+
+export function resolveOrgRoleLocal(prof: Record<string, unknown>): OrgRole {
+  const email = String(prof.email ?? '').trim().toLowerCase();
+  const dept = normalizeDeptLocal(prof.department_code ?? prof.role);
+  if (dept === 'admin' || isDesignatedAdminLocal(email)) return 'admin';
+  const raw = String(prof.org_role ?? '').trim().toLowerCase();
+  if (raw === 'admin' || raw === 'team_lead' || raw === 'employee') return raw;
+  return 'employee';
+}
+
+/** Validate that a storage path is safe (no '..' traversal, no leading '/'). */
+export function isSafeStoragePath(p: string): boolean {
+  if (!p || p.startsWith('/')) return false;
+  const parts = p.split('/');
+  return !parts.some((seg) => seg === '..' || seg === '.');
+}
+
+export function isMissingColumnError(
+  error: { code?: string; message?: string } | null | undefined,
+): boolean {
+  if (!error) return false;
+  const msg = String(error.message || '');
+  return (
+    error.code === '42703' || error.code === 'PGRST204' || msg.includes('Could not find the')
+  );
+}
+
+export function stripOverlayColumns(
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...payload };
+  for (const col of OVERLAY_ONLY_COLUMNS) delete next[col];
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Storage / function allowlists
+// ---------------------------------------------------------------------------
+
+interface StorageRule {
+  buckets: string[];
+  actions: Array<'upload' | 'signedUrl' | 'publicUrl'>;
+  departments?: string[]; // undefined = all roles including admin
+  orgRoles?: OrgRole[];
+}
+
+const STORAGE_ALLOWLIST: StorageRule[] = [
+  // Blog images: marketing employees/TL/admin
+  {
+    buckets: ['blog-images'],
+    actions: ['upload', 'signedUrl', 'publicUrl'],
+    departments: ['marketing', 'admin'],
+  },
+  // Partner documents: finance and sales TL/admin
+  {
+    buckets: ['partner-documents'],
+    actions: ['upload', 'signedUrl', 'publicUrl'],
+    departments: ['finance', 'sales', 'admin'],
+    orgRoles: ['team_lead', 'admin'],
+  },
+  // Support attachments: support dept
+  {
+    buckets: ['support-attachments'],
+    actions: ['signedUrl', 'publicUrl'],
+    departments: ['support', 'admin'],
+  },
+  // Employee documents: any active user (own files)
+  {
+    buckets: ['employee-documents'],
+    actions: ['upload', 'signedUrl', 'publicUrl'],
+  },
+  // Profile avatars
+  {
+    buckets: ['profile-avatars', 'avatars'],
+    actions: ['upload', 'signedUrl', 'publicUrl'],
+  },
+];
+
+interface FunctionRule {
+  functionName: string;
+  actions?: string[]; // action field inside the body, if relevant
+  orgRoles?: OrgRole[];
+  departments?: string[];
+}
+
+const FUNCTION_ALLOWLIST: FunctionRule[] = [
+  // approve-partner delete_partner: admin only
+  { functionName: 'approve-partner', orgRoles: ['admin'] },
+  // send-billing-email: finance TL or admin
+  {
+    functionName: 'send-billing-email',
+    departments: ['finance', 'admin'],
+    orgRoles: ['team_lead', 'admin'],
+  },
+  // provision-employee-email: admin only
+  { functionName: 'provision-employee-email', orgRoles: ['admin'] },
+];
+
+export function checkStorageAllowed(
+  action: 'upload' | 'signedUrl' | 'publicUrl',
+  bucket: string,
+  actor: BridgeActorContext,
+): boolean {
+  if (actor.orgRole === 'admin') return true;
+  for (const rule of STORAGE_ALLOWLIST) {
+    if (!rule.buckets.includes(bucket)) continue;
+    if (!rule.actions.includes(action)) continue;
+    if (rule.departments && !rule.departments.includes(actor.departmentCode)) continue;
+    if (rule.orgRoles && !rule.orgRoles.includes(actor.orgRole)) continue;
+    return true;
+  }
+  return false;
+}
+
+export function checkFunctionAllowed(functionName: string, actor: BridgeActorContext): boolean {
+  if (actor.orgRole === 'admin') return true;
+  for (const rule of FUNCTION_ALLOWLIST) {
+    if (rule.functionName !== functionName) continue;
+    if (rule.departments && !rule.departments.includes(actor.departmentCode)) continue;
+    if (rule.orgRoles && !rule.orgRoles.includes(actor.orgRole)) continue;
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Row-level filtering
+// ---------------------------------------------------------------------------
+
+export function isRowAssignedToActor(
+  row: Record<string, unknown>,
+  actor: BridgeActorContext,
+): boolean {
+  const assignedTo = String(row.assigned_to ?? '').trim();
+  const assignedEmail = String(row.assigned_email ?? '').trim().toLowerCase();
+  const assignedAdminEmail = String(row.assigned_admin_email ?? '').trim().toLowerCase();
+  return (
+    (Boolean(assignedTo) && assignedTo === actor.id) ||
+    (Boolean(assignedEmail) && assignedEmail === actor.email) ||
+    (Boolean(assignedAdminEmail) && assignedAdminEmail === actor.email)
+  );
+}
+
+export function applyOverlayToRows(
+  table: string,
+  rows: Array<Record<string, unknown>>,
+  assignments?: Record<string, Record<string, CmsAssignmentOverlay>>,
+): Array<Record<string, unknown>> {
+  const tableMap = assignments?.[table];
+  if (!tableMap) return rows;
+  return rows.map((row) => {
+    const id = String(row.id ?? '');
+    const overlay = tableMap[id];
+    return overlay ? { ...row, ...overlay } : row;
+  });
+}
+
+export function filterRowsForActor(
+  table: string,
+  rows: Array<Record<string, unknown>>,
+  actor: BridgeActorContext,
+  assignedTicketIds?: Set<string>,
+): Array<Record<string, unknown>> {
+  if (actor.orgRole === 'admin') return rows;
+
+  if (actor.orgRole === 'team_lead') {
+    switch (table) {
+      case 'blogs':
+      case 'partners':
+      case 'reviews':
+        return actor.departmentCode === 'marketing' ? rows : [];
+      case 'careers':
+        return actor.departmentCode === 'marketing' || actor.departmentCode === 'hr'
+          ? rows
+          : [];
+      case 'career_applications':
+        return actor.departmentCode === 'hr' ? rows : [];
+      case 'partner_onboarding':
+      case 'partner_profiles':
+      case 'partner_contracts':
+      case 'partner_kyc':
+      case 'partner_announcements':
+        return actor.departmentCode === 'sales' ||
+          actor.departmentCode === 'finance' ||
+          actor.departmentCode === 'support'
+          ? rows
+          : [];
+      case 'partner_billing':
+      case 'admin_settings':
+        return actor.departmentCode === 'finance' || actor.departmentCode === 'sales'
+          ? rows
+          : [];
+      case 'support_tickets':
+      case 'support_ticket_messages':
+      case 'consultations':
+      case 'product_queries':
+        return actor.departmentCode === 'support' ? rows : [];
+      case 'inquiries':
+        return actor.departmentCode === 'support' || actor.departmentCode === 'sales'
+          ? rows
+          : [];
+      default:
+        return rows;
+    }
+  }
+
+  // Strictly scoped Employee access
+  switch (table) {
+    case 'blogs':
+      if (actor.departmentCode !== 'marketing') return [];
+      return rows.filter((row) => {
+        const authorId = String(row.author_id ?? '').trim();
+        const authorEmail = String(row.author_email ?? '').trim().toLowerCase();
+        // author_name matching removed (B10/M14)
+        return (
+          (Boolean(authorId) && authorId === actor.id) ||
+          (Boolean(authorEmail) && authorEmail === actor.email)
+        );
+      });
+    case 'careers':
+      return actor.departmentCode === 'marketing' || actor.departmentCode === 'hr'
+        ? rows
+        : [];
+    case 'partners':
+    case 'reviews':
+      return actor.departmentCode === 'marketing' ? rows : [];
+    case 'career_applications':
+      if (actor.departmentCode !== 'hr') return [];
+      return rows.filter((row) => isRowAssignedToActor(row, actor));
+    case 'support_tickets':
+      if (actor.departmentCode !== 'support') return [];
+      return rows.filter((row) => isRowAssignedToActor(row, actor));
+    case 'support_ticket_messages':
+      if (actor.departmentCode !== 'support') return [];
+      return rows.filter(
+        (row) => assignedTicketIds?.has(String(row.ticket_id ?? '')) ?? false,
+      );
+    case 'inquiries':
+      if (actor.departmentCode !== 'support' && actor.departmentCode !== 'sales') return [];
+      return rows.filter((row) => isRowAssignedToActor(row, actor));
+    case 'consultations':
+    case 'product_queries':
+      if (actor.departmentCode !== 'support') return [];
+      return rows.filter((row) => isRowAssignedToActor(row, actor));
+    case 'partner_profiles':
+    case 'partner_billing':
+    case 'partner_contracts':
+    case 'partner_kyc':
+    case 'partner_onboarding':
+    case 'partner_announcements':
+    case 'admin_settings':
+      return actor.departmentCode === 'finance' ? rows : [];
+    default:
+      return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Employee department write allowlist (Phase 0 fix for B3)
+// ---------------------------------------------------------------------------
+
+/** Returns true if an employee in actor.departmentCode may write to table. */
+export function employeeCanWriteTable(
+  table: string,
+  actor: BridgeActorContext,
+): boolean {
+  const dept = actor.departmentCode;
+  switch (table) {
+    case 'blogs':
+    case 'careers':
+    case 'partners':
+    case 'reviews':
+      return dept === 'marketing';
+    case 'career_applications':
+      return dept === 'hr';
+    case 'support_tickets':
+    case 'support_ticket_messages':
+    case 'consultations':
+    case 'product_queries':
+      return dept === 'support';
+    case 'inquiries':
+      return dept === 'support' || dept === 'sales';
+    case 'partner_onboarding':
+    case 'partner_profiles':
+    case 'partner_contracts':
+    case 'partner_kyc':
+    case 'partner_announcements':
+      return dept === 'sales' || dept === 'finance';
+    case 'partner_billing':
+    case 'admin_settings':
+      return dept === 'finance';
+    default:
+      return false;
+  }
+}
+
+/** For update/upsert, fetch the current row and verify the employee may touch it. */
+export async function verifyEmployeeOwnsRow(
+  adminClient: SupabaseClient,
+  table: string,
+  match: Record<string, unknown>,
+  actor: BridgeActorContext,
+  assignments: Record<string, Record<string, CmsAssignmentOverlay>> | undefined,
+): Promise<boolean> {
+  if (!match.id) return false;
+  const { data } = await adminClient
+    .from(table)
+    .select('*')
+    .eq('id', match.id as string)
+    .limit(1)
+    .single();
+  if (!data) return false;
+
+  const row = data as Record<string, unknown>;
+  const id = String(match.id);
+  const overlay = assignments?.[table]?.[id];
+  const hydrated: Record<string, unknown> = overlay ? { ...row, ...overlay } : row;
+
+  // Check standard assignment fields
+  if (isRowAssignedToActor(hydrated, actor)) return true;
+
+  // For blogs: author_id or author_email match
+  if (table === 'blogs') {
+    const authorId = String(hydrated.author_id ?? '').trim();
+    const authorEmail = String(hydrated.author_email ?? '').trim().toLowerCase();
+    return (
+      (Boolean(authorId) && authorId === actor.id) ||
+      (Boolean(authorEmail) && authorEmail === actor.email)
+    );
+  }
+
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Token verification
+// ---------------------------------------------------------------------------
+
+export async function verifyGoogleTokenInfo(
+  token: string,
+  googleClientId: string,
+): Promise<{ email: string; expiresAt: number } | null> {
+  const cached = tokenCache.get(token);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached;
+  }
+
+  try {
+    const resp = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`,
+    );
+    if (!resp.ok) return null;
+    const info = (await resp.json()) as {
+      email?: string;
+      email_verified?: string | boolean;
+      aud?: string;
+      azp?: string;
+      exp?: string;
+      error?: string;
+    };
+    if (info.error) return null;
+    if (!info.email) return null;
+    if (String(info.email_verified).toLowerCase() !== 'true' && info.email_verified !== true)
+      return null;
+
+    // audience / authorised party check
+    if (googleClientId) {
+      const aud = info.aud ?? '';
+      const azp = info.azp ?? '';
+      if (aud !== googleClientId && azp !== googleClientId) {
+        // If no client id configured we can't check — skip to allow dev
+        if (googleClientId !== 'unconfigured') return null;
+      }
+    }
+
+    const expiresAt = info.exp
+      ? Number(info.exp) * 1000
+      : Date.now() + 50 * 60 * 1000;
+    const result = { email: info.email.trim().toLowerCase(), expiresAt };
+    tokenCache.set(token, result);
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Actor resolution (Phase 0: identity from token only)
+// ---------------------------------------------------------------------------
+
+export async function resolveActor(
+  authHeader: string,
+  devTokenHeader: string,
+  allowedDomains: string[],
+  devQuickLoginEnabled: boolean,
+  googleClientId: string,
+  readDevDb: () => DevDbRecord,
+): Promise<BridgeActorContext> {
+  let email: string | null = null;
+
+  // 1. Try Google Bearer token
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      const info = await verifyGoogleTokenInfo(token, googleClientId);
+      if (!info) {
+        throw new Error('UNAUTHORIZED: Invalid, expired, or wrong-audience Google token.');
+      }
+      email = info.email;
+    }
+  }
+
+  // 2. Try dev session token (only when quick-login is enabled)
+  if (!email && devTokenHeader && devQuickLoginEnabled) {
+    const devEmail = verifyDevSessionToken(devTokenHeader);
+    if (devEmail) {
+      email = devEmail;
+    }
+  }
+
+  if (!email) {
+    throw new Error('UNAUTHORIZED: Authorization: Bearer <google_token> is required.');
+  }
+
+  // Domain check
+  const domain = email.split('@')[1] ?? '';
+  if (allowedDomains.length > 0 && !allowedDomains.includes(domain)) {
+    throw new Error(`DOMAIN_NOT_ALLOWED: Access denied for @${domain}.`);
+  }
+
+  const db = readDevDb();
+  const storedProfile = (db.profiles ?? []).find(
+    (p) => String(p.email ?? '').trim().toLowerCase() === email,
+  );
+
+  if (storedProfile) {
+    const status = String(storedProfile.status ?? 'active');
+    if (status !== 'active') {
+      throw new Error('ACCOUNT_DEACTIVATED: Your CRM account is deactivated.');
+    }
+    return {
+      id: String(storedProfile.id ?? email),
+      email: email!,
+      fullName: String(storedProfile.full_name ?? email!.split('@')[0]),
+      departmentCode: normalizeDeptLocal(storedProfile.department_code ?? storedProfile.role),
+      orgRole: resolveOrgRoleLocal(storedProfile),
+      status,
+    };
+  }
+
+  if (isDesignatedAdminLocal(email!)) {
+    return {
+      id: email!,
+      email: email!,
+      fullName: email!.split('@')[0],
+      departmentCode: 'admin',
+      orgRole: 'admin',
+      status: 'active',
+    };
+  }
+
+  throw new Error(
+    'EMPLOYEE_NOT_REGISTERED: Access denied. Employee email is not registered in /admin/team.',
+  );
+}
+
+// ---------------------------------------------------------------------------
+// GET /__local_crm_db — strip dev_test_password_hash before sending
+// ---------------------------------------------------------------------------
+
+export function sanitizeDbStateForClient(state: DevDbRecord): DevDbRecord {
+  const profiles = Array.isArray(state.profiles)
+    ? state.profiles.map((p) => {
+        const { dev_test_password_hash, ...rest } = p as Record<string, unknown>;
+        void dev_test_password_hash; // explicitly dropped
+        return rest;
+      })
+    : state.profiles;
+  return { ...state, profiles };
+}

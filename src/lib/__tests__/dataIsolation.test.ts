@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+﻿import { beforeEach, describe, expect, it } from 'vitest';
 import { crmStore } from '@/lib/crmStore';
 import { TEST_USERS, seedCrmTestState } from './testFixtures';
 import { getVisibleNavItems, resolvePermissions } from '@/lib/rbac';
@@ -23,12 +23,16 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
     expect(adminPaths).toContain('/admin/team');
     expect(adminPaths).toContain('/admin/permissions');
     expect(adminPaths).toContain('/admin/audit-security');
-    expect(adminPaths).toContain('/dashboard');
-    expect(adminPaths).toContain('/marketing');
-    expect(adminPaths).toContain('/hr');
-    expect(adminPaths).toContain('/finance');
-    expect(adminPaths).toContain('/support');
-    expect(adminPaths).not.toContain('/leads');
+    expect(adminPaths).toContain('/admin/sales/dashboard');
+    expect(adminPaths).toContain('/admin/marketing/dashboard');
+    expect(adminPaths).toContain('/admin/hr/dashboard');
+    expect(adminPaths).toContain('/admin/finance/dashboard');
+    expect(adminPaths).toContain('/admin/support/dashboard');
+    expect(adminPaths).toContain('/admin/operations/dashboard');
+    expect(adminPaths).toContain('/admin/workspace/dashboard');
+    expect(adminPaths).not.toContain('/dashboard');
+    expect(adminPaths).not.toContain('/marketing');
+    expect(adminPaths).not.toContain('/leads/pipeline');
     expect(adminPaths).not.toContain('/marketing/blogs');
     expect(adminPaths).not.toContain('/hr/leave');
     expect(adminPaths).not.toContain('/finance/aws-cleaner');
@@ -38,7 +42,7 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
       resolvePermissions({ role: 'sales', status: 'active' }),
     ).map((i) => i.path);
     expect(salesPaths).toContain('/dashboard');
-    expect(salesPaths).toContain('/leads');
+    expect(salesPaths).toContain('/leads/pipeline');
     expect(salesPaths).toContain('/me/leave');
     expect(salesPaths).not.toContain('/admin');
     expect(salesPaths).not.toContain('/admin/team');
@@ -56,7 +60,7 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
     expect(mktPaths).not.toContain('/me/profile');
     expect(mktPaths).not.toContain('/profile');
     expect(mktPaths).not.toContain('/dashboard');
-    expect(mktPaths).not.toContain('/leads');
+    expect(mktPaths).not.toContain('/leads/pipeline');
     expect(mktPaths).not.toContain('/admin');
 
     const hrPaths = getVisibleNavItems(
@@ -75,7 +79,7 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
     ).map((i) => i.path);
     expect(finPaths).toContain('/finance');
     expect(finPaths).toContain('/handoff');
-    expect(finPaths).not.toContain('/leads');
+    expect(finPaths).not.toContain('/leads/pipeline');
     expect(finPaths).not.toContain('/admin');
 
     const supPaths = getVisibleNavItems(

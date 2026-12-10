@@ -3,6 +3,7 @@ export {
   DEFAULT_DEPARTMENT_PERMISSIONS,
   DEPARTMENTS,
   PERMISSIONS,
+  canViewDepartmentRecords,
   departmentDisplayName,
   departmentHomePath,
   hasPermission,
@@ -18,6 +19,11 @@ export {
   EMPLOYEE_RESTRICTED_PERMISSIONS,
   type PermissionCode,
 } from './permissions';
+export {
+  assertActorHasPermission,
+  assertActorInDepartment,
+  type ActorPermissionContext,
+} from './actorGuard';
 export { NAV_ITEMS, getVisibleNavItems, type NavItem, type NavSection } from './navConfig';
 export { RequirePermission } from './RequirePermission';
 export {

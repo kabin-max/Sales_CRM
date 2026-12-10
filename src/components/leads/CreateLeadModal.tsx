@@ -8,6 +8,7 @@ import {
   LEAD_SOURCE_LABELS,
   LeadInterest,
   LEAD_INTERESTS,
+  Lead,
   UserRole,
   Profile,
 } from '../../types/crm';
@@ -15,7 +16,7 @@ import {
 interface CreateLeadModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (lead?: Lead) => void;
 }
 
 const COMMON_CITIES = ['Kathmandu', 'Lalitpur', 'Bhaktapur', 'Pokhara', 'Biratnagar', 'Butwal'];
@@ -168,7 +169,14 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
       showToast(`Added lead for ${companyName.trim()}`, 'success');
       window.dispatchEvent(new CustomEvent('crm-data-updated'));
-      onCreated();
+      const created = await crmStore.getLeads({ search: name.trim() });
+      const match = created.find(
+        (lead) =>
+          lead.name === name.trim() &&
+          lead.company_name === companyName.trim() &&
+          (lead.phone === phone.trim() || lead.email === email.trim())
+      );
+      onCreated(match);
       onClose();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to register lead';

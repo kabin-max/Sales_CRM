@@ -25,6 +25,7 @@ import {
   CaretRight,
   SidebarSimple,
   X,
+  EnvelopeSimple,
   type IconProps,
 } from '@phosphor-icons/react';
 import { useAuth } from '../../context/AuthContext';
@@ -59,6 +60,34 @@ const NAV_ICON_MAP: Record<string, IconComponent> = {
   'admin-employees': Users,
   'admin-permissions': LockKey,
   'admin-audit': FileText,
+  'admin-sales-dashboard': SquaresFour,
+  'admin-marketing-dashboard': Sparkle,
+  'admin-hr-dashboard': Users,
+  'admin-finance-dashboard': Receipt,
+  'admin-support-dashboard': Lifebuoy,
+  'admin-operations-dashboard': ClipboardText,
+  'admin-sales-leads': UserPlus,
+  'admin-sales-clients': Users,
+  'admin-sales-follow-ups': CheckSquare,
+  'admin-sales-deals': ChartBar,
+  'admin-sales-partners': Handshake,
+  'admin-sales-inquiries': ChatCircleText,
+  'admin-support-tickets': Lifebuoy,
+  'admin-support-inquiries': ChatCircleText,
+  'admin-support-consultations': CalendarCheck,
+  'admin-support-ops-handoffs': ClipboardText,
+  'admin-marketing-blogs': Article,
+  'admin-marketing-careers': Briefcase,
+  'admin-marketing-partner-listings': Handshake,
+  'admin-hr-applications': Briefcase,
+  'admin-hr-leave-requests': CalendarCheck,
+  'admin-hr-email-requests': EnvelopeSimple,
+  'admin-hr-employees': Users,
+  'admin-finance-billing': Receipt,
+  'admin-finance-accounts-handoffs': ClipboardText,
+  'admin-workspace-daily-logs': ChartBar,
+  'admin-workspace-leave': CalendarCheck,
+  'admin-workspace-requests': PaperPlaneTilt,
   'sales-dashboard': SquaresFour,
   'sales-leads': UserPlus,
   'sales-clients': Users,
@@ -109,11 +138,20 @@ const SECTION_ORDER: readonly NavSection[] = [
 ];
 
 function inferSectionFromPath(pathname: string): NavSection {
+  if (pathname.startsWith('/admin/sales')) return 'sales';
+  if (pathname.startsWith('/admin/marketing')) return 'marketing';
+  if (pathname.startsWith('/admin/hr')) return 'hr';
+  if (pathname.startsWith('/admin/finance')) return 'finance';
+  if (pathname.startsWith('/admin/support') || pathname.startsWith('/admin/operations')) {
+    return 'support';
+  }
+  if (pathname.startsWith('/admin/workspace')) return 'common';
   if (pathname.startsWith('/admin')) return 'admin';
   if (
     pathname.startsWith('/dashboard') ||
     pathname.startsWith('/leads') ||
     pathname.startsWith('/clients') ||
+    pathname.startsWith('/follow-ups') ||
     pathname.startsWith('/tasks') ||
     pathname.startsWith('/daily-progress') ||
     pathname.startsWith('/sales') ||
@@ -149,7 +187,12 @@ function inferSectionFromPath(pathname: string): NavSection {
   ) {
     return 'support';
   }
-  if (pathname.startsWith('/me/') || pathname === '/profile' || pathname.startsWith('/team')) {
+  if (
+    pathname === '/overview' ||
+    pathname.startsWith('/me/') ||
+    pathname === '/profile' ||
+    pathname.startsWith('/team')
+  ) {
     return 'common';
   }
   return 'admin';
@@ -162,6 +205,7 @@ function isCollapsedAdminRootActive(itemPath: string, pathname: string): boolean
       pathname.startsWith('/dashboard') ||
       pathname.startsWith('/leads') ||
       pathname.startsWith('/clients') ||
+      pathname.startsWith('/follow-ups') ||
       pathname.startsWith('/tasks') ||
       pathname.startsWith('/daily-progress') ||
       pathname.startsWith('/sales')
@@ -327,11 +371,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <aside
         aria-label="Primary navigation"
         className={`fixed left-0 top-0 z-50 md:z-30 flex h-dvh flex-col border-r border-slate-200 bg-white py-3 text-slate-600 transition-[width,transform] duration-200 ease-out ${
-          mobileOpen ? 'translate-x-0 w-64 px-3.5 shadow-xl' : '-translate-x-full md:translate-x-0'
+          mobileOpen ? 'translate-x-0 w-56 px-3 shadow-xl' : '-translate-x-full md:translate-x-0'
         } ${
           !mobileOpen
             ? isExpanded
-              ? 'md:w-64 md:px-3.5'
+              ? 'md:w-56 md:px-2.5'
               : 'md:w-[72px] md:px-2.5'
             : ''
         }`}

@@ -419,12 +419,12 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
 
       expect(conversion.client.contact_name).toBe(targetLead.name);
       expect(conversion.client.company_name).toBe(targetLead.company_name);
-      expect(conversion.deal.title).toBe(`${targetLead.company_name} - AWS Cloud Resale`);
-      expect(conversion.deal.deal_value_npr).toBe(450000);
-      expect(conversion.deal.stage).toBe('contacted');
+      expect(conversion.deal?.title).toBe(`${targetLead.company_name} - AWS Cloud Resale`);
+      expect(conversion.deal?.deal_value_npr).toBe(450000);
+      expect(conversion.deal?.stage).toBe('contacted');
       expect(conversion.lead.status).toBe('converted');
       expect(conversion.lead.converted_client_id).toBe(conversion.client.id);
-      expect(conversion.lead.converted_deal_id).toBe(conversion.deal.id);
+      expect(conversion.lead.converted_deal_id).toBe(conversion.deal?.id);
     });
   });
 

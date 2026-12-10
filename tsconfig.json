@@ -17,7 +17,8 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@dev-quick-login": ["./src/dev-quick-login/index.tsx"]
     }
   },
   "include": ["src"]

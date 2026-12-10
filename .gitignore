@@ -3,21 +3,24 @@ node_modules/
 .pnp/
 .pnp.js
 
-ACCESS_AND_FEATURE_MATRIX.md
-
-# Production & Build Outputs
+# Production & build output
 dist/
 dist-ssr/
 build/
-*.local
+*.tsbuildinfo
+.vite/
+.turbo/
+.eslintcache
 
-# Environment & Secrets
+# Environment & secrets (keep .env.example for setup docs)
 .env
 .env.*
 !.env.example
 *.pem
+*.key
+*.p12
 
-# Logs & Debugging
+# Logs & debugging
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -25,35 +28,41 @@ pnpm-debug.log*
 lerna-debug.log*
 *.log
 
-# Testing & Coverage
+# Testing & coverage
 coverage/
 *.lcov
 .nyc_output/
 
-# Editor & OS Artifacts
+# Editor & OS artifacts
 .DS_Store
 Thumbs.db
 ehthumbs.db
 .idea/
-.vscode/*
-!.vscode/extensions.json
-!.vscode/settings.json
+.vscode/
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
 
-# Temporary, Caches & Build Info
-*.tsbuildinfo
-.eslintcache
-.vite/
-.turbo/
-
-# Local Design Plans & Working Documents
+# Local app state & design scratch
+.local-crm-db.json
+*.local
 design-plans/
-DESIGN.md
-IMPLEMENTATION_PLAN.md
 assest/
 .assest
-.local-crm-db.json
+
+# Local documentation, plans & AI working notes (not product code)
+docs/
+/ANALYSIS.md
+/CHANGES.md
+/REVIEW.md
+/PLAN.md
+/PLAN.*.bak.md
+/IMPLEMENTATION_PLAN.md
+/ACCESS_AND_FEATURE_MATRIX.md
+/DESIGN.md
+.claude/
+.cursor/
+.windsurf/
+.aider*

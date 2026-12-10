@@ -6,12 +6,15 @@ import type {
   DailyProgressLog,
   Deal,
   DealStageHistory,
+  DepartmentTarget,
   EmailProvisioningRequest,
   EmployeeContract,
   EmployeeDocument,
   EmployeeTarget,
   HandoffTask,
   Lead,
+  LeadActivity,
+  LeadNote,
   LeaveBalance,
   LeaveRequest,
   LeaveType,
@@ -39,6 +42,7 @@ export interface CrmDatabaseState {
   activities: Activity[];
   dailyLogs: DailyProgressLog[];
   targets: SalesTarget[];
+  departmentTargets: DepartmentTarget[];
   transfers: OwnershipTransfer[];
   auditLogs: AuditLog[];
   products: ProductItem[];
@@ -47,6 +51,8 @@ export interface CrmDatabaseState {
   quotationItems: QuotationItem[];
   quoteEvents: QuoteEvent[];
   leads: Lead[];
+  leadNotes: LeadNote[];
+  leadActivities: LeadActivity[];
   handoffTasks: HandoffTask[];
   employeeDocuments: EmployeeDocument[];
   employeeContracts: EmployeeContract[];
@@ -134,6 +140,7 @@ export function createEmptyDatabaseState(): CrmDatabaseState {
     activities: [],
     dailyLogs: [],
     targets: [],
+    departmentTargets: [],
     transfers: [],
     auditLogs: [],
     products: [],
@@ -142,6 +149,8 @@ export function createEmptyDatabaseState(): CrmDatabaseState {
     quotationItems: [],
     quoteEvents: [],
     leads: [],
+    leadNotes: [],
+    leadActivities: [],
     handoffTasks: [],
     employeeDocuments: [],
     employeeContracts: [],

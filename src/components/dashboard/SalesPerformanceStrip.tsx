@@ -3,6 +3,7 @@ import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { CurrencyCode, SalesPersonPerformance, UserStatus } from '../../types/crm';
 import { formatCurrency } from '../../lib/formatters';
+import { canViewDepartmentRecords } from '../../lib/rbac';
 
 interface SalesPerformanceStripProps {
   compact?: boolean;
@@ -11,6 +12,7 @@ interface SalesPerformanceStripProps {
 export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ compact = false }) => {
   const { user, profile } = useAuth();
   const isAdmin = profile?.role === 'admin';
+  const isSalesTeamLead = canViewDepartmentRecords(profile, 'sales') && !isAdmin;
   const [salesPeople, setSalesPeople] = useState<SalesPersonPerformance[]>([]);
 
   const loadSummary = async () => {
@@ -38,7 +40,11 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
     <div className="crm-card overflow-hidden">
       <div className="crm-section-header">
         <h3 className="crm-section-title">
-          {isAdmin ? 'Monthly Targets & Simulated Earnings' : 'My Monthly Targets'}
+          {isAdmin
+            ? 'Monthly Targets & Simulated Earnings'
+            : isSalesTeamLead
+              ? 'Team Monthly Targets'
+              : 'My Monthly Targets'}
         </h3>
       </div>
 

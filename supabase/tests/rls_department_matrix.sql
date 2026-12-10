@@ -100,7 +100,9 @@ BEGIN
 
   SELECT id INTO v_annual_id FROM public.leave_types WHERE code = 'annual';
   INSERT INTO public.leave_balances (user_id, leave_type_id, year, allotted_days, used_days)
-  VALUES (v_sales1_id, v_annual_id, 2026, 18, 0);
+  VALUES
+    (v_sales1_id, v_annual_id, 2026, 18, 0),
+    (v_sales2_id, v_annual_id, 2026, 18, 0);
 
   -- -------------------------------------------------------------------------
   -- 2. Switch to authenticated role & test every department boundary
@@ -207,6 +209,38 @@ BEGIN
   UPDATE public.leave_requests SET status = 'approved' WHERE id = v_leave1_id;
   IF (SELECT used_days FROM public.leave_balances WHERE user_id = v_sales1_id AND leave_type_id = v_annual_id) <> 3 THEN
     RAISE EXCEPTION 'FAIL [hr]: leave balance was not deducted on approval';
+  END IF;
+  -- [SALES TEAM LEAD] May VIEW department leave but must never approve it.
+  -- (Requirement: Team Lead has view + optional comment; only HR approves.)
+  PERFORM set_config('request.jwt.claim.sub', v_admin_id::text, true);
+  INSERT INTO public.leave_requests (user_id, leave_type_id, start_date, end_date, reason)
+  VALUES (v_sales2_id, v_annual_id, '2026-12-10', '2026-12-10', 'Personal work')
+  RETURNING id INTO v_leave1_id;
+  UPDATE public.profiles SET org_role = 'team_lead' WHERE id = v_sales1_id;
+
+  PERFORM set_config('request.jwt.claim.sub', v_sales1_id::text, true);
+  SELECT count(*) INTO v_count FROM public.leave_requests WHERE user_id = v_sales2_id;
+  IF v_count < 1 THEN
+    RAISE EXCEPTION 'FAIL [sales team lead]: could not view department leave request';
+  END IF;
+  v_denied := false;
+  BEGIN
+    UPDATE public.leave_requests SET status = 'approved' WHERE id = v_leave1_id;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+    IF v_count = 0 THEN v_denied := true; END IF;
+  EXCEPTION WHEN OTHERS THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN
+    RAISE EXCEPTION 'FAIL [sales team lead]: approved leave (only HR may approve)';
+  END IF;
+
+  -- HR approves the same request successfully and balance is deducted once.
+  PERFORM set_config('request.jwt.claim.sub', v_hr_id::text, true);
+  UPDATE public.leave_requests SET status = 'approved' WHERE id = v_leave1_id;
+  IF (SELECT used_days FROM public.leave_balances
+      WHERE user_id = v_sales2_id AND leave_type_id = v_annual_id) <> 1 THEN
+    RAISE EXCEPTION 'FAIL [hr]: Sales 2 leave balance was not deducted exactly once';
   END IF;
 
   -- [ADMIN] Positive: full visibility + get_my_rbac_context()

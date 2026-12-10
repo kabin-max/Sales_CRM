@@ -12,6 +12,7 @@ import {
   Article,
   Lifebuoy,
   SignOut,
+  Flask,
 } from '@phosphor-icons/react';
 import { useAuth } from '../../context/AuthContext';
 import { cmsService } from '../../lib/cmsService';
@@ -19,6 +20,13 @@ import { supabase, isSupabaseConfigured, cmsRealtimeClient } from '../../lib/sup
 import { profileRoleBadgeLabel } from '../../lib/rbac';
 import { toBikramSambat, getKathmanduTodayBs } from '../../lib/nepalCalendar';
 import type { CmsNotificationItem } from '../../types/cms';
+import {
+  DevUserSwitcher,
+  isDevQuickLoginAvailable,
+} from '@dev-quick-login';
+
+const showDevUserSwitcher =
+  isDevQuickLoginAvailable && import.meta.env.VITE_DEV_QUICK_LOGIN === 'true';
 
 interface HeaderProps {
   onOpenCommandPalette: () => void;
@@ -31,10 +39,39 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/admin/team': 'Employees & Invites',
   '/admin/permissions': 'Roles & Permissions',
   '/admin/audit-security': 'Audit & Security',
+  '/admin/sales/dashboard': 'Sales Management Dashboard',
+  '/admin/sales/leads': 'All Sales Leads',
+  '/admin/sales/clients': 'All Sales Clients',
+  '/admin/sales/follow-ups': 'All Sales Follow-ups',
+  '/admin/sales/deals': 'All Sales Deals',
+  '/admin/sales/partners': 'Partners & Bills',
+  '/admin/sales/inquiries': 'Sales Inquiries',
+  '/admin/support/dashboard': 'Support Management Dashboard',
+  '/admin/support/tickets': 'All Support Tickets',
+  '/admin/support/inquiries': 'All Inquiries',
+  '/admin/support/consultations': 'Consultations & Product Queries',
+  '/admin/support/ops-handoffs': 'Operations Handoffs',
+  '/admin/marketing/dashboard': 'Marketing Management Dashboard',
+  '/admin/marketing/blogs': 'All Blogs',
+  '/admin/marketing/careers': 'All Careers',
+  '/admin/marketing/partner-listings': 'Partner Listings & Reviews',
+  '/admin/hr/dashboard': 'HR Management Dashboard',
+  '/admin/hr/applications': 'All Job Applications',
+  '/admin/hr/leave-requests': 'All Leave Requests',
+  '/admin/hr/email-requests': 'Email Provisioning Requests',
+  '/admin/hr/employees': 'All Employees',
+  '/admin/finance/dashboard': 'Finance Management Dashboard',
+  '/admin/finance/billing': 'All Partner Bills',
+  '/admin/finance/accounts-handoffs': 'Accounts Handoffs',
+  '/admin/workspace/dashboard': 'Workforce Management Dashboard',
+  '/admin/workspace/daily-logs': 'All Daily Logs',
+  '/admin/workspace/leave': 'All Leave Requests',
+  '/admin/workspace/requests': 'All Internal Requests',
   '/dashboard': 'Sales Dashboard',
-  '/leads': 'Leads',
+  '/leads/pipeline': 'Leads',
   '/clients': 'Clients',
   '/tasks': 'Follow-ups & Tasks',
+  '/follow-ups': 'Follow-ups & Tasks',
   '/handoff': 'Delivery & Billing',
   '/daily-progress': 'Daily Report',
   '/sales/partner-onboarding': 'Partner Onboarding',
@@ -107,6 +144,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
   const navigate = useNavigate();
   const { profile, signOut } = useAuth();
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showDevSwitcher, setShowDevSwitcher] = useState(false);
   const [showNotifMenu, setShowNotifMenu] = useState(false);
   const [notifications, setNotifications] = useState<CmsNotificationItem[]>([]);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
@@ -370,6 +408,24 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
                   <span>My Profile</span>
                 </Link>
 
+                {showDevUserSwitcher && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      setShowDevSwitcher(true);
+                    }}
+                    className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-50 transition-colors"
+                  >
+                    <Flask aria-hidden="true" weight="duotone" className="h-4 w-4 shrink-0" />
+                    <span>Switch test user</span>
+                    <span className="ml-auto rounded bg-indigo-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-indigo-700">
+                      Dev
+                    </span>
+                  </button>
+                )}
+
                 <div className="my-1 border-t border-slate-100" />
 
                 <button
@@ -390,6 +446,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
           </div>
         </div>
       </div>
+
+      {/* Dev-only test user switcher (no-op component in production builds) */}
+      <DevUserSwitcher
+        open={showDevUserSwitcher && showDevSwitcher}
+        onClose={() => setShowDevSwitcher(false)}
+        currentEmail={profile?.email}
+      />
     </header>
   );
 };

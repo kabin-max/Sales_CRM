@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, EnvelopeSimple, Plus } from '@phosphor-icons/react';
+import { ArrowClockwise, ArrowRight, ArrowUpRight, EnvelopeSimple, Plus } from '@phosphor-icons/react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { crmStore } from '../lib/crmStore';
@@ -12,6 +12,7 @@ import {
   EMPLOYEE_RESTRICTED_PERMISSIONS,
   PERMISSIONS,
   departmentDisplayName,
+  departmentHomePath,
   getEffectiveDepartmentPermissions,
   hasPermission,
   isAdminProfile,
@@ -31,6 +32,10 @@ import {
 import type { AdminOverviewSummaryInput } from '../lib/adminOverviewSummaryShared';
 import { resolveAdminOverviewVisibility, scopeAdminOverviewSummaryInput } from '../lib/adminOverview';
 import { formatCurrency, getKathmanduDateString } from '../lib/formatters';
+import {
+  ADMIN_DEPARTMENT_CONFIGS,
+  adminDashboardSlugForDepartment,
+} from '../lib/adminDepartments';
 import {
   CurrencyCode,
   type AuditLog,
@@ -94,6 +99,7 @@ interface WorkspaceLeaveItem {
   days: number;
   reason: string;
   status: string;
+  created?: string;
 }
 
 interface WorkspaceRequestItem {
@@ -145,13 +151,22 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
   const [emailRequests, setEmailRequests] = useState<EmailProvisioningRequest[]>([]);
   const [isRequestEmailOpen, setIsRequestEmailOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
+  const loadWorkspaceData = useCallback(
+    async (isCancelled: () => boolean = () => false) => {
       try {
         setLoading(true);
         if (view === 'admin-overview') {
+          setOverviewError(null);
+          const vis = resolveAdminOverviewVisibility(profile);
+          const viewerDept = resolveDepartmentCode(profile);
+          const needSales = vis.canViewOrgWide || viewerDept === 'sales';
+          const needMarketing = vis.canViewOrgWide || viewerDept === 'marketing';
+          const needHr = vis.canViewOrgWide || viewerDept === 'hr';
+          const needFinance = vis.canViewOrgWide || viewerDept === 'finance';
+          const needSupport = vis.canViewOrgWide || viewerDept === 'support';
+
           const [
             p,
             c,
@@ -174,24 +189,48 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             escalated,
           ] = await Promise.all([
             crmStore.getProfiles(),
-            crmStore.getClients(),
-            crmStore.getDeals(),
-            crmStore.getLeads().catch(() => []),
-            crmStore.getHandoffTasks(),
+            needSales ? crmStore.getClients().catch(() => []) : Promise.resolve([]),
+            needSales ? crmStore.getDeals().catch(() => []) : Promise.resolve([]),
+            needSales ? crmStore.getLeads().catch(() => []) : Promise.resolve([]),
+            needFinance || needSupport || needSales
+              ? crmStore.getHandoffTasks().catch(() => [])
+              : Promise.resolve([]),
             crmStore.getDailyProgressLogs().catch(() => []),
-            crmStore.getEmailProvisioningRequests().catch(() => []),
-            crmStore.getAuditLogs().catch(() => []),
-            cmsService.listBlogs(profile).catch(() => []),
-            cmsService.listCareers(profile).catch(() => []),
-            cmsService.listCareerApplications(undefined, profile).catch(() => []),
-            cmsService.listPartnerLogos(profile).catch(() => []),
-            cmsService.listPartnerReviews(profile).catch(() => []),
-            cmsService.listPartnerProfiles(profile).catch(() => []),
-            cmsService.listSupportTickets(profile).catch(() => []),
-            cmsService.listInquiries(profile).catch(() => []),
-            cmsService.listConsultations(profile).catch(() => []),
-            cmsService.listProductQueries(profile).catch(() => []),
-            cmsService.getEscalatedTicketCount().catch(() => 0),
+            needHr
+              ? crmStore.getEmailProvisioningRequests().catch(() => [])
+              : Promise.resolve([]),
+            vis.canViewOrgWide ? crmStore.getAuditLogs().catch(() => []) : Promise.resolve([]),
+            needMarketing ? cmsService.listBlogs(profile).catch(() => []) : Promise.resolve([]),
+            needMarketing || needHr
+              ? cmsService.listCareers(profile).catch(() => [])
+              : Promise.resolve([]),
+            needHr
+              ? cmsService.listCareerApplications(undefined, profile).catch(() => [])
+              : Promise.resolve([]),
+            needMarketing
+              ? cmsService.listPartnerLogos(profile).catch(() => [])
+              : Promise.resolve([]),
+            needMarketing
+              ? cmsService.listPartnerReviews(profile).catch(() => [])
+              : Promise.resolve([]),
+            needSales || needFinance
+              ? cmsService.listPartnerProfiles(profile).catch(() => [])
+              : Promise.resolve([]),
+            needSupport
+              ? cmsService.listSupportTickets(profile).catch(() => [])
+              : Promise.resolve([]),
+            needSales || needSupport
+              ? cmsService.listInquiries(profile).catch(() => [])
+              : Promise.resolve([]),
+            needSupport
+              ? cmsService.listConsultations(profile).catch(() => [])
+              : Promise.resolve([]),
+            needSupport
+              ? cmsService.listProductQueries(profile).catch(() => [])
+              : Promise.resolve([]),
+            needSupport
+              ? cmsService.getEscalatedTicketCount().catch(() => 0)
+              : Promise.resolve(0),
           ]);
 
           const profileMap = new Map(p.map((prof) => [prof.id, prof]));
@@ -215,6 +254,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             days: row.days,
             reason: row.reason,
             status: row.status,
+            created: row.createdAt,
           }));
 
           const requestsAll: WorkspaceRequestItem[] = requestRows.map((row) => ({
@@ -233,7 +273,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             created: row.created,
           }));
 
-          if (!active) return;
+          if (isCancelled()) return;
           setProfiles(p);
           setClients(c);
           setDeals(d);
@@ -261,20 +301,20 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             cmsService.listCareers(profile),
             cmsService.listPartnerLogos(profile),
           ]);
-          if (!active) return;
+          if (isCancelled()) return;
           setCmsBlogs(blogs);
           setCmsCareers(careers);
           setCmsPartners(partners);
         } else if (view === 'sales-partner-onboarding') {
           const partners = await cmsService.listPartnerLogos();
-          if (!active) return;
+          if (isCancelled()) return;
           setCmsPartners(partners);
         } else if (view === 'admin-permissions') {
           const [depts, perms] = await Promise.all([
             rbacService.listDepartments(),
             rbacService.listPermissions(),
           ]);
-          if (!active) return;
+          if (isCancelled()) return;
           setDepartments(depts);
           setPermissions(perms);
         } else if (view.startsWith('hr-')) {
@@ -299,8 +339,9 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             days: row.days,
             reason: row.reason,
             status: row.status,
+            created: row.createdAt,
           }));
-          if (!active) return;
+          if (isCancelled()) return;
           setProfiles(p);
           setCmsApplications(apps);
           setLeaveQueue(queue);
@@ -313,7 +354,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             view.startsWith('support-') ? cmsService.listConsultations() : Promise.resolve([]),
             view.startsWith('support-') ? cmsService.listProductQueries() : Promise.resolve([]),
           ]);
-          if (!active) return;
+          if (isCancelled()) return;
           setHandoffs(h);
           setCmsTickets(t);
           setCmsInquiries(inq);
@@ -333,8 +374,9 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             days: row.days,
             reason: row.reason,
             status: row.status,
+            created: row.createdAt,
           }));
-          if (!active) return;
+          if (isCancelled()) return;
           setMyLeaves(rows);
         } else if (view === 'me-requests') {
           const requestRows = await crmStore
@@ -350,18 +392,46 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             status: row.status,
             created: row.created,
           }));
-          if (!active) return;
+          if (isCancelled()) return;
           setMyRequests(rows);
         }
+      } catch (err: unknown) {
+        if (!isCancelled() && view === 'admin-overview') {
+          setOverviewError(
+            err instanceof Error ? err.message : 'Unable to load overview data.',
+          );
+        }
       } finally {
-        if (active) setLoading(false);
+        if (!isCancelled()) setLoading(false);
       }
+    },
+    [view, user?.id, profile, deptCode],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void loadWorkspaceData(() => !active);
+
+    if (view !== 'admin-overview') {
+      return () => {
+        active = false;
+      };
+    }
+
+    const refreshOverview = () => {
+      if (active) void loadWorkspaceData(() => !active);
     };
-    load();
+    window.addEventListener('crm-data-updated', refreshOverview);
+    window.addEventListener('cms-data-updated', refreshOverview);
+    window.addEventListener('storage', refreshOverview);
+
     return () => {
       active = false;
+      window.removeEventListener('crm-data-updated', refreshOverview);
+      window.removeEventListener('cms-data-updated', refreshOverview);
+      window.removeEventListener('storage', refreshOverview);
     };
-  }, [view, user?.id, profile, deptCode]);
+  }, [loadWorkspaceData, view]);
 
   // -------------------------------------------------------------------------
   // ADMIN OVERVIEW
@@ -392,9 +462,10 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
       productQueries: cmsProductQueries,
       emailRequests,
     };
-    const sectionMap = buildAdminOverviewSectionMap(
-      scopeAdminOverviewSummaryInput(summaryInput, profile),
-    );
+    const scopedSummaryInput = scopeAdminOverviewSummaryInput(summaryInput, profile);
+    const sectionMap = buildAdminOverviewSectionMap(scopedSummaryInput, {
+      viewerProfile: profile,
+    });
     const adminOverviewSections = adminOverviewVisibility.visibleSections.map(
       (sectionKey: AdminOverviewSectionKey) => ({
         ...sectionMap[sectionKey],
@@ -404,153 +475,178 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
 
     const operationalDeptCounts = DEPARTMENTS.filter((d) => d.code !== 'admin').map((d) => ({
       ...d,
+      adminDashboardPath: adminDashboardSlugForDepartment(d.code)
+        ? ADMIN_DEPARTMENT_CONFIGS[adminDashboardSlugForDepartment(d.code)].adminDashboardPath
+        : '/admin',
       count: profiles.filter(
         (p) => normalizeDepartmentCode(p.department_code ?? p.role) === d.code && p.status === 'active'
       ).length,
     }));
-      const wonValue = deals
+    const wonValue = deals
       .filter((d) => d.stage === 'won')
       .reduce((sum, d) => sum + (d.deal_value_npr || d.deal_value || 0), 0);
     const pendingHandoffs = handoffs.filter((h) => h.status !== 'completed').length;
 
+    const myHomePath = departmentHomePath(deptCode);
+    const myDeptName = departmentDisplayName(deptCode);
+    const viewerEmail = (profile?.email || '').trim().toLowerCase();
+    const viewerNameKey = (profile?.full_name || profile?.fullName || '').trim().toLowerCase();
+
+    const scopedPendingLeaves = scopedSummaryInput.leaves.filter(
+      (leave) => leave.status === 'pending',
+    ).length;
+    const scopedOpenRequests = scopedSummaryInput.requests.filter(
+      (req) => req.status === 'open' || req.status === 'pending',
+    ).length;
+
+    const ownQueueSummary = (() => {
+      if (deptCode === 'sales') {
+        const openLeads = scopedSummaryInput.leads.filter(
+          (l) => l.status !== 'converted' && l.status !== 'disqualified',
+        ).length;
+        return {
+          label: 'Open Leads',
+          value: openLeads,
+          subtext: `${scopedSummaryInput.clients.length} clients`,
+          to: '/leads/pipeline',
+        };
+      }
+      if (deptCode === 'marketing') {
+        const myBlogs = scopedSummaryInput.blogs.filter(
+          (b) =>
+            b.author_id === user?.id ||
+            (b.author_email || '').trim().toLowerCase() === viewerEmail ||
+            (b.author_name || '').trim().toLowerCase() === viewerNameKey,
+        );
+        return {
+          label: 'Authored Blogs',
+          value: myBlogs.length,
+          subtext: `${myBlogs.filter((b) => b.status === 'published').length} published`,
+          to: '/marketing/blogs',
+        };
+      }
+      if (deptCode === 'hr') {
+        return {
+          label: 'Assigned Applications',
+          value: scopedSummaryInput.applications.length,
+          subtext: 'Candidate queue',
+          to: '/hr/applications',
+        };
+      }
+      if (deptCode === 'finance') {
+        const accountsPending = scopedSummaryInput.handoffs.filter(
+          (h) => h.department === 'accounts' && h.status !== 'completed',
+        ).length;
+        return {
+          label: 'Open Billing Handoffs',
+          value: accountsPending,
+          subtext: 'Accounts queue',
+          to: '/handoff?tab=accounts',
+        };
+      }
+      const openTickets = scopedSummaryInput.tickets.filter(
+        (t) => t.status !== 'resolved' && t.status !== 'closed',
+      ).length;
+      return {
+        label: 'Assigned Tickets',
+        value: openTickets,
+        subtext: `${scopedSummaryInput.inquiries.length} inquiries`,
+        to: '/support/tickets',
+      };
+    })();
+
+    const teamQueueSummary = (() => {
+      if (deptCode === 'sales') {
+        return {
+          label: 'Active Pipeline Leads',
+          value: scopedSummaryInput.leads.filter((l) => l.status !== 'converted').length,
+          subtext: `${scopedSummaryInput.clients.length} team clients`,
+          to: '/leads/pipeline',
+        };
+      }
+      if (deptCode === 'marketing') {
+        const publishedBlogs = scopedSummaryInput.blogs.filter(
+          (b) => b.status === 'published',
+        ).length;
+        return {
+          label: 'Department Blogs',
+          value: scopedSummaryInput.blogs.length,
+          subtext: `${publishedBlogs} published`,
+          to: '/marketing/blogs',
+        };
+      }
+      if (deptCode === 'hr') {
+        return {
+          label: 'Applications Queue',
+          value: scopedSummaryInput.applications.length,
+          subtext: 'Recruitment pipeline',
+          to: '/hr/applications',
+        };
+      }
+      if (deptCode === 'finance') {
+        return {
+          label: 'Accounts Handoffs',
+          value: scopedSummaryInput.handoffs.filter((h) => h.department === 'accounts').length,
+          subtext: 'Billing queue',
+          to: '/handoff?tab=accounts',
+        };
+      }
+      return {
+        label: 'Team Tickets & Inquiries',
+        value: scopedSummaryInput.tickets.length,
+        subtext: `${scopedSummaryInput.inquiries.length} inquiries`,
+        to: '/support/tickets',
+      };
+    })();
+
     return (
       <div className="crm-page">
-        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="font-display text-lg font-bold text-slate-900">
-              {adminOverviewVisibility.title}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                {adminOverviewVisibility.title}
+              </h2>
+              <span
+                className={`crm-badge ${
+                  adminOverviewVisibility.orgRole === 'admin'
+                    ? 'crm-badge-blue'
+                    : adminOverviewVisibility.orgRole === 'team_lead'
+                      ? 'crm-badge-amber'
+                      : 'crm-badge-neutral'
+                }`}
+              >
+                {adminOverviewVisibility.orgRole === 'admin'
+                  ? 'Organization Scope'
+                  : adminOverviewVisibility.orgRole === 'team_lead'
+                    ? 'Team Lead Scope'
+                    : 'Employee Scope'}
+              </span>
+            </div>
             <p className="text-xs text-slate-500 mt-0.5">
               {adminOverviewVisibility.scopeDescription}
             </p>
           </div>
-          <span
-            className={`crm-badge ${
-              adminOverviewVisibility.orgRole === 'admin'
-                ? 'crm-badge-blue'
-                : adminOverviewVisibility.orgRole === 'team_lead'
-                  ? 'crm-badge-amber'
-                  : 'crm-badge-neutral'
-            }`}
-          >
-            {adminOverviewVisibility.orgRole === 'admin'
-              ? 'Organization Scope'
-              : adminOverviewVisibility.orgRole === 'team_lead'
-                ? 'Team Lead Scope'
-                : 'Employee Scope'}
-          </span>
-        </div>
 
-        {adminOverviewVisibility.canViewOrgWide && (
-          <>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <Link to="/admin/team" className="crm-kpi-card group">
-                <span className="crm-kpi-label">Active Employees</span>
-                <div className="mt-2 crm-kpi-value">
-                  {profiles.filter((p) => p.status === 'active').length}
-                </div>
-                <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                  <span>{operationalDeptCounts.length} departments</span>
-                  <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                    Team <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                  </span>
-                </div>
-              </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadWorkspaceData()}
+              disabled={loading}
+              className="crm-btn-secondary h-8"
+              title="Refresh overview"
+            >
+              <ArrowClockwise
+                aria-hidden="true"
+                weight="bold"
+                size={13}
+                className={loading ? 'animate-spin' : ''}
+              />
+              <span>Refresh</span>
+            </button>
 
-              <Link to="/clients" className="crm-kpi-card group">
-                <span className="crm-kpi-label">Clients</span>
-                <div className="mt-2 crm-kpi-value">{clients.length}</div>
-                <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                  <span>{deals.length} deals</span>
-                  <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                    Directory <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                  </span>
-                </div>
-              </Link>
-
-              <Link to="/dashboard" className="crm-kpi-card group">
-                <span className="crm-kpi-label">Won Sales</span>
-                <div className="mt-2 crm-kpi-value">
-                  {formatCurrency(wonValue, CurrencyCode.NPR)}
-                </div>
-                <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                  <span>Confirmed revenue</span>
-                  <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                    Sales <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                  </span>
-                </div>
-              </Link>
-
-              <Link to="/handoff" className="crm-kpi-card group">
-                <span className="crm-kpi-label">Open Handoffs</span>
-                <div className="mt-2 crm-kpi-value">{pendingHandoffs}</div>
-                <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                  <span>Delivery &amp; billing</span>
-                  <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                    Queue <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                  </span>
-                </div>
-              </Link>
-            </div>
-
-            <div className="crm-card overflow-hidden">
-              <div className="crm-section-header">
-                <div>
-                  <h2 className="crm-section-title">All-Department Progress Overview</h2>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Click any department card to open its dashboard.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Link to="/team" className="crm-btn-secondary h-8">
-                    <span>Team Controls</span>
-                  </Link>
-                  <Link to="/admin/team" className="crm-btn-primary h-8">
-                    <span>Manage Employees</span>
-                    <ArrowRight aria-hidden="true" weight="bold" size={12} />
-                  </Link>
-                </div>
-              </div>
-
-              {loading ? (
-                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-                  <div className="h-24 crm-skeleton" />
-                  <div className="h-24 crm-skeleton" />
-                  <div className="h-24 crm-skeleton" />
-                  <div className="h-24 crm-skeleton" />
-                  <div className="h-24 crm-skeleton" />
-                </div>
-              ) : (
-                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-                  {operationalDeptCounts.map((d) => (
-                    <Link key={d.code} to={d.homePath} className="crm-kpi-card group">
-                      <span className="crm-kpi-label">{d.name}</span>
-                      <div className="mt-2 crm-kpi-value">{d.count}</div>
-                      <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                        <span>{d.count === 1 ? 'Employee' : 'Employees'}</span>
-                        <ArrowUpRight
-                          aria-hidden="true"
-                          weight="bold"
-                          size={12}
-                          className="text-blue-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                        />
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
-        {/* Role-Scoped Grouped Summary (Admin = all six · Team Lead = own dept + workspace · Employee = workspace) */}
-        <AdminGroupedSummarySection
-          title={adminOverviewVisibility.title}
-          description={adminOverviewVisibility.scopeDescription}
-          sections={adminOverviewSections}
-          toolbar={
-            adminOverviewVisibility.canViewOrgWide ? (
-              <div className="flex items-center gap-2">
+            {adminOverviewVisibility.canViewOrgWide ? (
+              <>
                 <Link to="/team" className="crm-btn-secondary h-8">
                   <span>Team Controls</span>
                 </Link>
@@ -558,50 +654,303 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                   <span>Manage Employees</span>
                   <ArrowRight aria-hidden="true" weight="bold" size={12} />
                 </Link>
-              </div>
-            ) : undefined
-          }
-        />
-
-        {/* Admin-only audit trail */}
-        {adminOverviewVisibility.canViewOrgWide && (
-
-        <div className="crm-card overflow-hidden">
-          <div className="crm-section-header">
-            <h2 className="crm-section-title">Recent Activity</h2>
-            <Link to="/admin/audit-security" className="text-xs font-semibold text-blue-600 hover:underline">
-              View all
-            </Link>
+              </>
+            ) : adminOverviewVisibility.orgRole === 'team_lead' ? (
+              <>
+                <Link to="/team" className="crm-btn-secondary h-8">
+                  <span>My Team &amp; Targets</span>
+                </Link>
+                <Link to={myHomePath} className="crm-btn-primary h-8">
+                  <span>Open {myDeptName}</span>
+                  <ArrowRight aria-hidden="true" weight="bold" size={12} />
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link to="/profile" className="crm-btn-secondary h-8">
+                  <span>My Profile</span>
+                </Link>
+                <Link to={myHomePath} className="crm-btn-primary h-8">
+                  <span>Open {myDeptName}</span>
+                  <ArrowRight aria-hidden="true" weight="bold" size={12} />
+                </Link>
+              </>
+            )}
           </div>
-          {auditLogs.length === 0 ? (
-            <div className="p-6 text-center text-xs text-slate-500">No recent activity.</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="crm-table">
-                <thead>
-                  <tr>
-                    <th>Action</th>
-                    <th>Table</th>
-                    <th className="text-right">Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {auditLogs.map((log) => (
-                    <tr key={String(log.id)}>
-                      <td>
-                        <span className="crm-badge crm-badge-neutral">{log.action}</span>
-                      </td>
-                      <td className="font-mono text-[11px] text-slate-700">{log.table_name}</td>
-                      <td className="text-right font-mono text-[11px] tabular-nums text-slate-500">
-                        {new Date(log.created_at).toLocaleDateString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
         </div>
+
+        {overviewError && (
+          <div
+            role="alert"
+            className="crm-card border-rose-200 bg-rose-50/70 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-800"
+          >
+            <span>{overviewError}</span>
+            <button
+              type="button"
+              onClick={() => void loadWorkspaceData()}
+              className="crm-btn-secondary h-7 text-xs"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="h-24 crm-skeleton" />
+              <div className="h-24 crm-skeleton" />
+              <div className="h-24 crm-skeleton" />
+              <div className="h-24 crm-skeleton" />
+            </div>
+            <div className="h-56 crm-skeleton" />
+          </div>
+        ) : (
+          <>
+            {adminOverviewVisibility.canViewOrgWide ? (
+              <>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <Link to="/admin/team" className="crm-kpi-card group">
+                    <span className="crm-kpi-label">Active Employees</span>
+                    <div className="mt-2 crm-kpi-value">
+                      {profiles.filter((p) => p.status === 'active').length}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>{operationalDeptCounts.length} departments</span>
+                      <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                        Team <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                      </span>
+                    </div>
+                  </Link>
+
+                  <Link to="/admin/sales/clients" className="crm-kpi-card group">
+                    <span className="crm-kpi-label">Clients</span>
+                    <div className="mt-2 crm-kpi-value">{clients.length}</div>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>{deals.length} deals</span>
+                      <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                        Directory <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                      </span>
+                    </div>
+                  </Link>
+
+                  <Link to="/admin/sales/dashboard" className="crm-kpi-card group">
+                    <span className="crm-kpi-label">Won Sales</span>
+                    <div className="mt-2 crm-kpi-value">
+                      {formatCurrency(wonValue, CurrencyCode.NPR)}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>Confirmed revenue</span>
+                      <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                        Sales <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                      </span>
+                    </div>
+                  </Link>
+
+                  <Link to="/handoff" className="crm-kpi-card group">
+                    <span className="crm-kpi-label">Open Handoffs</span>
+                    <div className="mt-2 crm-kpi-value">{pendingHandoffs}</div>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>Delivery &amp; billing</span>
+                      <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                        Queue <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                      </span>
+                    </div>
+                  </Link>
+                </div>
+
+                <div className="crm-card overflow-hidden">
+                  <div className="crm-section-header">
+                    <div>
+                      <h2 className="crm-section-title">All-Department Progress Overview</h2>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Click any department card to open its dashboard.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Link to="/team" className="crm-btn-secondary h-8">
+                        <span>Team Controls</span>
+                      </Link>
+                      <Link to="/admin/team" className="crm-btn-primary h-8">
+                        <span>Manage Employees</span>
+                        <ArrowRight aria-hidden="true" weight="bold" size={12} />
+                      </Link>
+                    </div>
+                  </div>
+
+                  <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                    {operationalDeptCounts.map((d) => (
+                      <Link key={d.code} to={d.adminDashboardPath} className="crm-kpi-card group">
+                        <span className="crm-kpi-label">{d.name}</span>
+                        <div className="mt-2 crm-kpi-value">{d.count}</div>
+                        <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                          <span>{d.count === 1 ? 'Employee' : 'Employees'}</span>
+                          <ArrowUpRight
+                            aria-hidden="true"
+                            weight="bold"
+                            size={12}
+                            className="text-blue-600 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                          />
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : adminOverviewVisibility.orgRole === 'team_lead' ? (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <Link to="/team" className="crm-kpi-card group">
+                  <span className="crm-kpi-label">Active Team Members</span>
+                  <div className="mt-2 crm-kpi-value">
+                    {scopedSummaryInput.profiles.filter((p) => p.status === 'active').length}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{myDeptName}</span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                      Team <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                    </span>
+                  </div>
+                </Link>
+
+                <Link to={teamQueueSummary.to} className="crm-kpi-card group">
+                  <span className="crm-kpi-label">{teamQueueSummary.label}</span>
+                  <div className="mt-2 crm-kpi-value">{teamQueueSummary.value}</div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{teamQueueSummary.subtext}</span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                      Open <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                    </span>
+                  </div>
+                </Link>
+
+                <Link
+                  to={deptCode === 'hr' ? '/hr/leave' : '/team'}
+                  className="crm-kpi-card group"
+                >
+                  <span className="crm-kpi-label">Team Pending Leaves</span>
+                  <div className="mt-2 crm-kpi-value">{scopedPendingLeaves}</div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{scopedSummaryInput.leaves.length} total</span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                      Review <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                    </span>
+                  </div>
+                </Link>
+
+                <Link to="/me/requests" className="crm-kpi-card group">
+                  <span className="crm-kpi-label">Open Team Requests</span>
+                  <div className="mt-2 crm-kpi-value">{scopedOpenRequests}</div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{scopedSummaryInput.requests.length} total</span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                      Queue <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                    </span>
+                  </div>
+                </Link>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <Link to={myHomePath} className="crm-kpi-card group">
+                  <span className="crm-kpi-label">My Department</span>
+                  <div className="mt-2 text-base font-bold text-slate-900 truncate">
+                    {myDeptName}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{orgRoleDisplayName(resolveOrgRole(profile))}</span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                      Portal <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                    </span>
+                  </div>
+                </Link>
+
+                <Link to={ownQueueSummary.to} className="crm-kpi-card group">
+                  <span className="crm-kpi-label">{ownQueueSummary.label}</span>
+                  <div className="mt-2 crm-kpi-value">{ownQueueSummary.value}</div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{ownQueueSummary.subtext}</span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                      Open <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                    </span>
+                  </div>
+                </Link>
+
+                <Link to="/me/leave" className="crm-kpi-card group">
+                  <span className="crm-kpi-label">My Leave</span>
+                  <div className="mt-2 crm-kpi-value">{scopedSummaryInput.leaves.length}</div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{scopedPendingLeaves} pending</span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                      Apply <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                    </span>
+                  </div>
+                </Link>
+
+                <Link to="/me/requests" className="crm-kpi-card group">
+                  <span className="crm-kpi-label">My Requests</span>
+                  <div className="mt-2 crm-kpi-value">{scopedSummaryInput.requests.length}</div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>{scopedOpenRequests} open</span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
+                      View <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                    </span>
+                  </div>
+                </Link>
+              </div>
+            )}
+
+            {/* Role-Scoped Grouped Summary (Admin = all 7 Â· Team Lead = own dept + workspace Â· Employee = personal workspace) */}
+            <AdminGroupedSummarySection
+              title={adminOverviewVisibility.title}
+              description={adminOverviewVisibility.scopeDescription}
+              sections={adminOverviewSections}
+              hideHeader
+            />
+
+            {/* Admin-only audit trail */}
+            {adminOverviewVisibility.canViewOrgWide && (
+              <div className="crm-card overflow-hidden">
+                <div className="crm-section-header">
+                  <h2 className="crm-section-title">Recent Activity</h2>
+                  <Link
+                    to="/admin/audit-security"
+                    className="text-xs font-semibold text-blue-600 hover:underline"
+                  >
+                    View all
+                  </Link>
+                </div>
+                {auditLogs.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500">No recent activity.</div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="crm-table">
+                      <thead>
+                        <tr>
+                          <th>Action</th>
+                          <th>Table</th>
+                          <th className="text-right">Date</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {auditLogs.map((log) => (
+                          <tr key={String(log.id)}>
+                            <td>
+                              <span className="crm-badge crm-badge-neutral">{log.action}</span>
+                            </td>
+                            <td className="font-mono text-[11px] text-slate-700">
+                              {log.table_name}
+                            </td>
+                            <td className="text-right font-mono text-[11px] tabular-nums text-slate-500">
+                              {new Date(log.created_at).toLocaleDateString()}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
     );
@@ -652,7 +1001,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                             {granted ? (
                               <span className="crm-badge crm-badge-emerald">Allowed</span>
                             ) : (
-                              <span className="text-slate-300">—</span>
+                              <span className="text-slate-300">â€”</span>
                             )}
                           </td>
                         );
@@ -735,7 +1084,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             <span className="crm-kpi-label">Blog Posts</span>
             <div className="mt-2 crm-kpi-value">{cmsBlogs.length}</div>
             <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-              <span>{publishedCount} published · {reviewCount} in review</span>
+              <span>{publishedCount} published Â· {reviewCount} in review</span>
               <span className="inline-flex items-center gap-0.5 shrink-0 font-medium text-blue-600">
                 Blogs <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
               </span>
@@ -1039,7 +1388,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                             <div className="text-[11px] text-slate-500">{req.job_title || 'New Hire'}</div>
                           </td>
                           <td className="font-mono text-[11px] text-slate-800">
-                            {req.provisioned_email || req.requested_company_email || '—'}
+                            {req.provisioned_email || req.requested_company_email || 'â€”'}
                           </td>
                           <td className="text-xs text-slate-600">{req.personal_email}</td>
                           <td>
@@ -1087,7 +1436,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                               <span className="text-[11px] text-slate-400">
                                 {req.status === 'provisioned'
                                   ? `Mail: ${req.welcome_email_status.replace('_', ' ')}`
-                                  : req.rejection_reason || '—'}
+                                  : req.rejection_reason || 'â€”'}
                               </span>
                             )}
                           </td>
@@ -1133,7 +1482,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                           <td className="font-semibold text-slate-900">{p.full_name}</td>
                           <td>{p.email}</td>
                           <td>{departmentDisplayName(resolveDepartmentCode(p))}</td>
-                          <td className="text-slate-500">{p.job_title || '—'}</td>
+                          <td className="text-slate-500">{p.job_title || 'â€”'}</td>
                           <td>
                             <span
                               className={`crm-badge capitalize ${
@@ -1763,8 +2112,8 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-slate-900 truncate">{profile?.full_name}</h2>
               <p className="text-xs text-slate-500 truncate">
-                {profile?.email} · {departmentDisplayName(deptCode)}
-                {profile?.job_title ? ` · ${profile.job_title}` : ''}
+                {profile?.email} Â· {departmentDisplayName(deptCode)}
+                {profile?.job_title ? ` Â· ${profile.job_title}` : ''}
               </p>
             </div>
           </div>

@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { X, Phone, EnvelopeSimple, Plus, LockKey } from '@phosphor-icons/react';
-import { Client, Deal, Activity, Profile, UserRole } from '../../types/crm';
+import { Client, Deal, Activity, Profile, LEAD_SOURCE_LABELS } from '../../types/crm';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
-import { formatCurrency } from '../../lib/formatters';
+import { formatCurrency, formatKathmanduDateTime } from '../../lib/formatters';
+import { canViewDepartmentRecords } from '../../lib/rbac';
 import { LogActivityModal } from '../activities/LogActivityModal';
 import { CreateDealModal } from '../deals/CreateDealModal';
 
@@ -50,9 +52,10 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
 
   const ownerId = client.ownerId || client.owner_id;
   const ownerName = owner?.fullName || owner?.full_name || 'Assigned';
+  const canManageDepartment = canViewDepartmentRecords(profile, 'sales');
   const isHiddenContact = Boolean(
     client.is_contact_hidden ||
-      (profile?.role !== UserRole.ADMIN && ownerId && ownerId !== user?.id)
+      (!canManageDepartment && ownerId && ownerId !== user?.id)
   );
 
   return (
@@ -150,14 +153,14 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
                   <span className="text-[11px] text-slate-500 block">Source</span>
-                  <span className="font-medium text-slate-900 capitalize">
-                    {(client.leadSource || client.source || 'Direct').replace('_', ' ')}
+                  <span className="font-medium text-slate-900">
+                    {LEAD_SOURCE_LABELS[client.source] || client.leadSource || client.source || 'Direct'}
                   </span>
                 </div>
                 <div>
-                  <span className="text-[11px] text-slate-500 block">Location</span>
+                  <span className="text-[11px] text-slate-500 block">City</span>
                   <span className="font-medium text-slate-900">
-                    {client.address || 'Kathmandu'}
+                    {client.city || client.address || 'Kathmandu'}
                   </span>
                 </div>
                 <div>
@@ -175,6 +178,31 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
                   </span>
                 </div>
               </div>
+
+              {((client.services && client.services.length > 0) ||
+                (client.tags && client.tags.length > 0)) && (
+                <div className="flex flex-wrap gap-1">
+                  {(client.services && client.services.length > 0
+                    ? client.services
+                    : client.tags
+                  ).map((service) => (
+                    <span key={service} className="crm-badge crm-badge-neutral">
+                      {service}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {client.source_lead_id && (
+                <div className="pt-1">
+                  <Link
+                    to={`/leads/pipeline/${client.source_lead_id}`}
+                    className="crm-badge crm-badge-blue hover:opacity-85"
+                  >
+                    Source Lead: {client.source_lead_id}
+                  </Link>
+                </div>
+              )}
 
               {client.notes && (
                 <div className="pt-2.5 border-t border-slate-100 text-xs text-slate-600 leading-relaxed">
@@ -247,6 +275,14 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
                       </div>
                       {act.description && (
                         <p className="mt-1 text-xs text-slate-600 leading-relaxed">{act.description}</p>
+                      )}
+                      {act.lead_id && (
+                        <div className="mt-1 text-[11px] text-blue-600">
+                          From lead {act.lead_id}
+                          {act.is_task && !act.completed_at
+                            ? ` · open follow-up (${formatKathmanduDateTime(act.due_at)})`
+                            : ''}
+                        </div>
                       )}
                     </div>
                   ))}

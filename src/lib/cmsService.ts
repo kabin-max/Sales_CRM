@@ -212,10 +212,19 @@ function isStrictEmployee(actor?: Partial<CmsActorLike> | null): actor is Partia
 function getBridgeHeaders(explicitActor?: Partial<CmsActorLike> | null): Record<string, string> {
   const googleSession = loadSavedGoogleSession();
   const actor = resolveCurrentActor(explicitActor);
-  const email = (actor?.email || googleSession?.email || '').trim().toLowerCase();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
+  // Phase 0: identity comes from the verified token only.
+  // Send Google access token as Bearer; fall back to dev session token.
+  if (googleSession?.accessToken) {
+    headers.Authorization = `Bearer ${googleSession.accessToken}`;
+  } else if (googleSession?.devToken) {
+    // Dev quick-login: short-lived server-issued HMAC token
+    headers['x-digo-dev-token'] = googleSession.devToken;
+  }
+  // Keep informational headers for debugging; server ignores them for identity
+  const email = (actor?.email || googleSession?.email || '').trim().toLowerCase();
   if (email) headers['x-digo-actor-email'] = email;
   if (actor?.id) headers['x-digo-actor-id'] = actor.id;
   if (actor?.role || actor?.department_code) {
@@ -224,15 +233,13 @@ function getBridgeHeaders(explicitActor?: Partial<CmsActorLike> | null): Record<
   if (actor) {
     headers['x-digo-actor-org-role'] = resolveOrgRole(actor as Profile);
   }
-  if (googleSession?.accessToken) {
-    headers.Authorization = `Bearer ${googleSession.accessToken}`;
-  }
   return headers;
 }
 
 async function callCmsBridge<T>(
   payload: Record<string, unknown>,
-  actor?: Partial<CmsActorLike> | null
+  actor?: Partial<CmsActorLike> | null,
+  _retried = false,
 ): Promise<T> {
   const resp = await fetch('/__digo_cms_bridge', {
     method: 'POST',
@@ -240,6 +247,30 @@ async function callCmsBridge<T>(
     body: JSON.stringify(payload),
   });
   const json = (await resp.json().catch(() => ({}))) as { error?: string } & T;
+
+  // On 401 TOKEN_EXPIRED: silently re-acquire a Google access token and retry once
+  if (
+    resp.status === 401 &&
+    !_retried &&
+    typeof json.error === 'string' &&
+    (json.error.includes('TOKEN_EXPIRED') || json.error.includes('Invalid, expired'))
+  ) {
+    try {
+      const { reacquireGoogleToken } = await import('@/lib/googleAuth');
+      const refreshed = await reacquireGoogleToken();
+      if (refreshed) {
+        return callCmsBridge<T>(payload, actor, true);
+      }
+    } catch {
+      // fall through to signout below
+    }
+    // Could not refresh — trigger sign-out via a custom event
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('digo-auth-expired', { detail: { reason: 'TOKEN_EXPIRED' } }));
+    }
+    throw new Error('Your session has expired. Please sign in again.');
+  }
+
   if (!resp.ok || json.error) {
     throw new Error(json.error || `CMS Bridge request failed (${resp.status}).`);
   }

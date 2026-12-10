@@ -1,5 +1,50 @@
 import type { OrgRole } from '@/types/crm';
 import { PERMISSIONS, type PermissionCode, hasPermission } from './permissions';
+import { ADMIN_DEPARTMENT_SLUGS, adminDepartmentDashboardPath, getAdminDepartmentConfig } from '../adminDepartments';
+
+const ADMIN_DASHBOARD_NAV_ITEMS: readonly NavItem[] = ADMIN_DEPARTMENT_SLUGS.map((slug) => {
+  const config = getAdminDepartmentConfig(slug)!;
+  const section: NavSection =
+    slug === 'workspace'
+      ? 'common'
+      : slug === 'operations'
+        ? 'support'
+        : slug;
+  return {
+    id: `admin-${slug}-dashboard`,
+    label: `${config.shortLabel} Dashboard`,
+    path: adminDepartmentDashboardPath(slug),
+    section,
+    anyOf: [],
+    showInAdminSidebar: true,
+    adminOnly: true,
+  };
+});
+
+const ADMIN_MODULE_NAV_ITEMS: readonly NavItem[] = [
+  { id: 'admin-sales-leads', label: 'All Leads', path: '/admin/sales/leads', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-sales-clients', label: 'All Clients', path: '/admin/sales/clients', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-sales-follow-ups', label: 'All Follow-ups', path: '/admin/sales/follow-ups', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-sales-deals', label: 'All Deals', path: '/admin/sales/deals', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-sales-partners', label: 'Partners & Bills', path: '/admin/sales/partners', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-sales-inquiries', label: 'Sales Inquiries', path: '/admin/sales/inquiries', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-support-tickets', label: 'All Tickets', path: '/admin/support/tickets', section: 'support', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-support-inquiries', label: 'All Inquiries', path: '/admin/support/inquiries', section: 'support', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-support-consultations', label: 'Consultations', path: '/admin/support/consultations', section: 'support', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-support-ops-handoffs', label: 'Ops Handoffs', path: '/admin/support/ops-handoffs', section: 'support', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-marketing-blogs', label: 'All Blogs', path: '/admin/marketing/blogs', section: 'marketing', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-marketing-careers', label: 'All Careers', path: '/admin/marketing/careers', section: 'marketing', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-marketing-partner-listings', label: 'Partner Listings', path: '/admin/marketing/partner-listings', section: 'marketing', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-hr-applications', label: 'All Applications', path: '/admin/hr/applications', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-hr-leave-requests', label: 'All Leave Requests', path: '/admin/hr/leave-requests', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-hr-email-requests', label: 'Email Requests', path: '/admin/hr/email-requests', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-hr-employees', label: 'All Employees', path: '/admin/hr/employees', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-finance-billing', label: 'All Bills', path: '/admin/finance/billing', section: 'finance', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-finance-accounts-handoffs', label: 'Accounts Handoffs', path: '/admin/finance/accounts-handoffs', section: 'finance', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-workspace-daily-logs', label: 'All Daily Logs', path: '/admin/workspace/daily-logs', section: 'common', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-workspace-leave', label: 'All Leave', path: '/admin/workspace/leave', section: 'common', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  { id: 'admin-workspace-requests', label: 'All Requests', path: '/admin/workspace/requests', section: 'common', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+];
 
 export type NavSection =
   | 'admin'
@@ -19,6 +64,10 @@ export interface NavItem {
   anyOf: readonly PermissionCode[];
   /** Show in Admin sidebar (Admin sees only management routes + department dashboards). */
   showInAdminSidebar?: boolean;
+  /** Admin-only route (hidden from employees and team leads). */
+  adminOnly?: boolean;
+  /** Employee portal home route (hidden from the Admin sidebar). */
+  hideFromAdmin?: boolean;
 }
 
 export const NAV_ITEMS: readonly NavItem[] = [
@@ -31,6 +80,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
     anyOf: [PERMISSIONS.EMPLOYEE_MANAGE, PERMISSIONS.AUDIT_VIEW],
     showInAdminSidebar: true,
   },
+  ...ADMIN_DASHBOARD_NAV_ITEMS,
+  ...ADMIN_MODULE_NAV_ITEMS,
   {
     id: 'admin-employees',
     label: 'Employees & Invites',
@@ -63,12 +114,12 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: '/dashboard',
     section: 'sales',
     anyOf: [PERMISSIONS.LEAD_MANAGE],
-    showInAdminSidebar: true,
+    hideFromAdmin: true,
   },
   {
     id: 'sales-leads',
     label: 'Leads',
-    path: '/leads',
+    path: '/leads/pipeline',
     section: 'sales',
     anyOf: [PERMISSIONS.LEAD_MANAGE],
   },
@@ -82,7 +133,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'sales-tasks',
     label: 'Follow-ups & Tasks',
-    path: '/tasks',
+    path: '/follow-ups',
     section: 'sales',
     anyOf: [PERMISSIONS.LEAD_MANAGE],
   },
@@ -108,7 +159,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: '/marketing',
     section: 'marketing',
     anyOf: [PERMISSIONS.BLOG_WRITE, PERMISSIONS.CAREER_MANAGE],
-    showInAdminSidebar: true,
+    hideFromAdmin: true,
   },
   {
     id: 'mkt-blogs',
@@ -139,7 +190,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: '/hr',
     section: 'hr',
     anyOf: [PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY, PERMISSIONS.LEAVE_APPROVE],
-    showInAdminSidebar: true,
+    hideFromAdmin: true,
   },
   {
     id: 'hr-applications',
@@ -163,7 +214,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: '/finance',
     section: 'finance',
     anyOf: [PERMISSIONS.INVOICE_MANAGE],
-    showInAdminSidebar: true,
+    hideFromAdmin: true,
   },
   {
     id: 'fin-handoff',
@@ -194,7 +245,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     path: '/support',
     section: 'support',
     anyOf: [PERMISSIONS.TICKET_MANAGE, PERMISSIONS.INQUIRY_MANAGE],
-    showInAdminSidebar: true,
+    hideFromAdmin: true,
   },
   {
     id: 'sup-handoff',
@@ -267,6 +318,7 @@ export function getVisibleNavItems(
   grantedPermissions: ReadonlySet<string>,
   options?: {
     isAdmin?: boolean;
+    /** Kept for API compatibility; Admin navigation now always uses the focused management set. */
     includeAdminSubItems?: boolean;
     orgRole?: OrgRole;
   }
@@ -277,26 +329,25 @@ export function getVisibleNavItems(
       grantedPermissions.has('*') ||
       (grantedPermissions.has(PERMISSIONS.EMPLOYEE_MANAGE) &&
         grantedPermissions.has(PERMISSIONS.PERMISSION_MANAGE)));
-  const includeAdminSubItems = options?.includeAdminSubItems ?? false;
   const seenPaths = new Set<string>();
   return NAV_ITEMS.filter((item) => {
-    if (item.id === 'workspace-overview' && isAdmin) {
-      return false;
+    if (item.adminOnly && !isAdmin) return false;
+    if (isAdmin) {
+      // Admin should manage the organization and open department dashboards.
+      // Employee operational pages (leads, clients, tickets, etc.) remain
+      // available through dashboard drill-down links, not the Admin sidebar.
+      if (!item.showInAdminSidebar) return false;
     }
+    if (item.id === 'workspace-overview' && isAdmin) return false;
     if (item.id === 'team-lead-workspace' && options?.orgRole !== 'team_lead') {
       return false;
     }
-    if (options?.orgRole === 'employee') {
-      if (item.id === 'fin-invoices') {
-        // Finance employees focus on their assigned delivery/billing handoffs & AWS bill cleaning
-        return false;
-      }
+    if (options?.orgRole === 'employee' && item.id === 'fin-invoices') {
+      return false;
     }
-    if (isAdmin && !includeAdminSubItems && !item.showInAdminSidebar) return false;
     if (!hasPermission(grantedPermissions, item.anyOf, 'any')) return false;
-    const dedupeKey = includeAdminSubItems ? `${item.section}:${item.path}` : item.path;
-    if (seenPaths.has(dedupeKey)) return false;
-    seenPaths.add(dedupeKey);
+    if (seenPaths.has(item.path)) return false;
+    seenPaths.add(item.path);
     return true;
   });
 }

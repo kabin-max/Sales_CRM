@@ -67,7 +67,7 @@ export const AppLayout: React.FC = () => {
 
       <div
         className={`flex-1 ml-0 flex flex-col h-dvh overflow-hidden min-w-0 transition-[margin-left] duration-200 ease-out ${
-          isSidebarCollapsed ? 'md:ml-[72px]' : 'md:ml-64'
+          isSidebarCollapsed ? 'md:ml-[72px]' : 'md:ml-56'
         }`}
       >
         <Header

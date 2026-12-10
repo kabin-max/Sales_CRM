@@ -2,9 +2,14 @@ import React from 'react';
 import { Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { RoleGuard } from './components/auth/RoleGuard';
+import { AdminGuard } from './components/auth/AdminGuard';
+import { EmployeePortalGuard } from './components/auth/EmployeePortalGuard';
 import { AppLayout } from './components/layout/AppLayout';
+import { AdminDepartmentDashboardPage } from './pages/AdminDepartmentDashboardPage';
+import { AdminModulePage } from './pages/admin/AdminModulePage';
+import { isAdminDepartmentSlug } from './lib/adminDepartments';
 import { DashboardPage } from './pages/DashboardPage';
-import { LeadsPage } from './pages/LeadsPage';
+import { LeadsPipelinePage } from './pages/LeadsPipelinePage';
 import { HandoffTasksPage } from './pages/HandoffTasksPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { TasksPage } from './pages/TasksPage';
@@ -38,6 +43,14 @@ const DepartmentHomeRedirect: React.FC = () => {
   return <Navigate to={departmentHomePath(profile?.department_code ?? profile?.role)} replace />;
 };
 
+const AdminDepartmentRedirect: React.FC = () => {
+  const { department } = useParams<{ department: string }>();
+  const target = department && isAdminDepartmentSlug(department)
+    ? `/admin/${department}/dashboard`
+    : '/admin';
+  return <Navigate to={target} replace />;
+};
+
 const SupportTicketDetailRoute: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const isUuid = Boolean(
@@ -64,13 +77,37 @@ export const App: React.FC = () => {
       >
         <Route path="/" element={<DepartmentHomeRedirect />} />
 
-        {/* Admin (All Departments) */}
+        {/* Admin (All Departments) ? strictly org_role === 'admin' */}
         <Route
           path="/admin"
           element={
-            <RoleGuard requiredPermission={PERMISSIONS.EMPLOYEE_MANAGE}>
+            <AdminGuard>
               <DepartmentWorkspacePage view="admin-overview" />
-            </RoleGuard>
+            </AdminGuard>
+          }
+        />
+        <Route
+          path="/admin/:department/dashboard"
+          element={
+            <AdminGuard>
+              <AdminDepartmentDashboardPage />
+            </AdminGuard>
+          }
+        />
+        <Route
+          path="/admin/:department/:moduleId"
+          element={
+            <AdminGuard>
+              <AdminModulePage />
+            </AdminGuard>
+          }
+        />
+        <Route
+          path="/admin/:department"
+          element={
+            <AdminGuard>
+              <AdminDepartmentRedirect />
+            </AdminGuard>
           }
         />
         {/* Personal / team / org-scoped overview. The page itself renders
@@ -86,7 +123,7 @@ export const App: React.FC = () => {
         <Route
           path="/admin/team"
           element={
-            <RoleGuard requiredPermission={PERMISSIONS.EMPLOYEE_MANAGE}>
+            <RoleGuard requiredOrgRole={['admin', 'team_lead']}>
               <TeamPage />
             </RoleGuard>
           }
@@ -94,17 +131,17 @@ export const App: React.FC = () => {
         <Route
           path="/admin/permissions"
           element={
-            <RoleGuard requiredPermission={PERMISSIONS.PERMISSION_MANAGE}>
+            <AdminGuard>
               <DepartmentWorkspacePage view="admin-permissions" />
-            </RoleGuard>
+            </AdminGuard>
           }
         />
         <Route
           path="/admin/audit-security"
           element={
-            <RoleGuard requiredPermission={PERMISSIONS.AUDIT_VIEW}>
+            <AdminGuard>
               <AuditSecurityPage />
-            </RoleGuard>
+            </AdminGuard>
           }
         />
 
@@ -112,16 +149,27 @@ export const App: React.FC = () => {
         <Route
           path="/dashboard"
           element={
+            <EmployeePortalGuard department="sales">
+              <RoleGuard requiredPermission={PERMISSIONS.LEAD_MANAGE}>
+                <DashboardPage />
+              </RoleGuard>
+            </EmployeePortalGuard>
+          }
+        />
+        <Route path="/leads" element={<Navigate to="/leads/pipeline" replace />} />
+        <Route
+          path="/leads/pipeline"
+          element={
             <RoleGuard requiredPermission={PERMISSIONS.LEAD_MANAGE}>
-              <DashboardPage />
+              <LeadsPipelinePage />
             </RoleGuard>
           }
         />
         <Route
-          path="/leads"
+          path="/leads/pipeline/:id"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.LEAD_MANAGE}>
-              <LeadsPage />
+              <LeadsPipelinePage />
             </RoleGuard>
           }
         />
@@ -130,6 +178,14 @@ export const App: React.FC = () => {
           element={
             <RoleGuard requiredPermission={[PERMISSIONS.LEAD_MANAGE, PERMISSIONS.CLIENT_VIEW_ALL]}>
               <ClientsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/follow-ups"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.LEAD_MANAGE}>
+              <TasksPage />
             </RoleGuard>
           }
         />
@@ -158,7 +214,7 @@ export const App: React.FC = () => {
           }
         />
 
-        {/* Handoff (Finance & Support + Admin) */}
+        {/* Handoff is a shared delivery/billing queue for Admin, Finance, and Support. */}
         <Route
           path="/handoff"
           element={
@@ -172,9 +228,11 @@ export const App: React.FC = () => {
         <Route
           path="/marketing"
           element={
-            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.CAREER_MANAGE]}>
-              <DepartmentWorkspacePage view="marketing-home" />
-            </RoleGuard>
+            <EmployeePortalGuard department="marketing">
+              <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.CAREER_MANAGE]}>
+                <DepartmentWorkspacePage view="marketing-home" />
+              </RoleGuard>
+            </EmployeePortalGuard>
           }
         />
         <Route
@@ -238,9 +296,11 @@ export const App: React.FC = () => {
         <Route
           path="/hr"
           element={
-            <RoleGuard requiredPermission={[PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY, PERMISSIONS.LEAVE_APPROVE]}>
-              <DepartmentWorkspacePage view="hr-home" />
-            </RoleGuard>
+            <EmployeePortalGuard department="hr">
+              <RoleGuard requiredPermission={[PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY, PERMISSIONS.LEAVE_APPROVE]}>
+                <DepartmentWorkspacePage view="hr-home" />
+              </RoleGuard>
+            </EmployeePortalGuard>
           }
         />
         <Route
@@ -280,9 +340,11 @@ export const App: React.FC = () => {
         <Route
           path="/finance"
           element={
-            <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
-              <DepartmentWorkspacePage view="finance-home" />
-            </RoleGuard>
+            <EmployeePortalGuard department="finance">
+              <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
+                <DepartmentWorkspacePage view="finance-home" />
+              </RoleGuard>
+            </EmployeePortalGuard>
           }
         />
         <Route
@@ -306,9 +368,11 @@ export const App: React.FC = () => {
         <Route
           path="/support"
           element={
-            <RoleGuard requiredPermission={[PERMISSIONS.TICKET_MANAGE, PERMISSIONS.INQUIRY_MANAGE]}>
-              <DepartmentWorkspacePage view="support-home" />
-            </RoleGuard>
+            <EmployeePortalGuard department="support">
+              <RoleGuard requiredPermission={[PERMISSIONS.TICKET_MANAGE, PERMISSIONS.INQUIRY_MANAGE]}>
+                <DepartmentWorkspacePage view="support-home" />
+              </RoleGuard>
+            </EmployeePortalGuard>
           }
         />
         <Route

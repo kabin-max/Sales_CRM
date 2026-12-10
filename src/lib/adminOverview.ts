@@ -7,6 +7,7 @@ export type AdminOverviewSectionKey =
   | 'hr'
   | 'finance'
   | 'support'
+  | 'operations'
   | 'workspace';
 
 export const ADMIN_OVERVIEW_SECTION_ORDER: readonly AdminOverviewSectionKey[] = [
@@ -15,6 +16,7 @@ export const ADMIN_OVERVIEW_SECTION_ORDER: readonly AdminOverviewSectionKey[] = 
   'hr',
   'finance',
   'support',
+  'operations',
   'workspace',
 ];
 
@@ -24,6 +26,7 @@ export const ADMIN_OVERVIEW_SECTION_LABELS: Record<AdminOverviewSectionKey, stri
   hr: 'Human Resources',
   finance: 'Finance',
   support: 'Support',
+  operations: 'Operations & Delivery',
   workspace: 'My Workspace',
 };
 
@@ -49,6 +52,7 @@ const OPERATIONAL_SECTION_KEYS: readonly Exclude<AdminOverviewSectionKey, 'works
   'hr',
   'finance',
   'support',
+  'operations',
 ];
 
 function toOperationalSection(
@@ -101,7 +105,7 @@ export function resolveAdminOverviewVisibility(
       title: `${ADMIN_OVERVIEW_SECTION_LABELS[ownSection]} Overview`,
       scopeDescription: `Team Lead scope: ${ADMIN_OVERVIEW_SECTION_LABELS[ownSection]} department output and your team workspace. Other departments remain restricted.`,
       canViewOrgWide: false,
-      canViewEmployeeDirectory: false,
+      canViewEmployeeDirectory: true,
     };
   }
 

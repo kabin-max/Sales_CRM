@@ -90,7 +90,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     : clients.slice(0, 3);
 
   const navigationShortcuts = getVisibleNavItems(granted, {
-    includeAdminSubItems: true,
     orgRole: resolveOrgRole(profile),
   })
     .map((item) => ({

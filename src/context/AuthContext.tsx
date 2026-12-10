@@ -2,13 +2,15 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { useQueryClient } from '@tanstack/react-query';
 import {
   clearGoogleSession,
+  GOOGLE_SESSION_STORAGE_KEY,
   loadSavedGoogleSession,
   preloadGoogleIdentityScript,
   signInWithGooglePopup,
   type VerifiedGoogleUser,
 } from '@/lib/googleAuth';
-import { crmService, setAuthenticatedActorProfile } from '@/lib/crmStore';
+import { crmService, crmStore, setAuthenticatedActorProfile } from '@/lib/crmStore';
 import { resolveDepartmentCode } from '@/lib/rbac';
+import { isDevQuickLoginAvailable, verifyDevTestCredentials } from '@dev-quick-login';
 import type { Profile } from '@/types/crm';
 
 interface AuthContextValue {
@@ -18,6 +20,7 @@ interface AuthContextValue {
   loading: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<Profile>;
+  signInWithDevTestUser: (email: string, password: string) => Promise<Profile>;
   signOut: () => Promise<void>;
   clearAuthError: () => void;
   refreshCurrentUser: () => Promise<void>;
@@ -160,6 +163,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const signInWithDevTestUser = async (email: string, password: string): Promise<Profile> => {
+    // Quick-login is opt-in: only enabled when VITE_DEV_QUICK_LOGIN === 'true'
+    if (!isDevQuickLoginAvailable) {
+      throw new Error('Quick login is unavailable.');
+    }
+    setAuthError(null);
+    try {
+      // A fresh browser may not have pulled the shared local dev DB yet.
+      await crmStore.syncFromDevServerDb();
+      // Credentials verified server-side; get back the signed dev session token
+      const { profile: seeded, devToken } = await verifyDevTestCredentials(email, password);
+      const now = Date.now();
+      const devUser: VerifiedGoogleUser = {
+        sub: `dev-seed:${seeded.id}`,
+        email: seeded.email,
+        name: seeded.full_name,
+        issuedAt: now,
+        expiresAt: now + 7 * 24 * 60 * 60 * 1000,
+        // Carry the dev session token so the bridge can verify identity
+        devToken,
+      };
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(GOOGLE_SESSION_STORAGE_KEY, JSON.stringify(devUser));
+      }
+      const prof = await activateVerifiedGoogleUser(devUser);
+      queryClient.clear();
+      return prof;
+    } catch (err) {
+      clearGoogleSession();
+      setAuthenticatedActorProfile(null);
+      setUser(null);
+      queryClient.clear();
+      setAuthError(formatAuthError(err));
+      throw err;
+    }
+  };
+
   const signOut = async () => {
     clearGoogleSession();
     setAuthenticatedActorProfile(null);
@@ -190,6 +230,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading: isLoading,
         authError,
         signInWithGoogle,
+        signInWithDevTestUser,
         signOut,
         clearAuthError: () => setAuthError(null),
         refreshCurrentUser,

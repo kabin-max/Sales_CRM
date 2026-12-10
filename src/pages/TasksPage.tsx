@@ -11,10 +11,22 @@ import {
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { Activity, ActivityType, Client, Deal } from '../types/crm';
+import { Activity, ActivityType, Client, Deal, Lead } from '../types/crm';
 import { LogActivityModal } from '../components/activities/LogActivityModal';
-import { getKathmanduDateString } from '../lib/formatters';
+import {
+  getFollowUpDueStatus,
+  getKathmanduDateString,
+  formatKathmanduDateTime,
+} from '../lib/formatters';
 import { toBikramSambat } from '../lib/nepalCalendar';
+
+const FOLLOW_UP_TYPE_LABELS: Record<string, string> = {
+  call: 'Phone Call',
+  meeting: 'Meeting',
+  email: 'Email',
+  note: 'Note / WhatsApp',
+  follow_up: 'Scheduled Follow-up',
+};
 
 export const TasksPage: React.FC = () => {
   const { user } = useAuth();
@@ -40,8 +52,10 @@ export const TasksPage: React.FC = () => {
 
   const [activities, setActivities] = useState<Activity[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
+  const [leads, setLeads] = useState<Lead[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
 
@@ -58,16 +72,20 @@ export const TasksPage: React.FC = () => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [allActs, allClients, allDeals] = await Promise.all([
+      setLoadError(null);
+      const [allActs, allClients, allLeads, allDeals] = await Promise.all([
         crmStore.getActivities(),
         crmStore.getClients(),
+        crmStore.getLeads(),
         crmStore.getDeals(),
       ]);
       setActivities(allActs);
       setClients(allClients);
+      setLeads(allLeads);
       setDeals(allDeals);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load tasks';
+      setLoadError(message);
       showToast(message, 'error');
     } finally {
       setLoading(false);
@@ -91,6 +109,7 @@ export const TasksPage: React.FC = () => {
   }, [completingTask]);
 
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
+  const leadMap = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads]);
   const dealMap = useMemo(() => new Map(deals.map((d) => [d.id, d])), [deals]);
 
   const { overdue, today, upcoming, completed } = useMemo(() => {
@@ -100,18 +119,12 @@ export const TasksPage: React.FC = () => {
     const completedList: Activity[] = [];
 
     activities.forEach((act) => {
-      if (act.isCompleted) {
-        completedList.push(act);
-      } else {
-        const actDateStr = (act.due_at || act.activityDate || act.occurred_at || '').slice(0, 10);
-        if (actDateStr && actDateStr < todayStr) {
-          overdueList.push(act);
-        } else if (actDateStr === todayStr) {
-          todayList.push(act);
-        } else {
-          upcomingList.push(act);
-        }
-      }
+      if (!act.is_task) return;
+      const status = getFollowUpDueStatus(act);
+      if (status === 'completed') completedList.push(act);
+      else if (status === 'overdue') overdueList.push(act);
+      else if (status === 'today') todayList.push(act);
+      else upcomingList.push(act);
     });
 
     return {
@@ -120,7 +133,7 @@ export const TasksPage: React.FC = () => {
       upcoming: upcomingList,
       completed: completedList.slice(0, 10),
     };
-  }, [activities, todayStr]);
+  }, [activities]);
 
   const tasksByDate = useMemo(() => {
     const map = new Map<string, Activity[]>();
@@ -193,9 +206,19 @@ export const TasksPage: React.FC = () => {
   };
 
   const renderTaskItem = (act: Activity, isOverdue: boolean = false) => {
-    const client = clientMap.get(act.clientId || act.client_id);
+    const client = clientMap.get(act.clientId || act.client_id || '');
+    const lead = leadMap.get(act.leadId || act.lead_id || '');
     const deal =
       act.dealId || act.deal_id ? dealMap.get(act.dealId || act.deal_id || '') : null;
+    const targetLabel = lead
+      ? `Lead: ${lead.name}${lead.company_name ? ` · ${lead.company_name}` : ''}`
+      : client?.name || client?.contact_name || 'Client';
+    const targetLink = lead
+      ? `/leads/pipeline/${lead.id}`
+      : act.clientId || act.client_id
+        ? `/clients?clientId=${act.clientId || act.client_id}`
+        : '/clients';
+    const dueStatus = getFollowUpDueStatus(act);
 
     return (
       <div
@@ -235,32 +258,39 @@ export const TasksPage: React.FC = () => {
             </div>
 
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-              <span className="font-medium text-slate-700">
-                {client?.name || client?.contact_name || 'Client'}
+              <span
+                className={`crm-badge ${
+                  lead ? 'crm-badge-amber' : 'crm-badge-neutral'
+                }`}
+              >
+                {lead ? 'Lead' : 'Client'}
               </span>
-              {deal && (
-                <>
-                  <span>·</span>
-                  <span className="truncate max-w-[180px]">{deal.title}</span>
-                </>
-              )}
+              <Link
+                to={targetLink}
+                className="font-medium text-slate-700 hover:text-blue-600 hover:underline"
+              >
+                {targetLabel}
+              </Link>
+              <span>·</span>
+              <span className="crm-badge crm-badge-blue">
+                {FOLLOW_UP_TYPE_LABELS[act.type] || act.type}
+              </span>
               <span>·</span>
               <span
                 className={`tabular-nums ${
                   isOverdue ? 'font-semibold text-rose-600' : 'text-slate-400'
                 }`}
               >
-                {new Date(
-                  act.activityDate || act.occurred_at || new Date().toISOString()
-                ).toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                })}
+                {formatKathmanduDateTime(act.due_at || act.activityDate || act.occurred_at)}
               </span>
+              {dueStatus === 'overdue' && <span className="crm-badge crm-badge-rose">Overdue</span>}
+              {dueStatus === 'today' && <span className="crm-badge crm-badge-amber">Today</span>}
             </div>
 
-            {act.description && (
-              <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">{act.description}</p>
+            {(act.notes || act.description) && (
+              <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-1">
+                {act.notes || act.description}
+              </p>
             )}
           </div>
         </div>
@@ -281,6 +311,15 @@ export const TasksPage: React.FC = () => {
 
   return (
     <div className="crm-page">
+      {loadError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-center justify-between gap-3">
+          <span className="text-xs font-medium text-rose-700">{loadError}</span>
+          <button type="button" onClick={loadData} className="crm-btn-secondary h-8 text-xs">
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* 1. Summary KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
@@ -701,6 +740,7 @@ export const TasksPage: React.FC = () => {
         onClose={() => setIsLogModalOpen(false)}
         defaultType={ActivityType.FOLLOW_UP}
         defaultDate={selectedCalendarDate || todayStr}
+        scheduleMode
         onLogged={() => {
           setIsLogModalOpen(false);
           loadData();
