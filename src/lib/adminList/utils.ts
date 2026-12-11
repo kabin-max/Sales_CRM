@@ -1,4 +1,5 @@
 import type { AdminListQuery, AdminListResult, AdminListSummaryCard } from './types';
+import { getKathmanduDateString } from '@/lib/formatters';
 
 export function paginate<T>(
   rows: T[],
@@ -35,7 +36,12 @@ export function matchesDateRange(
   dateTo?: string
 ): boolean {
   if (!value) return !dateFrom && !dateTo;
-  const day = String(value).slice(0, 10);
+  const raw = String(value);
+  // Timestamps are compared by their Kathmandu calendar day (a UTC slice puts
+  // 00:00–05:45 NPT records on the previous day); plain dates are used as-is.
+  const parsed = raw.length > 10 ? new Date(raw) : null;
+  const day =
+    parsed && !Number.isNaN(parsed.getTime()) ? getKathmanduDateString(parsed) : raw.slice(0, 10);
   if (dateFrom && day < dateFrom) return false;
   if (dateTo && day > dateTo) return false;
   return true;

@@ -69,7 +69,6 @@ const NAV_ICON_MAP: Record<string, IconComponent> = {
   'admin-sales-leads': UserPlus,
   'admin-sales-clients': Users,
   'admin-sales-follow-ups': CheckSquare,
-  'admin-sales-deals': ChartBar,
   'admin-sales-partners': Handshake,
   'admin-sales-inquiries': ChatCircleText,
   'admin-support-tickets': Lifebuoy,

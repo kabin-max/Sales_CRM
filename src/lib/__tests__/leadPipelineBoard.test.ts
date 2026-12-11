@@ -33,6 +33,17 @@ async function createLeadAs(actorId: string, overrides: Record<string, unknown> 
   } as Parameters<typeof crmStore.createLead>[0]);
 }
 
+/** Plant a lead owned by a non-Sales user. createLead correctly refuses this,
+ *  so it is written straight to the store to model legacy/imported data. */
+async function plantLeadOwnedBy(ownerId: string) {
+  const lead = await createLeadAs(TEST_USERS.SALES_BIKASH);
+  const db = loadLocalDb();
+  const row = db.leads.find((l) => l.id === lead.id)!;
+  row.owner_id = ownerId;
+  saveLocalDb(db);
+  return { ...lead, owner_id: ownerId };
+}
+
 function columnCount(
   columns: Array<{ status: string; totalCount: number }>,
   status: string
@@ -85,7 +96,7 @@ describe('Lead Pipeline board — Phase A', () => {
   it('Sales Team Lead sees all Sales team leads, but no other departments', async () => {
     await createLeadAs(TEST_USERS.SALES_BIKASH);
     await createLeadAs(TEST_USERS.SALES_RAMESH);
-    await createLeadAs(TEST_USERS.MARKETING_AAYUSHA);
+    await plantLeadOwnedBy(TEST_USERS.MARKETING_AAYUSHA);
 
     const db = loadLocalDb();
     const salesLead = db.profiles.find((profile) => profile.id === TEST_USERS.SALES_SITA)!;

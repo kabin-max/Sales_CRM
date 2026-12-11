@@ -11,7 +11,6 @@ export const ADMIN_MODULE_ROUTES: readonly AdminRouteDefinition[] = [
   { id: 'sales-leads', path: '/admin/sales/leads', title: 'All Sales Leads', department: 'sales' },
   { id: 'sales-clients', path: '/admin/sales/clients', title: 'All Sales Clients', department: 'sales' },
   { id: 'sales-follow-ups', path: '/admin/sales/follow-ups', title: 'All Sales Follow-ups', department: 'sales' },
-  { id: 'sales-deals', path: '/admin/sales/deals', title: 'All Sales Deals', department: 'sales' },
   { id: 'sales-partners', path: '/admin/sales/partners', title: 'Partners & Bills', department: 'sales' },
   { id: 'sales-inquiries', path: '/admin/sales/inquiries', title: 'Sales Inquiries', department: 'sales' },
   { id: 'support-tickets', path: '/admin/support/tickets', title: 'All Support Tickets', department: 'support' },

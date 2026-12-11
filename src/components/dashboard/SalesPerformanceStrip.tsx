@@ -59,7 +59,6 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
             rep.earningTargetNpr > 0
               ? Math.min(100, Math.round((rep.confirmedEarningNpr / rep.earningTargetNpr) * 100))
               : 0;
-          const clientTotalSimulated = rep.confirmedEarningNpr + rep.openClientDealsSimulatedNpr;
 
           return (
             <div
@@ -118,9 +117,9 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Client deals</span>
+                  <span>Onboarded clients ({rep.onboardedClientsCount})</span>
                   <span className="tabular-nums text-slate-700">
-                    {formatCurrency(clientTotalSimulated, CurrencyCode.NPR)}
+                    {formatCurrency(rep.confirmedEarningNpr, CurrencyCode.NPR)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-500">

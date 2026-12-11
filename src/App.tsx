@@ -29,6 +29,7 @@ import { PartnersPage } from './pages/marketing/PartnersPage';
 import { JobApplicationsPage } from './pages/hr/JobApplicationsPage';
 import { BillingPage } from './pages/finance/BillingPage';
 import AwsInvoiceCleanerPage from './pages/finance/AwsInvoiceCleanerPage';
+import { PartnerFieldsPage } from './pages/finance/PartnerFieldsPage';
 import SupportTicketsPage from './pages/support/SupportTicketsPage';
 import SupportTicketDetailPage from './pages/support/SupportTicketDetailPage';
 import InquiriesPage from './pages/support/InquiriesPage';
@@ -117,6 +118,11 @@ export const App: React.FC = () => {
               <AdminDepartmentDashboardPage />
             </AdminGuard>
           }
+        />
+        {/* Deals were removed; old links land on the clients list. */}
+        <Route
+          path="/admin/sales/deals"
+          element={<Navigate to="/admin/sales/clients" replace />}
         />
         <Route
           path="/admin/:department/:moduleId"
@@ -376,6 +382,14 @@ export const App: React.FC = () => {
           element={
             <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
               <BillingPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/finance/partner-fields"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
+              <PartnerFieldsPage />
             </RoleGuard>
           }
         />

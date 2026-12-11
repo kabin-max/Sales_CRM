@@ -555,9 +555,6 @@ export const TeamLeadWorkspacePage: React.FC = () => {
                         <span className="crm-badge crm-badge-neutral">
                           {log.meetingsCount ?? log.meetings_count ?? 0} meetings
                         </span>
-                        <span className="crm-badge crm-badge-neutral">
-                          {log.dealsMovedCount ?? log.deals_updated ?? 0} deals
-                        </span>
                       </div>
                     </div>
                     <p className="text-xs text-slate-700">{log.highlights || log.summary_note}</p>

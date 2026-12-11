@@ -74,6 +74,9 @@ export const salesClientsConfig = createModuleConfig({
           </div>
         );
       }),
+    textColumn('value', 'Value',
+      (row) => formatMoney(Number((row.raw as { onboarded_value_npr?: number | null }).onboarded_value_npr) || 0),
+      (row) => Number((row.raw as { onboarded_value_npr?: number | null }).onboarded_value_npr) || 0),
     ownerColumn(),
     statusColumn(),
     dateColumn(),
@@ -169,72 +172,6 @@ export const salesFollowUpsConfig = createModuleConfig({
       source: activity.type,
       date: activity.due_at || activity.occurred_at || activity.created_at,
       searchText: [activity.summary, activity.notes, activity.outcome, activity.type].join(' '),
-    }));
-  },
-});
-
-export const salesDealsConfig = createModuleConfig({
-  id: 'sales-deals',
-  title: 'All Sales Deals',
-  description: 'All deals with value, stage, expected close date, and owner across the Sales team.',
-  route: '/admin/sales/deals',
-  label: 'deals',
-  columns: [
-    personColumn('deal', 'Deal',
-      (row) => (row.raw as { title?: string }).title || '—',
-      (row) => (row.raw as { business_line?: string }).business_line),
-    textColumn('value', 'Value',
-      (row) => {
-        const deal = row.raw as { deal_value_npr?: number; deal_value?: number };
-        return formatMoney(deal.deal_value_npr ?? deal.deal_value ?? 0);
-      },
-      (row) => {
-        const deal = row.raw as { deal_value_npr?: number; deal_value?: number };
-        return deal.deal_value_npr ?? deal.deal_value ?? 0;
-      }),
-    ownerColumn(),
-    statusColumn('Stage'),
-    dateColumn(),
-  ],
-  statusOptions: [
-    { value: 'all', label: 'All stages' },
-    { value: 'new', label: 'New' },
-    { value: 'contacted', label: 'Contacted' },
-    { value: 'discovery', label: 'Discovery' },
-    { value: 'quoted', label: 'Quoted' },
-    { value: 'negotiation', label: 'Negotiation' },
-    { value: 'won', label: 'Won' },
-    { value: 'lost', label: 'Lost' },
-  ],
-  sourceOptions: [
-    { value: 'all', label: 'All business lines' },
-    { value: 'Digo Solution', label: 'Digo Solution' },
-    { value: 'Digo Academy', label: 'Digo Academy' },
-    { value: 'HulakZen', label: 'HulakZen' },
-  ],
-  searchPlaceholder: 'Search deal, business line, stage…',
-  loadOwnerOptions: ownerOptionsFor('sales'),
-  sortValue: (row, key) => {
-    if (key === 'value') {
-      const deal = row.raw as { deal_value_npr?: number; deal_value?: number };
-      return Number(deal.deal_value_npr ?? deal.deal_value ?? 0);
-    }
-    if (key === 'owner') return row.ownerName;
-    if (key === 'status') return row.status;
-    if (key === 'date') return row.date;
-    return row.searchText;
-  },
-  loadRows: async () => {
-    const map = await buildOwnerMap();
-    const deals = await crmStore.getAdminDeals();
-    return deals.map((deal) => ({
-      id: deal.id,
-      raw: deal,
-      ...ownerFields(map.get(deal.owner_id)),
-      status: deal.stage,
-      source: deal.business_line || '',
-      date: deal.created_at,
-      searchText: [deal.title, deal.business_line, deal.stage].join(' '),
     }));
   },
 });

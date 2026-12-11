@@ -95,9 +95,8 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
   it('shows all departments and all reps data to Admin', async () => {
     setActivePersona(TEST_USERS.ADMIN_AARAV);
 
-    const [clients, deals, leads, perf, handoffs, events] = await Promise.all([
+    const [clients, leads, perf, handoffs, events] = await Promise.all([
       crmStore.getClients(),
-      crmStore.getDeals(),
       crmStore.getLeads(),
       crmStore.getSalesPerformanceSummary(),
       crmStore.getHandoffTasks(),
@@ -105,7 +104,6 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
     ]);
 
     expect(new Set(clients.map((c) => c.owner_id)).size).toBeGreaterThan(1);
-    expect(new Set(deals.map((d) => d.owner_id)).size).toBeGreaterThan(1);
     expect(new Set(leads.map((l) => l.owner_id)).size).toBeGreaterThan(1);
     expect(perf.length).toBeGreaterThan(1);
     expect(handoffs.some((h) => h.department === 'ops')).toBe(true);
@@ -116,9 +114,8 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
   it('isolates Sales employees strictly to their own individual records', async () => {
     setActivePersona(TEST_USERS.SALES_SITA);
 
-    const [clients, deals, leads, activities, perf, events, deleted] = await Promise.all([
+    const [clients, leads, activities, perf, events, deleted] = await Promise.all([
       crmStore.getClients(),
-      crmStore.getDeals(),
       crmStore.getLeads(),
       crmStore.getActivities(),
       crmStore.getSalesPerformanceSummary(),
@@ -128,8 +125,6 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
 
     expect(clients.length).toBeGreaterThan(0);
     expect(clients.every((c) => c.owner_id === TEST_USERS.SALES_SITA)).toBe(true);
-    expect(deals.length).toBeGreaterThan(0);
-    expect(deals.every((d) => d.owner_id === TEST_USERS.SALES_SITA)).toBe(true);
     expect(leads.length).toBeGreaterThan(0);
     expect(leads.every((l) => l.owner_id === TEST_USERS.SALES_SITA)).toBe(true);
     expect(activities.every((a) => a.user_id === TEST_USERS.SALES_SITA)).toBe(true);
@@ -143,7 +138,6 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
     // Support (ops)
     setActivePersona(TEST_USERS.OPS_NITESH);
     expect(await crmStore.getClients()).toHaveLength(0);
-    expect(await crmStore.getDeals()).toHaveLength(0);
     expect(await crmStore.getLeads()).toHaveLength(0);
     expect(await crmStore.getQuotations()).toHaveLength(0);
     expect(await crmStore.getSalesPerformanceSummary()).toHaveLength(0);
@@ -152,7 +146,6 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
 
     // Finance (accounts)
     setActivePersona(TEST_USERS.ACCOUNTS_SARITA);
-    expect(await crmStore.getDeals()).toHaveLength(0);
     expect(await crmStore.getLeads()).toHaveLength(0);
     expect(await crmStore.getSalesPerformanceSummary()).toHaveLength(0);
     const finHandoffs = await crmStore.getHandoffTasks();
@@ -162,14 +155,12 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
     // Marketing
     setActivePersona(TEST_USERS.MARKETING_AAYUSHA);
     expect(await crmStore.getClients()).toHaveLength(0);
-    expect(await crmStore.getDeals()).toHaveLength(0);
     expect(await crmStore.getLeads()).toHaveLength(0);
     expect(await crmStore.getHandoffTasks()).toHaveLength(0);
 
     // HR
     setActivePersona(TEST_USERS.HR_PRAKASH);
     expect(await crmStore.getClients()).toHaveLength(0);
-    expect(await crmStore.getDeals()).toHaveLength(0);
     expect(await crmStore.getLeads()).toHaveLength(0);
     expect(await crmStore.getHandoffTasks()).toHaveLength(0);
   });

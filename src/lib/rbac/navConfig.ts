@@ -25,7 +25,6 @@ const ADMIN_MODULE_NAV_ITEMS: readonly NavItem[] = [
   { id: 'admin-sales-leads', label: 'All Leads', path: '/admin/sales/leads', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-sales-clients', label: 'All Clients', path: '/admin/sales/clients', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-sales-follow-ups', label: 'All Follow-ups', path: '/admin/sales/follow-ups', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
-  { id: 'admin-sales-deals', label: 'All Deals', path: '/admin/sales/deals', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-sales-partners', label: 'Partners & Bills', path: '/admin/sales/partners', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-sales-inquiries', label: 'Sales Inquiries', path: '/admin/sales/inquiries', section: 'sales', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-support-tickets', label: 'All Tickets', path: '/admin/support/tickets', section: 'support', anyOf: [], showInAdminSidebar: true, adminOnly: true },
@@ -340,9 +339,6 @@ export function getVisibleNavItems(
     }
     if (item.id === 'workspace-overview' && isAdmin) return false;
     if (item.id === 'team-lead-workspace' && options?.orgRole !== 'team_lead') {
-      return false;
-    }
-    if (options?.orgRole === 'employee' && item.id === 'fin-invoices') {
       return false;
     }
     if (!hasPermission(grantedPermissions, item.anyOf, 'any')) return false;

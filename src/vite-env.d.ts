@@ -10,6 +10,11 @@ interface ImportMetaEnv {
   readonly VITE_DEFAULT_USD_TO_NPR?: string;
   /** Dev-only quick login. Ignored in production builds. */
   readonly VITE_DEV_QUICK_LOGIN?: string;
+  /** Dedicated CRM Supabase project (partner custom fields). NOT the shared CMS project. */
+  readonly VITE_CRM_SUPABASE_URL?: string;
+  readonly VITE_CRM_SUPABASE_PUBLISHABLE_KEY?: string;
+  /** 'true' to show the partner custom fields feature. */
+  readonly VITE_FEATURE_PARTNER_CUSTOM_FIELDS?: string;
 }
 
 interface ImportMeta {

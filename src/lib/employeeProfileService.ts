@@ -7,8 +7,8 @@ import {
   EMPLOYEE_DOCUMENT_TYPE_LABELS,
   type AllowedEmployeeFileMime,
   type AuditAction,
+  type Client,
   type DailyProgressLog,
-  type Deal,
   type EmployeeContract,
   type EmployeeDocument,
   type EmployeeDocumentType,
@@ -970,12 +970,12 @@ export const employeeProfileService = {
     let monthDailyLogs: DailyProgressLog[] = [];
     let salesTarget: SalesTarget | null = null;
     let empTargets: EmployeeTarget[] = [];
-    let ownDeals: Deal[] = [];
-    let ownClientsCountInMonth = 0;
+    // Clients this employee onboarded in the month; their agreed value is the
+    // month's revenue.
+    let ownClientsInMonth: Array<{ onboarded_value_npr?: number | null }> = [];
     let leaveTypes: LeaveType[] = [];
     let leaveBalances: LeaveBalance[] = [];
     let leaveRequests: LeaveRequest[] = [];
-    let fxRate = 135.5;
 
     if (isSupabaseConfigured && supabase) {
       if (effectiveUserId !== actor.id) {
@@ -991,12 +991,10 @@ export const employeeProfileService = {
         logsRes,
         salesTgtRes,
         empTgtRes,
-        dealsRes,
         clientsRes,
         ltRes,
         lbRes,
         lrRes,
-        settingsRes,
       ] = await Promise.all([
         supabase
           .from('daily_progress_logs')
@@ -1013,13 +1011,8 @@ export const employeeProfileService = {
           .maybeSingle(),
         supabase.from('employee_targets').select('*').eq('user_id', effectiveUserId),
         supabase
-          .from('deals')
-          .select('*')
-          .eq('owner_id', effectiveUserId)
-          .eq('is_deleted', false),
-        supabase
           .from('clients')
-          .select('id, created_at')
+          .select('*')
           .eq('owner_id', effectiveUserId)
           .eq('is_deleted', false),
         supabase.from('leave_types').select('*').eq('is_active', true),
@@ -1035,7 +1028,6 @@ export const employeeProfileService = {
           .gte('start_date', `${year}-01-01`)
           .lte('start_date', `${year}-12-31`)
           .order('start_date', { ascending: false }),
-        supabase.from('crm_settings').select('default_usd_to_npr').eq('id', 1).maybeSingle(),
       ]);
 
       if (logsRes.error) throw new Error(logsRes.error.message);
@@ -1049,21 +1041,16 @@ export const employeeProfileService = {
       empTargets = ((empTgtRes.data || []) as EmployeeTarget[]).filter((t) =>
         targetCoversMonth(t, year, month1To12, month),
       );
-      ownDeals = (dealsRes.data || []) as Deal[];
-      ownClientsCountInMonth = (clientsRes.data || []).filter(
-        (c) => typeof c.created_at === 'string' && c.created_at.slice(0, 7) === month,
-      ).length;
+      ownClientsInMonth = ((clientsRes.data || []) as Client[]).filter(
+        (c) => (c.converted_at || c.created_at || '').slice(0, 7) === month,
+      );
       leaveTypes = (ltRes.data || []) as LeaveType[];
       leaveBalances = (lbRes.data || []) as LeaveBalance[];
       leaveRequests = (lrRes.data || []) as LeaveRequest[];
-      if (settingsRes.data?.default_usd_to_npr) {
-        fxRate = Number(settingsRes.data.default_usd_to_npr);
-      }
     } else {
       const db = loadLocalDb();
       const foundProf = db.profiles.find((p) => p.id === effectiveUserId);
       if (foundProf) targetProfile = foundProf;
-      fxRate = db.settings?.default_usd_to_npr || 135.5;
 
       monthDailyLogs = (db.dailyLogs || []).filter(
         (l) => l.user_id === effectiveUserId && l.log_date.slice(0, 7) === month,
@@ -1075,12 +1062,12 @@ export const employeeProfileService = {
       empTargets = (db.employeeTargets || []).filter(
         (t) => t.user_id === effectiveUserId && targetCoversMonth(t, year, month1To12, month),
       );
-      ownDeals = (db.deals || []).filter(
-        (d) => d.owner_id === effectiveUserId && !d.is_deleted,
+      ownClientsInMonth = (db.clients || []).filter(
+        (c) =>
+          c.owner_id === effectiveUserId &&
+          !c.is_deleted &&
+          (c.converted_at || c.created_at).slice(0, 7) === month,
       );
-      ownClientsCountInMonth = (db.clients || []).filter(
-        (c) => c.owner_id === effectiveUserId && !c.is_deleted && c.created_at.slice(0, 7) === month,
-      ).length;
       leaveTypes = db.leaveTypes || [];
       leaveBalances = (db.leaveBalances || []).filter(
         (lb) => lb.user_id === effectiveUserId && lb.year === year,
@@ -1100,14 +1087,11 @@ export const employeeProfileService = {
     const kpis: EmployeeKpiItem[] = [];
 
     if (salesTarget) {
-      const wonInMonth = ownDeals.filter(
-        (d) => d.stage === 'won' && (d.closed_at || d.updated_at).slice(0, 7) === month,
+      const ownClientsCountInMonth = ownClientsInMonth.length;
+      const wonRevenueNpr = ownClientsInMonth.reduce(
+        (sum, c) => sum + Math.round(Number(c.onboarded_value_npr) || 0),
+        0,
       );
-      const wonRevenueNpr = wonInMonth.reduce((sum, d) => {
-        const raw = d.deal_value ?? d.value ?? 0;
-        const npr = d.deal_value_npr || (d.currency === 'USD' ? raw * fxRate : raw);
-        return sum + Math.round(npr);
-      }, 0);
 
       if (salesTarget.revenue_target_npr > 0) {
         const pct = Math.min(100, Math.round((wonRevenueNpr / salesTarget.revenue_target_npr) * 100));
@@ -1118,19 +1102,6 @@ export const employeeProfileService = {
           formattedProgress: formatNpr(wonRevenueNpr),
           progressPct: pct,
           status: deriveKpiStatus(wonRevenueNpr, salesTarget.revenue_target_npr),
-        });
-      }
-
-      if (salesTarget.deals_won_target > 0) {
-        const wonCount = wonInMonth.length;
-        const pct = Math.min(100, Math.round((wonCount / salesTarget.deals_won_target) * 100));
-        kpis.push({
-          id: `${salesTarget.id}:deals_won`,
-          label: 'Deals Won',
-          formattedTarget: `${salesTarget.deals_won_target}`,
-          formattedProgress: `${wonCount}`,
-          progressPct: pct,
-          status: deriveKpiStatus(wonCount, salesTarget.deals_won_target),
         });
       }
 

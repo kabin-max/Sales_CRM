@@ -9,7 +9,7 @@ import {
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { AuditLog, Client, Deal, Activity } from '../../types/crm';
+import { AuditLog, Client, Activity } from '../../types/crm';
 
 function summarizeLogDetails(log: AuditLog): string {
   const raw = log.details ?? log.new_data;
@@ -34,9 +34,8 @@ export const AuditSecurityPage: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [deletedRecords, setDeletedRecords] = useState<{
     clients: Client[];
-    deals: Deal[];
     activities: Activity[];
-  }>({ clients: [], deals: [], activities: [] });
+  }>({ clients: [], activities: [] });
 
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -85,7 +84,7 @@ export const AuditSecurityPage: React.FC = () => {
     });
   }, [auditLogs, actionFilter, searchQuery]);
 
-  const handleRestore = async (tableName: 'clients' | 'deals' | 'activities', id: string) => {
+  const handleRestore = async (tableName: 'clients' | 'activities', id: string) => {
     try {
       await crmStore.restoreSoftDeletedRecord(tableName, id);
       showToast('Record restored', 'success');
@@ -99,9 +98,8 @@ export const AuditSecurityPage: React.FC = () => {
   const handleExportDatabase = async () => {
     try {
       setExporting(true);
-      const [clients, deals, activities, logs] = await Promise.all([
+      const [clients, activities, logs] = await Promise.all([
         crmStore.getClients(),
-        crmStore.getDeals(),
         crmStore.getActivities(),
         crmStore.getAuditLogs(),
       ]);
@@ -113,14 +111,12 @@ export const AuditSecurityPage: React.FC = () => {
         company: c.company || c.company_name,
         contact_person: c.name || c.contact_name,
         source: c.leadSource || c.source,
+        onboarded_value_npr: c.onboarded_value_npr ?? 0,
         owner_id: c.ownerId || c.owner_id,
         created_at: c.created_at,
       }));
       const clientsSheet = XLSX.utils.json_to_sheet(safeClientSummary);
       XLSX.utils.book_append_sheet(wb, clientsSheet, 'Clients Summary');
-
-      const dealsSheet = XLSX.utils.json_to_sheet(deals);
-      XLSX.utils.book_append_sheet(wb, dealsSheet, 'Deals');
 
       const activitiesSheet = XLSX.utils.json_to_sheet(activities);
       XLSX.utils.book_append_sheet(wb, activitiesSheet, 'Activities');
@@ -146,7 +142,6 @@ export const AuditSecurityPage: React.FC = () => {
 
   const totalDeletedCount =
     deletedRecords.clients.length +
-    deletedRecords.deals.length +
     deletedRecords.activities.length;
 
   return (
@@ -323,7 +318,7 @@ export const AuditSecurityPage: React.FC = () => {
           <div className="crm-empty">
             <h3 className="text-sm font-semibold text-slate-900">No deleted items</h3>
             <p className="mt-1 text-xs text-slate-500">
-              Deleted clients, deals, and tasks will appear here for recovery.
+              Deleted clients and tasks will appear here for recovery.
             </p>
           </div>
         ) : (
@@ -347,26 +342,6 @@ export const AuditSecurityPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleRestore('clients', c.id)}
-                        className="crm-btn-secondary h-7 px-2.5"
-                      >
-                        <ArrowClockwise aria-hidden="true" weight="bold" size={12} />
-                        <span>Restore</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-
-                {deletedRecords.deals.map((d) => (
-                  <tr key={`deal-${d.id}`}>
-                    <td><span className="crm-badge crm-badge-rose">Deal</span></td>
-                    <td className="font-semibold text-slate-900">{d.title}</td>
-                    <td className="font-mono tabular-nums text-slate-500">
-                      {d.currency} {d.value ?? d.deal_value ?? 0}
-                    </td>
-                    <td className="text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleRestore('deals', d.id)}
                         className="crm-btn-secondary h-7 px-2.5"
                       >
                         <ArrowClockwise aria-hidden="true" weight="bold" size={12} />

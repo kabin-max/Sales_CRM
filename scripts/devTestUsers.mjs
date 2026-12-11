@@ -65,8 +65,6 @@ function emptyDb() {
     profiles: [],
     invitations: [],
     clients: [],
-    deals: [],
-    stageHistory: [],
     activities: [],
     dailyLogs: [],
     targets: [],

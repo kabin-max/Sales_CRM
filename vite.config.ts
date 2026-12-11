@@ -18,6 +18,7 @@ import {
   verifyEmployeeOwnsRow,
   checkStorageAllowed,
   checkFunctionAllowed,
+  CMS_READ_ONLY_TABLES,
   isSafeSelectString,
   isSafeStoragePath,
   isMissingColumnError,
@@ -35,12 +36,21 @@ import {
   type DevDbRecord,
   type BridgeActorContext,
 } from './server/cmsBridge';
+import { customFieldsDevPlugin } from './server/customFieldsDevPlugin';
+import { partnerBillingDevPlugin } from './server/partnerBillingDevPlugin';
+import {
+  createPortalPublisher,
+  portalPublisherEnabled,
+} from './supabase-crm/supabase/functions/_shared/billing/portalPublisher';
 
 // ---------------------------------------------------------------------------
 // DB helpers
 // ---------------------------------------------------------------------------
 
 const DB_PATH = path.resolve(__dirname, '.local-crm-db.json');
+/** Dev store for partner custom fields (production uses the dedicated CRM Supabase project). */
+const CUSTOM_FIELDS_STORE_PATH = path.resolve(__dirname, '.local-crm-custom-fields.json');
+const PARTNER_BILLS_STORE_PATH = path.resolve(__dirname, '.local-crm-partner-bills.json');
 
 function readDevDb(): DevDbRecord {
   if (!fs.existsSync(DB_PATH)) return {};
@@ -742,6 +752,13 @@ function digoCmsBridgePlugin(config: {
             return;
           }
 
+          if (CMS_READ_ONLY_TABLES.has(table)) {
+            sendJson(res, 403, {
+              error: `FORBIDDEN: "${table}" belongs to Digo CMS and is read-only in the CRM. Create bills in Invoices & Billing.`,
+            });
+            return;
+          }
+
           if (op === 'delete' && actor.orgRole === 'employee') {
             sendJson(res, 403, { error: 'FORBIDDEN: Employees cannot delete records.' });
             return;
@@ -1126,6 +1143,68 @@ export default defineConfig(({ mode, command }) => {
         googleClientId,
         devQuickLoginEnabled,
         devPort,
+      }),
+      customFieldsDevPlugin({
+        storePath: CUSTOM_FIELDS_STORE_PATH,
+        devPort,
+        timeZone: localEnv.VITE_APP_TIMEZONE || 'Asia/Kathmandu',
+        resolveActor: (authHeader, devTokenHeader) =>
+          resolveActor(authHeader, devTokenHeader, allowedDomains, devQuickLoginEnabled, googleClientId, readDevDb),
+        // READ-ONLY existence check against partner_profiles (SELECT only).
+        partnerExists: async (partnerId) => {
+          if (!publicSupabaseUrl || !serverServiceRoleKey) return null;
+          try {
+            const client = createClient(publicSupabaseUrl, serverServiceRoleKey, {
+              auth: { persistSession: false, autoRefreshToken: false },
+            });
+            const { data, error } = await client.from('partner_profiles').select('id').eq('id', partnerId).limit(1);
+            if (error) return null;
+            return (data ?? []).length > 0;
+          } catch {
+            return null;
+          }
+        },
+        rejectCrossOrigin,
+        readJsonBody,
+        sendJson,
+      }),
+      partnerBillingDevPlugin({
+        storePath: PARTNER_BILLS_STORE_PATH,
+        devPort,
+        timeZone: localEnv.VITE_APP_TIMEZONE || 'Asia/Kathmandu',
+        resolveActor: (authHeader, devTokenHeader) =>
+          resolveActor(authHeader, devTokenHeader, allowedDomains, devQuickLoginEnabled, googleClientId, readDevDb),
+        // READ-ONLY partner name/email for the bill snapshot (SELECT only).
+        getPartner: async (partnerId) => {
+          if (!publicSupabaseUrl || !serverServiceRoleKey) return undefined;
+          try {
+            const client = createClient(publicSupabaseUrl, serverServiceRoleKey, {
+              auth: { persistSession: false, autoRefreshToken: false },
+            });
+            const { data, error } = await client
+              .from('partner_profiles')
+              .select('id, company_name, email')
+              .eq('id', partnerId)
+              .limit(1);
+            if (error) return undefined;
+            const row = (data ?? [])[0] as { company_name?: string | null; email?: string | null } | undefined;
+            return row ? { company_name: row.company_name ?? '', email: row.email ?? '' } : null;
+          } catch {
+            return undefined;
+          }
+        },
+        // "Send to partner's portal": the ONLY write to the shared project (approved exception).
+        // Off unless PARTNER_PORTAL_SEND_ENABLED=true is set in .env.
+        portal: portalPublisherEnabled({
+          enabled: String(localEnv.PARTNER_PORTAL_SEND_ENABLED || '').toLowerCase() === 'true',
+          sharedSupabaseUrl: publicSupabaseUrl,
+          writeKey: serverServiceRoleKey || null,
+        })
+          ? createPortalPublisher({ enabled: true, sharedSupabaseUrl: publicSupabaseUrl, writeKey: serverServiceRoleKey })
+          : null,
+        rejectCrossOrigin,
+        readJsonBody,
+        sendJson,
       }),
     ],
     define: {

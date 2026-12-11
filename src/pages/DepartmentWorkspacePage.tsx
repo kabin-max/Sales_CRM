@@ -40,7 +40,6 @@ import {
   CurrencyCode,
   type AuditLog,
   type Client,
-  type Deal,
   type Department,
   type EmailProvisioningRequest,
   type HandoffTask,
@@ -122,7 +121,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
-  const [deals, setDeals] = useState<Deal[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [handoffs, setHandoffs] = useState<HandoffTask[]>([]);
   const [dailyLogs, setDailyLogs] = useState<Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>>([]);
@@ -170,7 +168,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           const [
             p,
             c,
-            d,
             l,
             h,
             dLogs,
@@ -190,7 +187,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           ] = await Promise.all([
             crmStore.getProfiles(),
             needSales ? crmStore.getClients().catch(() => []) : Promise.resolve([]),
-            needSales ? crmStore.getDeals().catch(() => []) : Promise.resolve([]),
             needSales ? crmStore.getLeads().catch(() => []) : Promise.resolve([]),
             needFinance || needSupport || needSales
               ? crmStore.getHandoffTasks().catch(() => [])
@@ -276,7 +272,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           if (isCancelled()) return;
           setProfiles(p);
           setClients(c);
-          setDeals(d);
           setLeads(l);
           setHandoffs(h);
           setDailyLogs(dLogs);
@@ -441,7 +436,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
     const summaryInput: AdminOverviewSummaryInput = {
       profiles,
       clients,
-      deals,
       leads,
       handoffs,
       dailyLogs,
@@ -482,9 +476,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
         (p) => normalizeDepartmentCode(p.department_code ?? p.role) === d.code && p.status === 'active'
       ).length,
     }));
-    const wonValue = deals
-      .filter((d) => d.stage === 'won')
-      .reduce((sum, d) => sum + (d.deal_value_npr || d.deal_value || 0), 0);
+    const wonValue = clients.reduce((sum, c) => sum + (Number(c.onboarded_value_npr) || 0), 0);
     const pendingHandoffs = handoffs.filter((h) => h.status !== 'completed').length;
 
     const myHomePath = departmentHomePath(deptCode);
@@ -727,7 +719,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                     <span className="crm-kpi-label">Clients</span>
                     <div className="mt-2 crm-kpi-value">{clients.length}</div>
                     <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                      <span>{deals.length} deals</span>
+                      <span>{leads.length} leads</span>
                       <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
                         Directory <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
                       </span>
@@ -898,7 +890,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
               </div>
             )}
 
-            {/* Role-Scoped Grouped Summary (Admin = all 7 Â· Team Lead = own dept + workspace Â· Employee = personal workspace) */}
+            {/* Role-Scoped Grouped Summary (Admin = all 7 · Team Lead = own dept + workspace · Employee = personal workspace) */}
             <AdminGroupedSummarySection
               title={adminOverviewVisibility.title}
               description={adminOverviewVisibility.scopeDescription}
@@ -1001,7 +993,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                             {granted ? (
                               <span className="crm-badge crm-badge-emerald">Allowed</span>
                             ) : (
-                              <span className="text-slate-300">â€”</span>
+                              <span className="text-slate-300">—</span>
                             )}
                           </td>
                         );
@@ -1084,7 +1076,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             <span className="crm-kpi-label">Blog Posts</span>
             <div className="mt-2 crm-kpi-value">{cmsBlogs.length}</div>
             <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-              <span>{publishedCount} published Â· {reviewCount} in review</span>
+              <span>{publishedCount} published · {reviewCount} in review</span>
               <span className="inline-flex items-center gap-0.5 shrink-0 font-medium text-blue-600">
                 Blogs <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
               </span>
@@ -1388,7 +1380,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                             <div className="text-[11px] text-slate-500">{req.job_title || 'New Hire'}</div>
                           </td>
                           <td className="font-mono text-[11px] text-slate-800">
-                            {req.provisioned_email || req.requested_company_email || 'â€”'}
+                            {req.provisioned_email || req.requested_company_email || '—'}
                           </td>
                           <td className="text-xs text-slate-600">{req.personal_email}</td>
                           <td>
@@ -1436,7 +1428,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                               <span className="text-[11px] text-slate-400">
                                 {req.status === 'provisioned'
                                   ? `Mail: ${req.welcome_email_status.replace('_', ' ')}`
-                                  : req.rejection_reason || 'â€”'}
+                                  : req.rejection_reason || '—'}
                               </span>
                             )}
                           </td>
@@ -1482,7 +1474,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                           <td className="font-semibold text-slate-900">{p.full_name}</td>
                           <td>{p.email}</td>
                           <td>{departmentDisplayName(resolveDepartmentCode(p))}</td>
-                          <td className="text-slate-500">{p.job_title || 'â€”'}</td>
+                          <td className="text-slate-500">{p.job_title || '—'}</td>
                           <td>
                             <span
                               className={`crm-badge capitalize ${
@@ -1756,13 +1748,13 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                         <td className="font-semibold text-slate-800">{item.company_name}</td>
                         <td className="text-right font-mono font-semibold tabular-nums text-slate-900">
                           {formatCurrency(
-                            item.invoice_amount_npr || Math.round(item.deal_value_npr * 1.13),
+                            item.invoice_amount_npr || Math.round(item.value_npr * 1.13),
                             CurrencyCode.NPR
                           )}
                         </td>
                         <td className="text-right font-mono tabular-nums text-slate-600">
                           {formatCurrency(
-                            item.tds_amount_npr || Math.round(item.deal_value_npr * 0.015),
+                            item.tds_amount_npr || Math.round(item.value_npr * 0.015),
                             CurrencyCode.NPR
                           )}
                         </td>
@@ -1807,7 +1799,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                     <tr>
                       <th>Company</th>
                       <th>AWS Account</th>
-                      <th className="text-right">Deal Value</th>
+                      <th className="text-right">Value</th>
                       <th>Status</th>
                     </tr>
                   </thead>
@@ -1819,7 +1811,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                           {item.aws_account_id || 'Pending ID'}
                         </td>
                         <td className="text-right font-mono font-semibold tabular-nums text-slate-900">
-                          {formatCurrency(item.deal_value_npr, CurrencyCode.NPR)}
+                          {formatCurrency(item.value_npr, CurrencyCode.NPR)}
                         </td>
                         <td>
                           <span className="crm-badge crm-badge-neutral capitalize">
@@ -2112,8 +2104,8 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-slate-900 truncate">{profile?.full_name}</h2>
               <p className="text-xs text-slate-500 truncate">
-                {profile?.email} Â· {departmentDisplayName(deptCode)}
-                {profile?.job_title ? ` Â· ${profile.job_title}` : ''}
+                {profile?.email} · {departmentDisplayName(deptCode)}
+                {profile?.job_title ? ` · ${profile.job_title}` : ''}
               </p>
             </div>
           </div>

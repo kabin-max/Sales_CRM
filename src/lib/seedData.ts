@@ -4,8 +4,6 @@ import type {
   Client,
   CrmSettings,
   DailyProgressLog,
-  Deal,
-  DealStageHistory,
   DepartmentTarget,
   EmailProvisioningRequest,
   EmployeeContract,
@@ -37,8 +35,6 @@ export interface CrmDatabaseState {
   profiles: Profile[];
   invitations: UserInvitation[];
   clients: Client[];
-  deals: Deal[];
-  stageHistory: DealStageHistory[];
   activities: Activity[];
   dailyLogs: DailyProgressLog[];
   targets: SalesTarget[];
@@ -135,8 +131,6 @@ export function createEmptyDatabaseState(): CrmDatabaseState {
     profiles: [],
     invitations: [],
     clients: [],
-    deals: [],
-    stageHistory: [],
     activities: [],
     dailyLogs: [],
     targets: [],

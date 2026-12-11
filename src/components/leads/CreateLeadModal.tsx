@@ -3,15 +3,16 @@ import { X, CircleNotch, Warning, Check } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { canAssignSalesRecordOwner, isAssignableSalesOwner } from '../../lib/rbac';
 import {
   LeadSource,
   LEAD_SOURCE_LABELS,
   LeadInterest,
   LEAD_INTERESTS,
   Lead,
-  UserRole,
   Profile,
 } from '../../types/crm';
+import { logLoadError } from '../../lib/logLoadError';
 
 interface CreateLeadModalProps {
   isOpen: boolean;
@@ -50,7 +51,8 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
   const [notes, setNotes] = useState('');
   const [assignedOwnerId, setAssignedOwnerId] = useState(user?.id || '');
 
-  const isAdmin = profile?.role === UserRole.ADMIN;
+  // Admin and Sales Team Leads may assign the owner; the data layer enforces scope.
+  const canAssignOwner = canAssignSalesRecordOwner(profile);
 
   useEffect(() => {
     if (isOpen) {
@@ -67,11 +69,11 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
       setDuplicateWarning(null);
       setAssignedOwnerId(user?.id || '');
 
-      if (isAdmin) {
-        crmStore.getProfiles().then(setProfiles);
+      if (canAssignOwner) {
+        crmStore.getProfiles().then(setProfiles).catch(logLoadError('profiles'));
       }
     }
-  }, [isOpen, user?.id, isAdmin]);
+  }, [isOpen, user?.id, canAssignOwner]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -356,7 +358,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                 </select>
               </div>
 
-              {isAdmin && (
+              {canAssignOwner && (
                 <div>
                   <label htmlFor="lead-owner" className="crm-label">Sales Person</label>
                   <select
@@ -366,7 +368,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     className="crm-select w-full"
                   >
                     {profiles
-                      .filter((p) => p.status === 'active')
+                      .filter(isAssignableSalesOwner)
                       .map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.full_name} ({p.role})

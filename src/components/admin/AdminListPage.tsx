@@ -148,8 +148,15 @@ export function AdminListPage<T>({
   const handleExport = async () => {
     try {
       setExporting(true);
-      const all = await effectiveConfig.load({ ...query, page: 1, pageSize: 100 });
-      const rows = all.rows.map((row) => {
+      // Pages are capped at 100 rows, so walk every page to export the full,
+      // filtered list rather than just the first 100.
+      const allRows: T[] = [];
+      for (let page = 1; ; page += 1) {
+        const res = await effectiveConfig.load({ ...query, page, pageSize: 100 });
+        allRows.push(...res.rows);
+        if (page * res.pageSize >= res.total || res.rows.length === 0) break;
+      }
+      const rows = allRows.map((row) => {
         const record: Record<string, unknown> = {};
         for (const column of effectiveConfig.columns) {
           record[column.label] = column.csv ? column.csv(row) : String(column.render(row) ?? '');

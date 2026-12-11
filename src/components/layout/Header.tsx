@@ -43,7 +43,6 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/admin/sales/leads': 'All Sales Leads',
   '/admin/sales/clients': 'All Sales Clients',
   '/admin/sales/follow-ups': 'All Sales Follow-ups',
-  '/admin/sales/deals': 'All Sales Deals',
   '/admin/sales/partners': 'Partners & Bills',
   '/admin/sales/inquiries': 'Sales Inquiries',
   '/admin/support/dashboard': 'Support Management Dashboard',

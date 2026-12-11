@@ -11,7 +11,7 @@ import {
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { Activity, ActivityType, Client, Deal, Lead } from '../types/crm';
+import { Activity, ActivityType, Client, Lead } from '../types/crm';
 import { LogActivityModal } from '../components/activities/LogActivityModal';
 import {
   getFollowUpDueStatus,
@@ -53,7 +53,6 @@ export const TasksPage: React.FC = () => {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -73,16 +72,14 @@ export const TasksPage: React.FC = () => {
     try {
       setLoading(true);
       setLoadError(null);
-      const [allActs, allClients, allLeads, allDeals] = await Promise.all([
+      const [allActs, allClients, allLeads] = await Promise.all([
         crmStore.getActivities(),
         crmStore.getClients(),
         crmStore.getLeads(),
-        crmStore.getDeals(),
       ]);
       setActivities(allActs);
       setClients(allClients);
       setLeads(allLeads);
-      setDeals(allDeals);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load tasks';
       setLoadError(message);
@@ -110,7 +107,6 @@ export const TasksPage: React.FC = () => {
 
   const clientMap = useMemo(() => new Map(clients.map((c) => [c.id, c])), [clients]);
   const leadMap = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads]);
-  const dealMap = useMemo(() => new Map(deals.map((d) => [d.id, d])), [deals]);
 
   const { overdue, today, upcoming, completed } = useMemo(() => {
     const overdueList: Activity[] = [];
@@ -208,8 +204,6 @@ export const TasksPage: React.FC = () => {
   const renderTaskItem = (act: Activity, isOverdue: boolean = false) => {
     const client = clientMap.get(act.clientId || act.client_id || '');
     const lead = leadMap.get(act.leadId || act.lead_id || '');
-    const deal =
-      act.dealId || act.deal_id ? dealMap.get(act.dealId || act.deal_id || '') : null;
     const targetLabel = lead
       ? `Lead: ${lead.name}${lead.company_name ? ` · ${lead.company_name}` : ''}`
       : client?.name || client?.contact_name || 'Client';

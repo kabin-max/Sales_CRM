@@ -47,7 +47,7 @@ async function createLeadAs(actorId: string, overrides: Record<string, unknown> 
   } as Parameters<typeof crmStore.createLead>[0]);
 }
 
-describe('Lead Pipeline calendar â€” Phase C', () => {
+describe('Lead Pipeline calendar — Phase C', () => {
   beforeEach(async () => {
     window.localStorage.clear();
     counter = 0;

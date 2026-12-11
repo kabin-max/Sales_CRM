@@ -69,4 +69,13 @@ describe('RBAC permissions & SQL parity', () => {
     expect(salesNav).not.toContain('/finance/billing');
     expect(salesNav).not.toContain('/hr/leave');
   });
+
+  it('shows Invoices & Billing to finance employees and team leads', () => {
+    for (const orgRole of ['employee', 'team_lead'] as const) {
+      const perms = resolvePermissions({ role: 'finance', department_code: 'finance', org_role: orgRole, status: 'active' });
+      const nav = getVisibleNavItems(perms, { orgRole }).map((i) => i.path);
+      expect(nav, orgRole).toContain('/finance/billing');
+      expect(nav, orgRole).toContain('/finance/aws-cleaner');
+    }
+  });
 });

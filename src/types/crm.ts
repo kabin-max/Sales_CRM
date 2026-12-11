@@ -49,17 +49,6 @@ export const InviteStatus = {
   REVOKED: 'revoked' as const,
 };
 
-export type DealStage = 'new' | 'contacted' | 'discovery' | 'quoted' | 'negotiation' | 'won' | 'lost';
-export const DealStage = {
-  NEW: 'new' as const,
-  CONTACTED: 'contacted' as const,
-  DISCOVERY: 'discovery' as const,
-  QUOTED: 'quoted' as const,
-  NEGOTIATION: 'negotiation' as const,
-  WON: 'won' as const,
-  LOST: 'lost' as const,
-};
-
 export type CurrencyCode = 'NPR' | 'USD';
 export const CurrencyCode = {
   NPR: 'NPR' as const,
@@ -289,7 +278,6 @@ export interface Lead {
   ownerId?: string;
   first_contacted_at?: string | null;
   converted_client_id?: string | null;
-  converted_deal_id?: string | null;
   converted_at?: string | null;
   is_deleted: boolean;
   deleted_at?: string | null;
@@ -311,12 +299,11 @@ export type HandoffStatus = 'pending' | 'in_progress' | 'completed' | 'blocked';
 
 export interface HandoffTask {
   id: string;
-  deal_id: string;
-  deal_title: string;
   client_id: string;
   client_name: string;
   company_name: string;
-  deal_value_npr: number;
+  /** Onboarded value of the client this task was created for (NPR). */
+  value_npr: number;
   business_line: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
   department: HandoffDepartment;
   task_type: HandoffTaskType;
@@ -418,6 +405,8 @@ export interface Client {
   source_lead_id?: string | null;
   /** Timestamp of conversion from lead. */
   converted_at?: string | null;
+  /** Value agreed when the client was onboarded (NPR). Drives sales earnings. */
+  onboarded_value_npr?: number | null;
   source: LeadSource;
   leadSource?: string;
   tags: string[];
@@ -433,66 +422,6 @@ export interface Client {
   updated_at: string;
 }
 
-export interface Deal {
-  id: string;
-  client_id: string;
-  clientId?: string;
-  owner_id: string;
-  ownerId?: string;
-  title: string;
-  stage: DealStage;
-  position: number;
-  currency: CurrencyCode;
-  deal_value: number;
-  value?: number;
-  exchange_rate_to_npr: number;
-  deal_value_npr: number;
-  expected_close_date?: string | null;
-  expectedCloseDate?: string | null;
-  next_followup_date?: string | null;
-  next_step?: string | null;
-  nextStep?: string | null;
-  next_step_date?: string | null;
-  nextStepDate?: string | null;
-  business_line?: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
-  businessLine?: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
-  deal_type?: 'one_time' | 'monthly_recurring' | 'per_seat';
-  dealType?: 'one_time' | 'monthly_recurring' | 'per_seat';
-  monthly_value_npr?: number | null;
-  monthlyValueNpr?: number | null;
-  stageEnteredAt?: string;
-  closed_at?: string | null;
-  lost_reason?: string | null;
-  lostReason?: string | null;
-  notes: string;
-  calendar_status?: CalendarEventStatus;
-  calendar_lead_text?: string | null;
-  calendar_other_status?: string | null;
-  calendar_description?: string | null;
-  is_deleted: boolean;
-  deleted_at?: string | null;
-  deleted_by?: string | null;
-  created_by: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface DealStageHistory {
-  id: string;
-  deal_id: string;
-  from_stage: DealStage | null;
-  to_stage: DealStage;
-  stage?: DealStage;
-  changed_by: string;
-  duration_seconds: number | null;
-  daysInStage?: number;
-  days_in_stage?: number;
-  enteredAt?: string;
-  entered_at?: string;
-  note?: string | null;
-  changed_at: string;
-}
-
 export interface Activity {
   id: string;
   /** Nullable when the activity is scheduled against a lead. */
@@ -501,8 +430,6 @@ export interface Activity {
   /** Set when the activity is scheduled against a lead (retained after convert). */
   lead_id?: string | null;
   leadId?: string | null;
-  deal_id?: string | null;
-  dealId?: string | null;
   user_id: string;
   performedBy?: string;
   type: ActivityType;
@@ -531,7 +458,6 @@ export interface Activity {
 
 export interface ConvertLeadResult {
   client: Client;
-  deal: Deal | null;
   lead: Lead;
   alreadyConverted: boolean;
 }
@@ -548,8 +474,6 @@ export interface DailyProgressLog {
   meetings_count: number;
   meetingsCount?: number;
   followups_completed: number;
-  deals_updated: number;
-  dealsMovedCount?: number;
   summary_note: string;
   highlights?: string | null;
   blockers?: string | null;
@@ -602,7 +526,6 @@ export interface SalesTarget {
   targetAmountNpr?: number;
   clients_target?: number;
   clientsTarget?: number;
-  deals_won_target: number;
   daily_calls_target: number;
   daily_meetings_target: number;
   set_by?: string | null;
@@ -621,7 +544,6 @@ export interface SalesPersonPerformance {
   onboardedClientsCount: number;
   activeLeadsCount: number;
   confirmedEarningNpr: number;
-  openClientDealsSimulatedNpr: number;
   leadsSimulatedNpr: number;
   totalSimulatedEarningNpr: number;
 }
@@ -637,7 +559,7 @@ export type CalendarEventStatus =
 
 export interface CalendarScheduleEvent {
   id: string;
-  sourceType: 'task' | 'deal' | 'followup';
+  sourceType: 'task' | 'followup';
   recordId: string;
   /** Lead associated with the event (set for lead follow-up/task events). */
   leadId?: string | null;
@@ -650,7 +572,6 @@ export interface CalendarScheduleEvent {
   leadText?: string;
   otherStatusLabel?: string;
   description: string;
-  dealValueNpr?: number;
 }
 
 export interface CalendarDayCell {
@@ -746,11 +667,9 @@ export interface OwnershipTransfer {
   to_user_id: string;
   transferred_by: string;
   clients_count: number;
-  deals_count: number;
   tasks_count: number;
   affected_record_ids: {
     clients: string[];
-    deals: string[];
     tasks: string[];
   };
   reason: string;
@@ -787,106 +706,6 @@ export interface DuplicateCheckResult {
   clientId?: string | null;
   matched_name?: string;
 }
-
-export interface StageMetadata {
-  key: DealStage;
-  id: DealStage;
-  label: string;
-  weight: number;
-  pillBg: string;
-  pillText: string;
-  dotColor: string;
-  headerBg: string;
-  color: string;
-}
-
-export const DEAL_STAGES: StageMetadata[] = [
-  {
-    key: 'new',
-    id: 'new',
-    label: 'New Inquiry',
-    weight: 0.1,
-    pillBg: 'bg-slate-800',
-    pillText: 'text-white',
-    dotColor: 'bg-slate-600',
-    headerBg: 'bg-slate-100',
-    color: 'bg-slate-500',
-  },
-  {
-    key: 'contacted',
-    id: 'contacted',
-    label: 'Spoken To',
-    weight: 0.2,
-    pillBg: 'bg-blue-600',
-    pillText: 'text-white',
-    dotColor: 'bg-blue-600',
-    headerBg: 'bg-blue-50',
-    color: 'bg-blue-500',
-  },
-  {
-    key: 'discovery',
-    id: 'discovery',
-    label: 'Needs Checked',
-    weight: 0.4,
-    pillBg: 'bg-indigo-600',
-    pillText: 'text-white',
-    dotColor: 'bg-indigo-600',
-    headerBg: 'bg-indigo-50',
-    color: 'bg-indigo-500',
-  },
-  {
-    key: 'quoted',
-    id: 'quoted',
-    label: 'Price Sent',
-    weight: 0.6,
-    pillBg: 'bg-purple-600',
-    pillText: 'text-white',
-    dotColor: 'bg-purple-600',
-    headerBg: 'bg-purple-50',
-    color: 'bg-purple-500',
-  },
-  {
-    key: 'negotiation',
-    id: 'negotiation',
-    label: 'Final Discussion',
-    weight: 0.8,
-    pillBg: 'bg-amber-500',
-    pillText: 'text-slate-950',
-    dotColor: 'bg-amber-500',
-    headerBg: 'bg-amber-50',
-    color: 'bg-amber-500',
-  },
-  {
-    key: 'won',
-    id: 'won',
-    label: 'Confirmed (Won)',
-    weight: 1.0,
-    pillBg: 'bg-emerald-600',
-    pillText: 'text-white',
-    dotColor: 'bg-emerald-600',
-    headerBg: 'bg-emerald-50',
-    color: 'bg-emerald-500',
-  },
-  {
-    key: 'lost',
-    id: 'lost',
-    label: 'Closed (Not Won)',
-    weight: 0.0,
-    pillBg: 'bg-rose-600',
-    pillText: 'text-white',
-    dotColor: 'bg-rose-600',
-    headerBg: 'bg-rose-50',
-    color: 'bg-rose-500',
-  },
-];
-
-export const STAGE_MAP: Record<DealStage, StageMetadata> = DEAL_STAGES.reduce(
-  (acc, item) => {
-    acc[item.key] = item;
-    return acc;
-  },
-  {} as Record<DealStage, StageMetadata>
-);
 
 export const LEAD_SOURCES: string[] = [
   'Referral',
@@ -994,8 +813,6 @@ export interface QuoteEvent {
 
 export interface Quotation {
   id: string;
-  deal_id?: string | null;
-  deal_title?: string | null;
   client_id: string;
   client_name?: string;
   company_name?: string;
@@ -1248,7 +1065,6 @@ export interface Invoice {
   id: string;
   invoice_no: string;
   client_id: string;
-  deal_id?: string | null;
   currency: CurrencyCode;
   issue_date: string;
   due_date?: string | null;

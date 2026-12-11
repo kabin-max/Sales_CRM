@@ -389,10 +389,6 @@ export const DashboardPage: React.FC = () => {
       return 'bg-amber-50 text-amber-900 border-amber-300 font-semibold hover:bg-amber-100/80';
     }
 
-    if (dayEvents.some((e) => e.sourceType === 'deal')) {
-      return 'bg-blue-50 text-blue-800 border-blue-300 font-semibold hover:bg-blue-100/80';
-    }
-
     return 'bg-amber-50 text-amber-900 border-amber-300 font-semibold hover:bg-amber-100/80';
   };
 
@@ -506,7 +502,7 @@ export const DashboardPage: React.FC = () => {
               {formatCurrency(totalConfirmedSales, CurrencyCode.NPR)}
             </div>
             <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
-              <span>Won deals</span>
+              <span>Onboarded clients</span>
               <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
                 Clients <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
               </span>
@@ -813,9 +809,6 @@ export const DashboardPage: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-blue-500" /> Deal
-                </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-amber-500" /> Follow-up
                 </span>

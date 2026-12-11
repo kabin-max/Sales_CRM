@@ -3,8 +3,9 @@ import { X, CircleNotch, Warning } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { Profile, Client, Deal, Activity, UserStatus } from '../../types/crm';
+import { Profile, Client, Activity, UserStatus } from '../../types/crm';
 import { formatCurrency } from '../../lib/formatters';
+import { logLoadError } from '../../lib/logLoadError';
 
 interface PortfolioTransferModalProps {
   isOpen: boolean;
@@ -24,7 +25,6 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
 
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
-  const [deals, setDeals] = useState<Deal[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
 
   const [fromUserId, setFromUserId] = useState(defaultDepartingUserId || '');
@@ -35,10 +35,9 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      crmStore.getProfiles().then(setProfiles);
-      crmStore.getClients().then(setClients);
-      crmStore.getDeals().then(setDeals);
-      crmStore.getActivities().then(setActivities);
+      crmStore.getProfiles().then(setProfiles).catch(logLoadError('profiles'));
+      crmStore.getClients().then(setClients).catch(logLoadError('clients'));
+      crmStore.getActivities().then(setActivities).catch(logLoadError('activities'));
 
       if (defaultDepartingUserId) {
         setFromUserId(defaultDepartingUserId);
@@ -56,24 +55,21 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
   }, [isOpen, loading, onClose]);
 
   const inventory = useMemo(() => {
-    if (!fromUserId) return { clientsCount: 0, dealsCount: 0, dealsTotalNpr: 0, tasksCount: 0 };
+    if (!fromUserId) return { clientsCount: 0, clientsTotalNpr: 0, tasksCount: 0 };
 
     const userClients = clients.filter((c) => c.ownerId === fromUserId);
-    const userDeals = deals.filter((d) => d.ownerId === fromUserId);
     const userTasks = activities.filter((a) => a.performedBy === fromUserId && !a.isCompleted);
-
-    const totalNpr = userDeals.reduce((sum, d) => {
-      const val = d.deal_value ?? d.value ?? 0;
-      return sum + (d.currency === 'USD' ? val * 136.5 : val);
-    }, 0);
+    const totalNpr = userClients.reduce(
+      (sum, c) => sum + (Number(c.onboarded_value_npr) || 0),
+      0
+    );
 
     return {
       clientsCount: userClients.length,
-      dealsCount: userDeals.length,
-      dealsTotalNpr: totalNpr,
+      clientsTotalNpr: totalNpr,
       tasksCount: userTasks.length,
     };
-  }, [fromUserId, clients, deals, activities]);
+  }, [fromUserId, clients, activities]);
 
   if (!isOpen) return null;
 
@@ -103,7 +99,7 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
       });
 
       showToast(
-        `Reassigned ${result.transferredClients} clients and ${result.transferredDeals} deals.`,
+        `Reassigned ${result.transferredClients} clients and ${result.transferredTasks} open tasks.`,
         'success'
       );
       onTransferred();
@@ -185,17 +181,11 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
 
             {fromUserId && (
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
-                <div className="grid grid-cols-3 divide-x divide-slate-200 text-center text-xs">
+                <div className="grid grid-cols-2 divide-x divide-slate-200 text-center text-xs">
                   <div>
                     <div className="text-[11px] text-slate-500">Clients</div>
                     <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900">
                       {inventory.clientsCount}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Deals</div>
-                    <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-900">
-                      {inventory.dealsCount}
                     </div>
                   </div>
                   <div>
@@ -206,9 +196,9 @@ export const PortfolioTransferModal: React.FC<PortfolioTransferModalProps> = ({
                   </div>
                 </div>
                 <div className="border-t border-slate-200/70 pt-2 flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Total Deal Value</span>
+                  <span className="text-slate-500">Total Onboarded Value</span>
                   <span className="font-mono font-semibold tabular-nums text-slate-900">
-                    {formatCurrency(inventory.dealsTotalNpr, 'NPR')}
+                    {formatCurrency(inventory.clientsTotalNpr, 'NPR')}
                   </span>
                 </div>
               </div>

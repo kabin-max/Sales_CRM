@@ -1,6 +1,6 @@
 import { crmStore } from '@/lib/crmStore';
 import { salesLeadsConfig } from './salesLeads';
-import { salesClientsConfig, salesDealsConfig, salesFollowUpsConfig } from './salesModules';
+import { salesClientsConfig, salesFollowUpsConfig } from './salesModules';
 import { salesInquiriesConfig, salesPartnersConfig } from './salesMoreModules';
 import { supportInquiriesConfig, supportTicketsConfig } from './supportModules';
 import { supportConsultationsConfig, supportOpsHandoffsConfig } from './supportMoreModules';
@@ -15,7 +15,6 @@ export const ADMIN_MODULES: Record<string, AdminModuleConfig<any>> = {
   'sales-leads': salesLeadsConfig,
   'sales-clients': salesClientsConfig,
   'sales-follow-ups': salesFollowUpsConfig,
-  'sales-deals': salesDealsConfig,
   'sales-partners': salesPartnersConfig,
   'sales-inquiries': salesInquiriesConfig,
   'support-tickets': supportTicketsConfig,

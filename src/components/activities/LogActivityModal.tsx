@@ -3,7 +3,7 @@ import { X, CircleNotch } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { ActivityType, Client, Deal, Lead } from '../../types/crm';
+import { ActivityType, Client, Lead } from '../../types/crm';
 import { buildKathmanduDateTimeIso, getKathmanduDateString } from '../../lib/formatters';
 
 interface LogActivityModalProps {
@@ -12,7 +12,6 @@ interface LogActivityModalProps {
   onLogged: () => void;
   defaultClientId?: string;
   defaultLeadId?: string;
-  defaultDealId?: string;
   defaultType?: ActivityType;
   defaultDate?: string;
   scheduleMode?: boolean;
@@ -26,7 +25,6 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
   onLogged,
   defaultClientId,
   defaultLeadId,
-  defaultDealId,
   defaultType,
   defaultDate,
   scheduleMode = false,
@@ -36,12 +34,10 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [clients, setClients] = useState<Client[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [deals, setDeals] = useState<Deal[]>([]);
   const [targetType, setTargetType] = useState<TargetType>(defaultLeadId ? 'lead' : 'client');
   const [type, setType] = useState<ActivityType>(defaultType || ActivityType.CALL);
   const [clientId, setClientId] = useState(defaultClientId || '');
   const [leadId, setLeadId] = useState(defaultLeadId || '');
-  const [dealId, setDealId] = useState(defaultDealId || '');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState<number | ''>(15);
@@ -54,7 +50,6 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
     if (!isOpen) return;
     crmStore.getClients().then(setClients).catch(() => setClients([]));
     crmStore.getLeads().then(setLeads).catch(() => setLeads([]));
-    crmStore.getDeals().then(setDeals).catch(() => setDeals([]));
     if (defaultClientId) {
       setTargetType('client');
       setClientId(defaultClientId);
@@ -63,11 +58,10 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
       setTargetType('lead');
       setLeadId(defaultLeadId);
     }
-    if (defaultDealId) setDealId(defaultDealId);
     setType(defaultType || ActivityType.CALL);
     setFollowUpDate(defaultDate || getKathmanduDateString());
     setFollowUpTime('10:00');
-  }, [isOpen, defaultClientId, defaultLeadId, defaultDealId, defaultType, defaultDate]);
+  }, [isOpen, defaultClientId, defaultLeadId, defaultType, defaultDate]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -83,7 +77,6 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
   const isFollowUpMode = scheduleMode || type === ActivityType.FOLLOW_UP;
   const unconvertedLeads = leads.filter((lead) => lead.status !== 'converted');
   const selectedLead = unconvertedLeads.find((lead) => lead.id === leadId);
-  const filteredDeals = clientId ? deals.filter((d) => d.clientId === clientId) : deals;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,7 +96,6 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
       await crmStore.createActivity({
         type,
         ...target,
-        dealId: targetType === 'client' ? dealId || undefined : undefined,
         performedBy: user?.id || '',
         title: title.trim(),
         description: description.trim() || undefined,
@@ -117,7 +109,6 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
         await crmStore.createActivity({
           type: ActivityType.FOLLOW_UP,
           ...target,
-          dealId: targetType === 'client' ? dealId || undefined : undefined,
           performedBy: user?.id || '',
           title: followUpTitle.trim() || `Follow up: ${title.trim()}`,
           activityDate: buildKathmanduDateTimeIso(followUpDate, followUpTime || '10:00'),
@@ -217,7 +208,7 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
                 </select>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 <div>
                   <label htmlFor="act-client" className="crm-label">
                     Client <span className="text-rose-500">*</span>
@@ -233,22 +224,6 @@ export const LogActivityModal: React.FC<LogActivityModalProps> = ({
                     {clients.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name} {c.company ? `(${c.company})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="act-deal" className="crm-label">Linked Deal</label>
-                  <select
-                    id="act-deal"
-                    value={dealId}
-                    onChange={(e) => setDealId(e.target.value)}
-                    className="crm-select w-full"
-                  >
-                    <option value="">None</option>
-                    {filteredDeals.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.title}
                       </option>
                     ))}
                   </select>

@@ -114,20 +114,33 @@ describe('Daily progress report history access control', () => {
       })
     ).rejects.toThrow(/FORBIDDEN/);
 
-    // Admin-only wrapper is also denied.
+    // The member-report wrapper is denied to employees too.
     await expect(
       crmStore.getAdminDailyProgressReports(TEST_USERS.SALES_SITA)
     ).rejects.toThrow(/FORBIDDEN/);
+  });
 
-    // A team lead is not an admin and must be blocked too.
+  it('lets a Team Lead read their own team member reports but not other departments', async () => {
+    await submitReport(TEST_USERS.SALES_SITA, getKathmanduDateString(), 'Sita team report');
+    await submitReport(TEST_USERS.OPS_NITESH, getKathmanduDateString(), 'Support report');
+
     const db = loadLocalDb();
     const lead = db.profiles.find((p) => p.id === TEST_USERS.SALES_BIKASH)!;
     lead.org_role = 'team_lead';
     lead.department_code = 'sales';
     saveLocalDb(db);
     setActor(lead.id);
+
+    const team = await crmStore.getAdminDailyProgressReports(TEST_USERS.SALES_SITA);
+    expect(team.logs).toHaveLength(1);
+    expect(team.logs[0].highlights).toBe('Sita team report');
+    expect(team.isOwn).toBe(false);
+
     await expect(
-      crmStore.getDailyProgressReports({ userId: TEST_USERS.SALES_SITA })
+      crmStore.getAdminDailyProgressReports(TEST_USERS.OPS_NITESH)
+    ).rejects.toThrow(/FORBIDDEN/);
+    await expect(
+      crmService.listDailyProgressReports(lead.id, { userId: TEST_USERS.OPS_NITESH })
     ).rejects.toThrow(/FORBIDDEN/);
   });
 

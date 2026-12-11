@@ -297,7 +297,16 @@ export function checkStorageAllowed(
   return false;
 }
 
+/**
+ * Partner billing: bills made in the CRM live in the dedicated CRM project
+ * (crm_billing). The CMS-owned billing table is read-only for the CRM, and the
+ * CRM never asks the CMS to email partners about bills. Applies to every role.
+ */
+export const CMS_READ_ONLY_TABLES: ReadonlySet<string> = new Set(['partner_billing']);
+export const BLOCKED_CMS_FUNCTIONS: ReadonlySet<string> = new Set(['send-billing-email']);
+
 export function checkFunctionAllowed(functionName: string, actor: BridgeActorContext): boolean {
+  if (BLOCKED_CMS_FUNCTIONS.has(functionName)) return false;
   if (actor.orgRole === 'admin') return true;
   for (const rule of FUNCTION_ALLOWLIST) {
     if (rule.functionName !== functionName) continue;

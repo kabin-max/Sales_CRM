@@ -3,8 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { MagnifyingGlass, X, ArrowRight } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
-import { Client, Deal } from '../../types/crm';
-import { formatCurrency } from '../../lib/formatters';
+import { Client } from '../../types/crm';
 import {
   PERMISSIONS,
   getVisibleNavItems,
@@ -12,29 +11,26 @@ import {
   resolveOrgRole,
   resolvePermissions,
 } from '../../lib/rbac';
+import { logLoadError } from '../../lib/logLoadError';
 
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelectDeal?: (deal: Deal) => void;
   onSelectClient?: (client: Client) => void;
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   isOpen,
   onClose,
-  onSelectDeal,
   onSelectClient,
 }) => {
   const { profile } = useAuth();
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const [deals, setDeals] = useState<Deal[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
 
   const granted = resolvePermissions(profile);
-  const canSearchDeals = hasPermission(granted, PERMISSIONS.LEAD_MANAGE);
   const canSearchClients = hasPermission(granted, [
     PERMISSIONS.LEAD_MANAGE,
     PERMISSIONS.CLIENT_VIEW_ALL,
@@ -43,19 +39,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   useEffect(() => {
     if (isOpen) {
       setQuery('');
-      if (canSearchDeals) {
-        crmStore.getDeals().then(setDeals);
-      } else {
-        setDeals([]);
-      }
       if (canSearchClients) {
-        crmStore.getClients().then(setClients);
+        crmStore.getClients().then(setClients).catch(logLoadError('clients'));
       } else {
         setClients([]);
       }
       setTimeout(() => inputRef.current?.focus(), 40);
     }
-  }, [isOpen, canSearchDeals, canSearchClients]);
+  }, [isOpen, canSearchClients]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -73,10 +64,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
-
-  const filteredDeals = query.trim()
-    ? deals.filter((d) => d.title.toLowerCase().includes(query.toLowerCase())).slice(0, 5)
-    : deals.slice(0, 3);
 
   const filteredClients = query.trim()
     ? clients
@@ -104,7 +91,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     .filter((item) => item.title.toLowerCase().includes(query.toLowerCase()));
 
   const hasResults =
-    filteredDeals.length > 0 || filteredClients.length > 0 || navigationShortcuts.length > 0;
+    filteredClients.length > 0 || navigationShortcuts.length > 0;
 
   return (
     <div
@@ -125,8 +112,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search deals, clients, or pages"
-            placeholder="Search deals, clients, or pages..."
+            aria-label="Search clients or pages"
+            placeholder="Search clients or pages..."
             className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
           <button
@@ -142,42 +129,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="max-h-96 overflow-y-auto p-2 space-y-3">
           {!hasResults ? (
             <div className="py-8 text-center text-xs text-slate-500">
-              No matching deals, clients, or pages.
+              No matching clients or pages.
             </div>
           ) : (
             <>
-              {filteredDeals.length > 0 && (
-                <div>
-                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Deals
-                  </div>
-                  <div className="space-y-0.5">
-                    {filteredDeals.map((deal) => (
-                      <button
-                        key={deal.id}
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          if (onSelectDeal) onSelectDeal(deal);
-                          else navigate('/dashboard');
-                        }}
-                        className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs hover:bg-slate-50 transition-colors text-left"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-medium text-slate-900 truncate">{deal.title}</div>
-                          <div className="text-[11px] text-slate-500 capitalize">
-                            {deal.stage.replace('_', ' ')}
-                          </div>
-                        </div>
-                        <span className="font-mono font-semibold tabular-nums text-slate-900 shrink-0">
-                          {formatCurrency(deal.value ?? deal.deal_value ?? 0, deal.currency)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {filteredClients.length > 0 && (
                 <div>
                   <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">

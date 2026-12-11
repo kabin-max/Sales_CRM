@@ -162,10 +162,10 @@ export const HandoffTasksPage: React.FC = () => {
         const q = searchQuery.toLowerCase();
         const matchesTitle = t.title.toLowerCase().includes(q);
         const matchesCompany = t.company_name.toLowerCase().includes(q);
-        const matchesDeal = t.deal_title.toLowerCase().includes(q);
+        const matchesClient = t.client_name.toLowerCase().includes(q);
         const matchesInvoice = t.invoice_number?.toLowerCase().includes(q) || false;
         const matchesAws = t.aws_account_id?.toLowerCase().includes(q) || false;
-        return matchesTitle || matchesCompany || matchesDeal || matchesInvoice || matchesAws;
+        return matchesTitle || matchesCompany || matchesClient || matchesInvoice || matchesAws;
       }
       return true;
     });
@@ -226,13 +226,13 @@ export const HandoffTasksPage: React.FC = () => {
         .map((t) => ({
           'Task ID': t.id,
           'Company': t.company_name,
-          'Deal Title': t.deal_title,
+          'Task': t.title,
           'Business Line': t.business_line,
           'Invoice Number': t.invoice_number || 'Unbilled',
-          'Taxable Value (NPR)': t.deal_value_npr,
-          '13% VAT Amount (NPR)': Math.round(t.deal_value_npr * 0.13),
-          'Total Gross Invoice (NPR)': t.invoice_amount_npr || Math.round(t.deal_value_npr * 1.13),
-          '1.5% TDS Deducted (NPR)': t.tds_amount_npr || Math.round(t.deal_value_npr * 0.015),
+          'Taxable Value (NPR)': t.value_npr,
+          '13% VAT Amount (NPR)': Math.round(t.value_npr * 0.13),
+          'Total Gross Invoice (NPR)': t.invoice_amount_npr || Math.round(t.value_npr * 1.13),
+          '1.5% TDS Deducted (NPR)': t.tds_amount_npr || Math.round(t.value_npr * 0.015),
           'Payment Status': t.payment_status?.toUpperCase() || 'UNBILLED',
           'Due Date': t.due_date,
           'Filing Status': t.status.toUpperCase(),
@@ -406,7 +406,7 @@ export const HandoffTasksPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5">
           <input
             type="text"
-            placeholder="Search tasks, company, or deal..."
+            placeholder="Search tasks, company, or client..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="crm-input w-full sm:w-56"
@@ -452,7 +452,7 @@ export const HandoffTasksPage: React.FC = () => {
           <ClipboardText weight="duotone" className="h-10 w-10 text-slate-400 mb-2" />
           <h3 className="text-sm font-bold text-slate-900">No handoff tasks found</h3>
           <p className="mt-1 text-xs text-slate-500">
-            Handoff tasks are automatically created when deals in the pipeline reach "Won" status.
+            Handoff tasks are created automatically when a lead is converted to a client.
           </p>
         </div>
       ) : (
@@ -493,13 +493,13 @@ export const HandoffTasksPage: React.FC = () => {
                     </span>
                   </div>
 
-                  {/* Title & Deal Info */}
+                  {/* Title & client */}
                   <h3 className="text-sm font-bold text-slate-900 leading-snug">{task.title}</h3>
                   <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
                     <BuildingOffice className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                     <span className="font-semibold text-slate-700">{task.company_name}</span>
                     <span className="text-slate-300">•</span>
-                    <span className="truncate">{task.deal_title}</span>
+                    <span className="truncate">{task.client_name}</span>
                   </div>
 
                   <p className="mt-2 text-xs text-slate-600 line-clamp-2 leading-relaxed">
@@ -539,13 +539,13 @@ export const HandoffTasksPage: React.FC = () => {
                       <div className="flex items-center justify-between">
                         <span className="text-slate-500">13% VAT Gross:</span>
                         <span className="font-mono font-bold text-slate-900">
-                          {formatNpr(task.invoice_amount_npr || Math.round(task.deal_value_npr * 1.13))}
+                          {formatNpr(task.invoice_amount_npr || Math.round(task.value_npr * 1.13))}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="text-slate-500">1.5% TDS Withholding:</span>
                         <span className="font-mono font-semibold text-emerald-800">
-                          {formatNpr(task.tds_amount_npr || Math.round(task.deal_value_npr * 0.015))}
+                          {formatNpr(task.tds_amount_npr || Math.round(task.value_npr * 0.015))}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">

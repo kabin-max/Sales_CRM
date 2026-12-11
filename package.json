@@ -12,7 +12,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "crm-db:check": "node scripts/assertCrmProjectRef.mjs",
+    "crm-db:push": "node scripts/assertCrmProjectRef.mjs && supabase db push --workdir supabase-crm",
+    "crm-fn:deploy": "node scripts/assertCrmProjectRef.mjs && supabase functions deploy partner-custom-fields --workdir supabase-crm --no-verify-jwt",
+    "crm-fn:deploy-billing": "node scripts/assertCrmProjectRef.mjs && supabase functions deploy partner-billing --workdir supabase-crm --no-verify-jwt"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

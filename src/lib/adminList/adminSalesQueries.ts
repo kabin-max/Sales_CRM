@@ -119,5 +119,4 @@ export const ADMIN_SALES_LINKS = {
   leads: '/admin/sales/leads',
   clients: '/admin/sales/clients',
   followUps: '/admin/sales/follow-ups',
-  deals: '/admin/sales/deals',
 } as const;

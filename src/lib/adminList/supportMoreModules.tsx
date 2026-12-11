@@ -93,7 +93,7 @@ export const supportOpsHandoffsConfig = createModuleConfig({
     { value: 'completed', label: 'Completed' },
     { value: 'blocked', label: 'Blocked' },
   ],
-  searchPlaceholder: 'Search handoff, client, deal…',
+  searchPlaceholder: 'Search handoff, client, company…',
   loadRows: async () => {
     const [{ crmStore }, map] = await Promise.all([
       import('@/lib/crmStore'),
@@ -107,7 +107,7 @@ export const supportOpsHandoffsConfig = createModuleConfig({
       status: handoff.status,
       source: handoff.task_type,
       date: handoff.due_date || handoff.created_at,
-      searchText: [handoff.title, handoff.client_name, handoff.company_name, handoff.deal_title].join(' '),
+      searchText: [handoff.title, handoff.client_name, handoff.company_name].join(' '),
     }));
   },
 });

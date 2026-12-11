@@ -38,9 +38,12 @@ export const DailyProgressPage: React.FC = () => {
 
   const orgRole = resolveOrgRole(profile);
   const isAdmin = orgRole === 'admin';
-  // On /daily-progress only Admins may see other users' report content.
-  // Team Leads keep their separate department workspace.
+  const viewerDeptCode = normalizeDepartmentCode(profile?.department_code ?? profile?.role);
+  // The org-wide summary matrix stays Admin-only.
   const canViewTeamMatrix = isAdmin;
+  // Admins read anyone's report history; Team Leads read their own team's.
+  // The service re-checks this scope on every request.
+  const canViewMemberReports = isAdmin || orgRole === 'team_lead';
   const todayKathmandu = getKathmanduDateString();
   const [selectedDate, setSelectedDate] = useState(todayKathmandu);
   const isToday = selectedDate === todayKathmandu;
@@ -53,8 +56,8 @@ export const DailyProgressPage: React.FC = () => {
 
   // Admin "view another user's reports" state. Stored in the query string so
   // the selected user and date filter are linkable/shareable for admins.
-  const adminSelectedUserId = isAdmin ? searchParams.get('userId') || '' : '';
-  const adminDateFilter = isAdmin ? searchParams.get('date') || '' : '';
+  const adminSelectedUserId = canViewMemberReports ? searchParams.get('userId') || '' : '';
+  const adminDateFilter = canViewMemberReports ? searchParams.get('date') || '' : '';
   const [adminPage, setAdminPage] = useState(1);
   const [adminReports, setAdminReports] = useState<DailyProgressLog[]>([]);
   const [adminTotal, setAdminTotal] = useState(0);
@@ -157,7 +160,7 @@ export const DailyProgressPage: React.FC = () => {
   // on every call; the UI picker is only a convenience.
   const loadAdminReports = useCallback(
     async (targetUserId: string, page: number, dateFilter: string, mode: 'replace' | 'append' = 'replace') => {
-      if (!isAdmin || !targetUserId) return;
+      if (!canViewMemberReports || !targetUserId) return;
       try {
         if (mode === 'append') setAdminLoadingMore(true);
         else setAdminLoading(true);
@@ -181,17 +184,17 @@ export const DailyProgressPage: React.FC = () => {
         setAdminLoadingMore(false);
       }
     },
-    [isAdmin, showToast]
+    [canViewMemberReports, showToast]
   );
 
   useEffect(() => {
-    if (!isAdmin || !adminSelectedUserId) {
+    if (!canViewMemberReports || !adminSelectedUserId) {
       setAdminReports([]);
       setAdminTotal(0);
       return;
     }
     void loadAdminReports(adminSelectedUserId, 1, adminDateFilter);
-  }, [isAdmin, adminSelectedUserId, adminDateFilter, loadAdminReports]);
+  }, [canViewMemberReports, adminSelectedUserId, adminDateFilter, loadAdminReports]);
 
   const setAdminView = (nextUserId: string, nextDate: string) => {
     const params = new URLSearchParams(searchParams);
@@ -212,12 +215,18 @@ export const DailyProgressPage: React.FC = () => {
     () =>
       [...profiles]
         .filter((p) => p.status === 'active')
+        .filter(
+          (p) =>
+            isAdmin ||
+            (p.id !== profile?.id &&
+              normalizeDepartmentCode(p.department_code ?? p.role) === viewerDeptCode)
+        )
         .sort((a, b) =>
           (a.fullName || a.full_name || a.email).localeCompare(
             b.fullName || b.full_name || b.email
           )
         ),
-    [profiles]
+    [profiles, isAdmin, profile?.id, viewerDeptCode]
   );
 
   const userTodayMetrics = useMemo(() => {
@@ -250,7 +259,6 @@ export const DailyProgressPage: React.FC = () => {
         logDate: selectedDate,
         callsCount: userTodayMetrics.callsCount,
         meetingsCount: userTodayMetrics.meetingsCount,
-        dealsMovedCount: 0,
         highlights: highlights.trim() || undefined,
         blockers: blockers.trim() || undefined,
         tomorrowPriorities: tomorrowPriorities.trim() || undefined,
@@ -307,7 +315,7 @@ export const DailyProgressPage: React.FC = () => {
           <h1 className="text-lg font-bold text-slate-900">Daily Progress</h1>
           <p className="text-xs text-slate-500">
             {isToday
-              ? 'Todayâ€™s activity and end-of-day report'
+              ? 'Today’s activity and end-of-day report'
               : `Viewing report for ${selectedDate}`}
           </p>
         </div>
@@ -460,18 +468,23 @@ export const DailyProgressPage: React.FC = () => {
         </form>
       </div>
 
-      {/* 3. Admin: view any user's reports (today + history) */}
-      {isAdmin && (
+      {/* 3. Admin (anyone) / Team Lead (own team): a member's reports */}
+      {canViewMemberReports && (
         <div className="crm-card overflow-hidden">
           <div className="crm-section-header">
             <div>
-              <h2 className="crm-section-title">View a User&apos;s Reports</h2>
+              <h2 className="crm-section-title">
+                {isAdmin ? "View a User's Reports" : "View a Team Member's Reports"}
+              </h2>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                Admin-only. Access is re-checked by the API on every request.
+                {isAdmin
+                  ? 'Any employee. Access is re-checked on every request.'
+                  : 'Members of your team only. Access is re-checked on every request.'}
               </p>
             </div>
             <span className="crm-badge crm-badge-neutral">
-              <Users aria-hidden="true" weight="bold" size={12} className="inline" /> Admin
+              <Users aria-hidden="true" weight="bold" size={12} className="inline" />{' '}
+              {isAdmin ? 'Admin' : 'Team Lead'}
             </span>
           </div>
 
@@ -651,7 +664,7 @@ export const DailyProgressPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="max-w-xs truncate text-slate-600">
-                        {item.highlights || 'â€”'}
+                        {item.highlights || '—'}
                       </td>
                     </tr>
                   ))}

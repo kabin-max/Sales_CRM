@@ -213,7 +213,7 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500 truncate">
-                {lead.company_name} Â· {lead.city}
+                {lead.company_name} · {lead.city}
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -430,12 +430,15 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                     disabled={fieldsDisabled || !canReassign}
                     onChange={async (event) => {
                       const nextOwnerId = event.target.value;
-                      if (nextOwnerId === draft.owner_id) return;
+                      const previousOwnerId = draft.owner_id;
+                      if (nextOwnerId === previousOwnerId) return;
                       setField('owner_id', nextOwnerId);
                       if (onReassign) {
                         try {
                           await onReassign(nextOwnerId);
                         } catch (err) {
+                          // Show the owner the lead actually still has.
+                          setField('owner_id', previousOwnerId);
                           setError(err instanceof Error ? err.message : 'Failed to reassign');
                         }
                       }

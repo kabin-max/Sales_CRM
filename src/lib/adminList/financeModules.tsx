@@ -13,9 +13,16 @@ export const financeBillingConfig = createModuleConfig({
   columns: [
     personColumn('partner', 'Partner',
       (row) => (row.raw as { company_name?: string }).company_name || '—',
-      (row) => (row.raw as { service_description?: string }).service_description),
+      (row) => {
+        const r = row.raw as { service_description?: string; bill_number?: string; origin?: string };
+        const tag = r.origin === 'crm' ? r.bill_number : 'Digo CMS, read-only';
+        return [tag, r.service_description].filter(Boolean).join(': ');
+      }),
     textColumn('total', 'Total',
-      (row) => formatMoney((row.raw as { total?: number }).total),
+      (row) => {
+        const r = row.raw as { total?: number; currency?: string };
+        return r.currency === 'USD' ? `USD ${Number(r.total || 0).toFixed(2)}` : formatMoney(r.total);
+      },
       (row) => (row.raw as { total?: number }).total),
     ownerColumn(),
     statusColumn('Payment'),
@@ -33,50 +40,70 @@ export const financeBillingConfig = createModuleConfig({
     { value: 'annual', label: 'Annual' },
     { value: 'one_time', label: 'One Time' },
   ],
-  searchPlaceholder: 'Search partner, service, invoice…',
+  searchPlaceholder: 'Search partner, service, bill number…',
+  // CRM bills (dedicated CRM project) plus earlier Digo CMS bills, which are read-only here.
   loadRows: async () => {
-    const [{ cmsService }, map] = await Promise.all([
+    const [{ cmsService }, { createBillingClient }, map] = await Promise.all([
       import('@/lib/cmsService'),
+      import('@/lib/partnerBilling/client'),
       buildOwnerMap(),
     ]);
     const partners = await cmsService.listPartnerProfiles();
+    const names = new Map(partners.map((p) => [p.id, p.company_name]));
     const rows: AdminRecord[] = [];
+    let crmBills: Awaited<ReturnType<ReturnType<typeof createBillingClient>['list']>> = [];
+    try {
+      crmBills = await createBillingClient(null).list();
+    } catch {
+      // Billing API unavailable: still list the CMS bills.
+    }
+    for (const bill of crmBills) {
+      const company = names.get(bill.partner_id) || bill.partner_snapshot.company_name;
+      rows.push({
+        id: bill.id,
+        raw: { ...bill, company_name: company, origin: 'crm' },
+        ...ownerFields(map.get(bill.partner_id)),
+        status: bill.payment_status,
+        source: bill.billing_type,
+        date: bill.created_at,
+        searchText: [company, bill.bill_number, bill.service_description, bill.payment_status].join(' '),
+      });
+    }
     for (const partner of partners) {
       for (const bill of partner.partner_billing || []) {
         rows.push({
           id: bill.id,
-          raw: { ...bill, company_name: partner.company_name },
+          raw: { ...bill, company_name: partner.company_name, origin: 'cms' },
           ...ownerFields(map.get(partner.id)),
           status: bill.payment_status,
           source: bill.billing_type,
           date: bill.created_at,
-          searchText: [partner.company_name, bill.service_description, bill.payment_status].join(' '),
+          searchText: [partner.company_name, bill.service_description, bill.payment_status, 'digo cms'].join(' '),
         });
       }
     }
     return rows;
   },
+  // Only CRM bills can change status; Digo CMS bills are read-only. No partner is emailed.
   actions: [
     {
       id: 'mark-paid',
       label: 'Mark Paid',
-      isVisible: (row) => row.status !== 'paid',
+      isVisible: (row) => (row.raw as { origin?: string }).origin === 'crm' && row.status !== 'paid',
       run: async (row) => {
-        const { cmsService } = await import('@/lib/cmsService');
-        const bill = row.raw as { partner_id?: string };
-        if (!bill.partner_id) throw new Error('Partner id is missing for this bill.');
-        await cmsService.updatePartnerBillStatus(bill.partner_id, row.id, 'paid');
+        const { createBillingClient } = await import('@/lib/partnerBilling/client');
+        const bill = row.raw as { version?: number };
+        await createBillingClient(null).setStatus(row.id, 'paid', Number(bill.version));
       },
     },
     {
       id: 'mark-pending',
       label: 'Mark Pending',
-      isVisible: (row) => row.status !== 'pending',
+      isVisible: (row) => (row.raw as { origin?: string }).origin === 'crm' && row.status !== 'pending',
       run: async (row) => {
-        const { cmsService } = await import('@/lib/cmsService');
-        const bill = row.raw as { partner_id?: string };
-        if (!bill.partner_id) throw new Error('Partner id is missing for this bill.');
-        await cmsService.updatePartnerBillStatus(bill.partner_id, row.id, 'pending');
+        const { createBillingClient } = await import('@/lib/partnerBilling/client');
+        const bill = row.raw as { version?: number };
+        await createBillingClient(null).setStatus(row.id, 'pending', Number(bill.version));
       },
     },
   ],

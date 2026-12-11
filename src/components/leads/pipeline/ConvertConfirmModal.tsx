@@ -8,7 +8,7 @@ export interface ConvertConfirmModalProps {
   lead: Lead | null;
   openFollowUpCount?: number;
   onClose: () => void;
-  onConfirm: (input: { dealTitle: string; dealValueNpr: number }) => Promise<void>;
+  onConfirm: (input: { valueNpr: number }) => Promise<void>;
 }
 
 export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
@@ -18,16 +18,17 @@ export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
   onClose,
   onConfirm,
 }) => {
-  const [dealTitle, setDealTitle] = useState('');
-  // Kept as text so a cleared field is caught instead of becoming 0 silently.
-  const [dealValueNpr, setDealValueNpr] = useState('250000');
+  // The agreed value becomes the client's onboarded value, which counts as
+  // the rep's confirmed sales. Kept as text so a cleared field is caught
+  // instead of silently becoming 0.
+  const [valueNpr, setValueNpr] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen && lead) {
-      setDealTitle(`${lead.company_name} - ${lead.interests[0] || 'Solution Engagement'}`);
-      setDealValueNpr(String(lead.expected_value_npr ?? 250000));
+      const estimate = lead.estimated_value_npr ?? lead.expected_value_npr;
+      setValueNpr(estimate != null ? String(estimate) : '');
       setError(null);
       setSaving(false);
     }
@@ -36,18 +37,15 @@ export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
   if (!isOpen || !lead) return null;
 
   const handleConfirm = async () => {
-    const value = dealValueNpr.trim() === '' ? NaN : Number(dealValueNpr);
+    const value = valueNpr.trim() === '' ? NaN : Number(valueNpr);
     if (!Number.isFinite(value) || value < 0) {
-      setError('Enter an estimated value of 0 or more.');
+      setError('Enter the agreed value (0 or more).');
       return;
     }
     try {
       setSaving(true);
       setError(null);
-      await onConfirm({
-        dealTitle: dealTitle.trim(),
-        dealValueNpr: value,
-      });
+      await onConfirm({ valueNpr: value });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Conversion failed');
     } finally {
@@ -113,19 +111,8 @@ export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
           </div>
 
           <div>
-            <label htmlFor="pipeline-convert-title" className="crm-label">
-              Deal Title
-            </label>
-            <input
-              id="pipeline-convert-title"
-              className="crm-input w-full"
-              value={dealTitle}
-              onChange={(event) => setDealTitle(event.target.value)}
-            />
-          </div>
-          <div>
             <label htmlFor="pipeline-convert-value" className="crm-label">
-              Estimated Value (NPR)
+              Agreed Value (NPR)
             </label>
             <input
               id="pipeline-convert-value"
@@ -133,9 +120,13 @@ export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
               min={0}
               step="5000"
               className="crm-input w-full font-mono tabular-nums"
-              value={dealValueNpr}
-              onChange={(event) => setDealValueNpr(event.target.value)}
+              value={valueNpr}
+              onChange={(event) => setValueNpr(event.target.value)}
             />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Counts toward your confirmed sales. Billing and delivery tasks are created for
+              Finance and Support.
+            </p>
           </div>
         </div>
 
