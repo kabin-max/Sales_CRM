@@ -112,6 +112,28 @@ describe('Lead Pipeline transitions — Phase D', () => {
     const timeline = await crmStore.listLeadActivities(lead.id);
     expect(timeline.some((item) => item.type === 'reopened')).toBe(true);
   });
+  it('keeps a deal value of 0 instead of replacing it with a default', async () => {
+    const lead = await createLeadAs(TEST_USERS.SALES_SITA, {
+      name: 'Zero Value',
+      company_name: 'Zero Co',
+    });
+    setActor(TEST_USERS.SALES_SITA);
+    const result = await crmStore.convertLead(lead.id, { dealValueNpr: 0, currency: 'NPR' });
+    expect(result.deal?.deal_value).toBe(0);
+    expect(result.deal?.deal_value_npr).toBe(0);
+  });
+
+  it('rejects a negative deal value', async () => {
+    const lead = await createLeadAs(TEST_USERS.SALES_SITA, {
+      name: 'Negative Value',
+      company_name: 'Negative Co',
+    });
+    setActor(TEST_USERS.SALES_SITA);
+    await expect(
+      crmStore.convertLead(lead.id, { dealValueNpr: -5, currency: 'NPR' })
+    ).rejects.toThrow(/INVALID_DEAL_VALUE/);
+  });
+
   it('converts a lead to a client and links the records', async () => {
     const lead = await createLeadAs(TEST_USERS.SALES_SITA, {
       name: 'Convert Me',

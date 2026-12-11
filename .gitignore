@@ -45,23 +45,12 @@ ehthumbs.db
 *.sln
 *.sw?
 
-# Local app state & design scratch
+# Local app state
 .local-crm-db.json
 *.local
-design-plans/
-assest/
-.assest
 
-# Local documentation, plans & AI working notes (not product code)
+# Local documentation, plans & AI working notes (all kept in docs/)
 docs/
-/ANALYSIS.md
-/CHANGES.md
-/REVIEW.md
-/PLAN.md
-/PLAN.*.bak.md
-/IMPLEMENTATION_PLAN.md
-/ACCESS_AND_FEATURE_MATRIX.md
-/DESIGN.md
 .claude/
 .cursor/
 .windsurf/

@@ -19,6 +19,24 @@ const hasValidPublicSupabaseCreds =
 export const isSupabaseConfigured =
   useSupabaseBackend && hasValidPublicSupabaseCreds;
 
+/**
+ * True when public Supabase credentials exist even if the full Supabase
+ * backend mode is not enabled. Used for narrow, read-only integrations such
+ * as resolving an employee's directory profile during production login.
+ */
+export const hasPublicSupabaseCreds = hasValidPublicSupabaseCreds;
+
+/** Pre-auth, read-only profile directory client (anon key, no session). */
+export const loginDirectoryClient: SupabaseClient | null = hasValidPublicSupabaseCreds
+  ? createClient(rawUrl, rawAnonKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    })
+  : null;
+
 export const isCmsBridgeEnabled =
   hasValidPublicSupabaseCreds &&
   import.meta.env.VITE_DISABLE_CMS_BRIDGE !== 'true' &&

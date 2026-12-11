@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { DownloadSimple } from '@phosphor-icons/react';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
@@ -91,6 +92,41 @@ export function AdminListPage<T>({
       window.removeEventListener('focus', refresh);
     };
   }, [load]);
+
+  // Deep link: `?id=<recordId>` (or the legacy `?clientId=`) opens that
+  // record's drawer, scanning pages since the record may not be on page 1.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkId = searchParams.get('id') ?? searchParams.get('clientId');
+
+  useEffect(() => {
+    if (!deepLinkId) return;
+    let active = true;
+    (async () => {
+      for (let page = 1; page <= 50; page += 1) {
+        const res = await config.load({ page, pageSize: 100, sortBy: 'date', sortDir: 'desc' });
+        const match = res.rows.find((row) => (row as { id?: string }).id === deepLinkId);
+        if (match) {
+          if (active) setSelected(match);
+          return;
+        }
+        if (page * res.pageSize >= res.total) break;
+      }
+      if (active) showToast('The linked record could not be found.', 'error');
+    })().catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [config, deepLinkId, showToast]);
+
+  const closeDetail = () => {
+    setSelected(null);
+    if (deepLinkId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('id');
+      next.delete('clientId');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   const updateQuery = (patch: Partial<AdminListQuery>) => {
     setQuery((prev) => ({ ...prev, ...patch, page: patch.page ?? 1 }));
@@ -217,7 +253,7 @@ export function AdminListPage<T>({
           config={effectiveConfig}
           row={selected}
           renderDetail={renderDetail}
-          onClose={() => setSelected(null)}
+          onClose={closeDetail}
           onAction={async (action) => {
             await action.run(selected);
             await load();

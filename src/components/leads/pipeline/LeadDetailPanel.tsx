@@ -1,4 +1,5 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   X,
   FloppyDisk,
@@ -285,12 +286,12 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                 <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
                   This lead was onboarded as a client. The record is read-only.
                   {lead.converted_client_id && (
-                    <a
-                      href={`/clients?client=${lead.converted_client_id}`}
+                    <Link
+                      to={`/clients?clientId=${lead.converted_client_id}`}
                       className="ml-2 underline font-medium"
                     >
                       View client
-                    </a>
+                    </Link>
                   )}
                 </div>
               )}

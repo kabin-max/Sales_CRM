@@ -1,5 +1,5 @@
 import React from 'react';
-import { Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { RoleGuard } from './components/auth/RoleGuard';
 import { AdminGuard } from './components/auth/AdminGuard';
@@ -51,16 +51,40 @@ const AdminDepartmentRedirect: React.FC = () => {
   return <Navigate to={target} replace />;
 };
 
-const SupportTicketDetailRoute: React.FC = () => {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const SupportTicketAliasRedirect: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const isUuid = Boolean(
-    id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id),
+  return (
+    <Navigate to={id && UUID_RE.test(id) ? `/support/tickets/${id}` : '/support/tickets'} replace />
   );
-  if (!isUuid) {
-    return <Navigate to="/support/tickets" replace />;
-  }
-  return <SupportTicketDetailPage />;
 };
+
+/** Redirect an alias to its canonical path, filling :params and keeping ?query/#hash. */
+const LegacyRedirect: React.FC<{ to: string }> = ({ to }) => {
+  const params = useParams();
+  const { search, hash } = useLocation();
+  const path = to.replace(/:(\w+)/g, (_, key: string) => encodeURIComponent(params[key] ?? ''));
+  return <Navigate to={`${path}${search}${hash}`} replace />;
+};
+
+const LEGACY_ALIASES: ReadonlyArray<readonly [string, string]> = [
+  ['/blogs', '/marketing/blogs'],
+  ['/editor', '/marketing/blogs/new'],
+  ['/editor/:id', '/marketing/blogs/:id'],
+  ['/careers', '/marketing/careers'],
+  ['/career-editor', '/marketing/careers/new'],
+  ['/career-editor/:id', '/marketing/careers/:id'],
+  ['/career-applications', '/hr/applications'],
+  ['/career-applications/:careerId', '/hr/applications/:careerId'],
+  ['/partners', '/marketing/partners'],
+  ['/partner-onboarding', '/sales/partner-onboarding'],
+  ['/billing', '/finance/billing'],
+  ['/aws-cleaner', '/finance/aws-cleaner'],
+  ['/inquiries', '/support/inquiries'],
+  ['/consultations', '/support/consultations'],
+  ['/product-queries', '/support/product-queries'],
+];
 
 export const App: React.FC = () => {
   return (
@@ -416,87 +440,12 @@ export const App: React.FC = () => {
           }
         />
 
-        {/* Shared Digo-CMS Common Routes */}
-        <Route
-          path="/blogs"
-          element={
-            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
-              <BlogsPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/editor"
-          element={
-            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
-              <BlogEditorPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/editor/:id"
-          element={
-            <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH]}>
-              <BlogEditorPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/careers"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
-              <CareersPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/career-editor"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
-              <CareerEditorPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/career-editor/:id"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.CAREER_MANAGE}>
-              <CareerEditorPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/career-applications"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.JOB_APPLICATION_MANAGE}>
-              <JobApplicationsPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/career-applications/:careerId"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.JOB_APPLICATION_MANAGE}>
-              <JobApplicationsPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/partners"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.PARTNER_LISTING_MANAGE}>
-              <PartnersPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/partner-onboarding"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.PARTNER_ONBOARDING_MANAGE}>
-              <PartnerOnboardingPage />
-            </RoleGuard>
-          }
-        />
+        {/* Digo-CMS compatibility aliases. Each old address redirects to its
+            canonical route (keeping :id and the query string), so every page
+            has one URL and one guard. */}
+        {LEGACY_ALIASES.map(([from, to]) => (
+          <Route key={from} path={from} element={<LegacyRedirect to={to} />} />
+        ))}
         <Route
           path="/partner-announcements"
           element={
@@ -505,57 +454,9 @@ export const App: React.FC = () => {
             </RoleGuard>
           }
         />
-        <Route
-          path="/billing"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
-              <BillingPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/aws-cleaner"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.INVOICE_MANAGE}>
-              <AwsInvoiceCleanerPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/inquiries"
-          element={
-            <RoleGuard requiredPermission={[PERMISSIONS.INQUIRY_MANAGE, PERMISSIONS.INQUIRY_VIEW_ASSIGNED]}>
-              <InquiriesPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/consultations"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.CONSULTATION_MANAGE}>
-              <ConsultationsPage />
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/product-queries"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.PRODUCT_QUERY_MANAGE}>
-              <ProductQueriesPage />
-            </RoleGuard>
-          }
-        />
-        {/* Digo-CMS compatibility alias. Valid ticket references are UUIDs; any
-            other /support/<segment> is not a known route and must fall through
-            to the catch-all redirect instead of rendering a blank ticket. */}
-        <Route
-          path="/support/:id"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.TICKET_MANAGE}>
-              <SupportTicketDetailRoute />
-            </RoleGuard>
-          }
-        />
+        {/* Old ticket links: /support/<uuid>. Anything else under /support/
+            that isn't a known route goes to the ticket list. */}
+        <Route path="/support/:id" element={<SupportTicketAliasRedirect />} />
 
         {/* Team Lead Workspace */}
         <Route

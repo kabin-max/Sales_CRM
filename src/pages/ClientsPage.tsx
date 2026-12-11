@@ -70,8 +70,11 @@ export const ClientsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    const clientId = searchParams.get('clientId');
     setSelectedOwnerId(searchParams.get('owner') === 'mine' && user?.id ? user.id : 'all');
+  }, [searchParams, user?.id]);
+
+  useEffect(() => {
+    const clientId = searchParams.get('clientId');
     if (clientId) {
       const match = clients.find((client) => client.id === clientId);
       if (match) setSelectedClientForDrawer(match);
@@ -533,7 +536,15 @@ export const ClientsPage: React.FC = () => {
 
       <ClientDrawer
         client={selectedClientForDrawer}
-        onClose={() => setSelectedClientForDrawer(null)}
+        onClose={() => {
+          setSelectedClientForDrawer(null);
+          // Drop the deep-link param, or the next data refresh reopens the drawer.
+          if (searchParams.has('clientId')) {
+            const next = new URLSearchParams(searchParams);
+            next.delete('clientId');
+            setSearchParams(next, { replace: true });
+          }
+        }}
         onClientUpdated={() => {
           loadData();
           if (selectedClientForDrawer) {

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { GoogleLogo, CircleNotch } from '@phosphor-icons/react';
 import { useAuth } from '../context/AuthContext';
 import { getPrimaryAllowedDomain } from '../lib/supabase';
@@ -12,7 +12,15 @@ const showDevQuickLogin =
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, authError, signInWithGoogle } = useAuth();
+  // Return to the page that sent the user here (set by ProtectedRoute), else
+  // their department home. Route guards still apply on arrival.
+  const from = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
+  const returnTo =
+    from?.pathname && from.pathname !== '/login' && from.pathname !== '/'
+      ? `${from.pathname}${from.search ?? ''}${from.hash ?? ''}`
+      : null;
   const [loading, setLoading] = useState(false);
   const allowedDomain = getPrimaryAllowedDomain();
   const nipIoUrl = React.useMemo(() => {
@@ -30,15 +38,17 @@ export const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (user) {
-      navigate(departmentHomePath(user.department_code ?? user.role), { replace: true });
+      navigate(returnTo ?? departmentHomePath(user.department_code ?? user.role), { replace: true });
     }
-  }, [user, navigate]);
+  }, [user, navigate, returnTo]);
 
   const handleGoogleSignIn = async () => {
     try {
       setLoading(true);
       const profile = await signInWithGoogle();
-      navigate(departmentHomePath(profile.department_code ?? profile.role), { replace: true });
+      navigate(returnTo ?? departmentHomePath(profile.department_code ?? profile.role), {
+        replace: true,
+      });
     } catch {
       // authError in AuthContext surfaces any domain or directory denial
     } finally {

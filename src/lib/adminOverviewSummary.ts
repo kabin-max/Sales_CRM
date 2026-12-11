@@ -733,7 +733,7 @@ export function buildOperationsSection(
         label: 'Approved Partners',
         value: approvedPartners.length,
         subtext: `${input.partnerProfiles.length} partner profiles`,
-        to: isAdminViewer ? '/admin/sales/partners' : '/partner-onboarding',
+        to: isAdminViewer ? '/admin/sales/partners' : '/sales/partner-onboarding',
       },
       {
         label: 'Completed Setups',
@@ -749,7 +749,7 @@ export function buildOperationsSection(
         ]
       : [
           { label: 'Delivery Handoffs', to: '/handoff?tab=ops' },
-          { label: 'Partner Onboarding', to: '/partner-onboarding' },
+          { label: 'Partner Onboarding', to: '/sales/partner-onboarding' },
         ],
     employees: opsEmployees,
     recentActivity: recent(opsHandoffs, (handoff) => handoff.updated_at || handoff.created_at).map(

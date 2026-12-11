@@ -710,7 +710,7 @@ function computeWorkspace(
     { key: 'logs', label: 'Daily Check-ins', value: logs.length, subtext: `${raw.profiles.length} employees`, to: '/daily-progress' },
     { key: 'emails', label: 'Email Requests', value: raw.emailRequests.filter((r) => r.status === 'pending').length, subtext: 'Pending provisioning', to: '/admin/team' },
     { key: 'handoffs', label: 'Open Handoffs', value: raw.handoffs.filter((h) => h.status !== 'completed').length, subtext: `${raw.handoffs.length} total`, to: '/handoff' },
-    { key: 'partners', label: 'Partner Profiles', value: raw.partnerProfiles.length, subtext: 'Onboarding & billing', to: '/partner-onboarding' },
+    { key: 'partners', label: 'Partner Profiles', value: raw.partnerProfiles.length, subtext: 'Onboarding & billing', to: '/sales/partner-onboarding' },
   ];
 
   const byDept = countBy(raw.profiles, (p) => p.department_code || p.role || 'sales');

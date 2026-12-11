@@ -301,7 +301,8 @@ export const LeadsPipelinePage: React.FC = () => {
     if (!convertTarget) return;
     const result = await crmStore.convertLead(convertTarget.id, {
       dealTitle: input.dealTitle || undefined,
-      dealValueNpr: input.dealValueNpr || 250000,
+      // 0 is a valid value; the dialog already rejects blank/negative input.
+      dealValueNpr: input.dealValueNpr,
       currency: 'NPR',
     });
     showToast(

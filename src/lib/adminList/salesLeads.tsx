@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import type { AdminRecord } from './types';
 import { dateColumn, ownerColumn, personColumn, statusColumn, textColumn } from './columnBuilders';
 import { createModuleConfig, ownerOptionsFor, buildOwnerMap } from './moduleFactory';
@@ -86,12 +87,12 @@ export const salesLeadsConfig = createModuleConfig({
           return <span className="text-[11px] text-slate-400">—</span>;
         }
         return (
-          <a
-            href={`${ADMIN_SALES_LINKS.clients}?clientId=${lead.converted_client_id}`}
+          <Link
+            to={`${ADMIN_SALES_LINKS.clients}?id=${lead.converted_client_id}`}
             className="text-xs font-semibold text-blue-600 hover:underline"
           >
             View Client →
-          </a>
+          </Link>
         );
       }),
     dateColumn(),

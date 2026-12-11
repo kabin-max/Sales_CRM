@@ -7,7 +7,8 @@ import { SalesLeadDetail, SalesClientDetail } from '@/components/admin/AdminSale
 
 export const AdminModulePage: React.FC = () => {
   const location = useLocation();
-  const route = ADMIN_MODULE_ROUTES.find((item) => item.path === location.pathname);
+  const pathname = location.pathname.replace(/\/+$/, '') || '/';
+  const route = ADMIN_MODULE_ROUTES.find((item) => item.path === pathname);
   const config = route ? getAdminModuleConfig(route.id) : undefined;
 
   if (!config || !route) {
@@ -32,7 +33,9 @@ export const AdminModulePage: React.FC = () => {
           )
         : undefined;
 
-  return <AdminListPage config={config} renderDetail={renderDetail} />;
+  // Keyed by module so filters, paging and the open drawer never leak from
+  // one admin list into the next when navigating between modules.
+  return <AdminListPage key={route.id} config={config} renderDetail={renderDetail} />;
 };
 
 export default AdminModulePage;

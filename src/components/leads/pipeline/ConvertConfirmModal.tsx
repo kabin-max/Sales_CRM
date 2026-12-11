@@ -19,14 +19,15 @@ export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
   onConfirm,
 }) => {
   const [dealTitle, setDealTitle] = useState('');
-  const [dealValueNpr, setDealValueNpr] = useState(250000);
+  // Kept as text so a cleared field is caught instead of becoming 0 silently.
+  const [dealValueNpr, setDealValueNpr] = useState('250000');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen && lead) {
       setDealTitle(`${lead.company_name} - ${lead.interests[0] || 'Solution Engagement'}`);
-      setDealValueNpr(lead.expected_value_npr ?? 250000);
+      setDealValueNpr(String(lead.expected_value_npr ?? 250000));
       setError(null);
       setSaving(false);
     }
@@ -35,12 +36,17 @@ export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
   if (!isOpen || !lead) return null;
 
   const handleConfirm = async () => {
+    const value = dealValueNpr.trim() === '' ? NaN : Number(dealValueNpr);
+    if (!Number.isFinite(value) || value < 0) {
+      setError('Enter an estimated value of 0 or more.');
+      return;
+    }
     try {
       setSaving(true);
       setError(null);
       await onConfirm({
         dealTitle: dealTitle.trim(),
-        dealValueNpr: Number(dealValueNpr) || 0,
+        dealValueNpr: value,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Conversion failed');
@@ -124,10 +130,11 @@ export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
             <input
               id="pipeline-convert-value"
               type="number"
+              min={0}
               step="5000"
               className="crm-input w-full font-mono tabular-nums"
               value={dealValueNpr}
-              onChange={(event) => setDealValueNpr(Number(event.target.value))}
+              onChange={(event) => setDealValueNpr(event.target.value)}
             />
           </div>
         </div>

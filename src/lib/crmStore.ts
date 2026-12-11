@@ -1,4 +1,5 @@
-﻿import { supabase, isSupabaseConfigured, assertAllowedCompanyEmail, isDesignatedAdminEmail } from './supabase';
+﻿import { supabase, isSupabaseConfigured, assertAllowedCompanyEmail, isDesignatedAdminEmail, loginDirectoryClient } from './supabase';
+import { createLoginDirectoryLookup, mergeDirectoryProfile } from './loginDirectory';
 import { createEmptyDatabaseState, type CrmDatabaseState } from './seedData';
 import { clearPrivateEmployeeFileVault } from './employeeProfileService';
 import { getKathmanduDateString, normalizeEmail, normalizePhone } from './formatters';
@@ -112,6 +113,7 @@ const isVitestEnv =
   (typeof process !== 'undefined' && Boolean(process.env?.VITEST));
 
 const isDevBrowserSyncEnabled =
+  import.meta.env.DEV &&
   !isVitestEnv &&
   !isSupabaseConfigured &&
   typeof window !== 'undefined' &&
@@ -1459,12 +1461,23 @@ function applyReportDateFilters<T extends {
   return scoped;
 }
 
+const lookupLoginDirectory = createLoginDirectoryLookup(loginDirectoryClient);
+
+/** Merge the authoritative directory identity over any stale local copy. */
+function upsertDirectoryProfile(db: CrmDatabaseState, remote: Profile): Profile {
+  const merged = mergeDirectoryProfile(db.profiles, remote, canonicalizeProfileRecord);
+  db.profiles = merged.profiles;
+  saveLocalDb(db, { skipDevSync: true });
+  return merged.profile;
+}
+
 export const crmService = {
   // 1. Auth & Company-Domain Google Onboarding Bootstrap
   async authenticateGoogleUser(
     email: string,
     fullName?: string,
-    avatarUrl?: string
+    avatarUrl?: string,
+    options: { devSeedSession?: boolean } = {}
   ): Promise<Profile> {
     const normEmail = assertAllowedCompanyEmail(email);
     const isDesignatedAdmin = isDesignatedAdminEmail(normEmail);
@@ -1475,6 +1488,36 @@ export const crmService = {
 
     const db = loadLocalDb();
     const nowIso = new Date().toISOString();
+
+    // Production: the shared directory is authoritative for login identity.
+    // Local dev/test keeps the existing local-only behavior, and so do dev
+    // quick-login sessions (seeded test users exist only in the local dev DB;
+    // their password is already verified server-side by /__dev_login). The
+    // dev-seed bypass is compiled out of production builds.
+    const skipDirectory = import.meta.env.DEV && options.devSeedSession === true;
+    if (loginDirectoryClient && !skipDirectory) {
+      const directoryProfile = await lookupLoginDirectory(normEmail);
+
+      if (directoryProfile && directoryProfile.status !== 'active') {
+        throw new Error(
+          'ACCOUNT_DEACTIVATED: Your CRM account has been deactivated by an Administrator.'
+        );
+      }
+
+      if (directoryProfile) {
+        // Refresh the local cache so downstream reads see the same identity.
+        const mergedProfile = upsertDirectoryProfile(db, directoryProfile);
+        if (!isDesignatedAdmin) {
+          setAuthenticatedActorProfile(mergedProfile);
+          return mergedProfile;
+        }
+      } else if (!isDesignatedAdmin) {
+        // Never fall back to a stale local profile the Admin has not registered.
+        throw new Error(
+          'EMPLOYEE_NOT_REGISTERED: Access denied. Your email is not registered in /admin/team. Please ask an Administrator to add your account first.'
+        );
+      }
+    }
 
     const existing = db.profiles.find((p) => normalizeEmail(p.email) === normEmail);
     if (existing) {
@@ -5684,6 +5727,12 @@ async listDailyProgressReports(
   ): Promise<ConvertLeadResult> {
     const inFlight = inFlightConversions.get(leadId);
     if (inFlight) return inFlight;
+    if (
+      options?.dealValueNpr !== undefined &&
+      (!Number.isFinite(options.dealValueNpr) || options.dealValueNpr < 0)
+    ) {
+      throw new Error('INVALID_DEAL_VALUE: Deal value must be 0 or more.');
+    }
 
     const promise = (async (): Promise<ConvertLeadResult> => {
       await syncFromDevServerDb();

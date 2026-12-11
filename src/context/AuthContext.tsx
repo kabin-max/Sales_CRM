@@ -38,6 +38,7 @@ function formatAuthError(err: unknown): string {
     'GOOGLE_AUTH_FAILED:',
     'ACCOUNT_DEACTIVATED:',
     'EMPLOYEE_NOT_REGISTERED:',
+    'AUTH_DIRECTORY_UNAVAILABLE:',
   ];
   for (const prefix of prefixes) {
     if (raw.startsWith(prefix)) {
@@ -57,7 +58,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const prof = await crmService.authenticateGoogleUser(
       googleUser.email,
       googleUser.name,
-      googleUser.picture
+      googleUser.picture,
+      { devSeedSession: googleUser.sub?.startsWith('dev-seed:') === true }
     );
     const canonDept = resolveDepartmentCode(prof);
     const hydrated: Profile = {

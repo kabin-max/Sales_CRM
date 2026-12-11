@@ -61,27 +61,27 @@ const DEPT_QUEUE_LINKS: Record<Exclude<DepartmentCode, 'admin'>, { label: string
   sales: [
     { label: 'Sales Dashboard', path: '/dashboard' },
     { label: 'Leads Pipeline', path: '/leads/pipeline' },
-    { label: 'Partner Onboarding', path: '/partner-onboarding' },
+    { label: 'Partner Onboarding', path: '/sales/partner-onboarding' },
   ],
   marketing: [
-    { label: 'Blog Library', path: '/blogs' },
-    { label: 'Careers CMS', path: '/careers' },
-    { label: 'Partner Listings', path: '/partners' },
+    { label: 'Blog Library', path: '/marketing/blogs' },
+    { label: 'Careers CMS', path: '/marketing/careers' },
+    { label: 'Partner Listings', path: '/marketing/partners' },
   ],
   hr: [
-    { label: 'Job Applications', path: '/career-applications' },
+    { label: 'Job Applications', path: '/hr/applications' },
     { label: 'HR Employees', path: '/hr/employees' },
     { label: 'Leave Queue', path: '/hr/leave' },
   ],
   finance: [
     { label: 'Delivery & Billing', path: '/handoff?tab=accounts' },
-    { label: 'Invoices & Billing', path: '/billing' },
-    { label: 'AWS Bill Cleaner', path: '/aws-cleaner' },
+    { label: 'Invoices & Billing', path: '/finance/billing' },
+    { label: 'AWS Bill Cleaner', path: '/finance/aws-cleaner' },
   ],
   support: [
     { label: 'Support Tickets', path: '/support/tickets' },
-    { label: 'Inquiries', path: '/inquiries' },
-    { label: 'Consultations & Queries', path: '/consultations' },
+    { label: 'Inquiries', path: '/support/inquiries' },
+    { label: 'Consultations & Queries', path: '/support/consultations' },
   ],
 };
 
