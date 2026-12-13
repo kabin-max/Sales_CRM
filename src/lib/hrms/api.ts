@@ -90,7 +90,7 @@ export const hrApi = {
   offerDefaults: (id: string) => hrRequest<Partial<OfferDetails>>('GET', `/applications/${id}/offer-defaults`),
   createOffer: (id: string, body: Record<string, unknown>) => hrRequest<Offerish>('POST', `/applications/${id}/offers`, body),
   reviseOffer: (id: string, reason: string) => hrRequest<ApplicationDetail>('POST', `/applications/${id}/revise-offer`, { reason }),
-  previewEmail: (id: string, body: { template_key: string; template_id?: string | null; context?: Record<string, string> }) =>
+  previewEmail: (id: string, body: { template_key: string; template_id?: string | null; context?: Record<string, string>; subject?: string; body?: string }) =>
     hrRequest<{ subject: string; text: string; html: string; missing: string[]; to: string; template_subject: string; template_body: string }>(
       'POST',
       `/applications/${id}/email/preview`,

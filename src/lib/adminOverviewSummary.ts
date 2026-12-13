@@ -1,3 +1,4 @@
+import { hrApplicationsPath } from '@/lib/hrms/availability';
 import type {
   AdminDomainActivityItem,
   AdminDomainSummarySectionProps,
@@ -316,7 +317,7 @@ export function buildHrSection(
     status: app.status || 'New',
     statusTone: toneForStatus(app.status || 'new'),
     date: formatDate(app.created_at),
-    to: isAdminViewer ? '/admin/hr/applications' : '/hr/applications',
+    to: isAdminViewer ? '/admin/hr/applications' : hrApplicationsPath(),
   }));
   const leaveActivity: AdminDomainActivityItem[] = recent(
     input.leaves,
@@ -347,7 +348,7 @@ export function buildHrSection(
         label: 'Job Applications',
         value: input.applications.length,
         subtext: `${input.applications.filter((app) => app.status === 'New').length} new`,
-        to: isAdminViewer ? '/admin/hr/applications' : '/hr/applications',
+        to: isAdminViewer ? '/admin/hr/applications' : hrApplicationsPath(),
       },
       {
         label: 'Pending Leaves',
@@ -369,7 +370,7 @@ export function buildHrSection(
           { label: 'Employees', to: '/admin/hr/employees' },
         ]
       : [
-          { label: 'Applications', to: '/hr/applications' },
+          { label: 'Applications', to: hrApplicationsPath() },
           { label: 'Leave Queue', to: '/hr/leave' },
           { label: 'Employees', to: '/hr/employees' },
         ],

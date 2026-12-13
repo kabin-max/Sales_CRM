@@ -1,3 +1,4 @@
+import { hrApplicationsPath } from '@/lib/hrms/availability';
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -235,7 +236,7 @@ export const CareersPage: React.FC = () => {
                         {canViewApplications && (
                           <button
                             type="button"
-                            onClick={() => navigate(`/hr/applications/${career.id}`)}
+                            onClick={() => navigate(hrApplicationsPath(career.id))}
                             title="View Applications"
                             aria-label={`View applications for ${career.title}`}
                             className="crm-icon-btn"

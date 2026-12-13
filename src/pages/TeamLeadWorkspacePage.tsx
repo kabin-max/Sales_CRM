@@ -1,3 +1,4 @@
+import { hrApplicationsPath } from '@/lib/hrms/availability';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -69,7 +70,7 @@ const DEPT_QUEUE_LINKS: Record<Exclude<DepartmentCode, 'admin'>, { label: string
     { label: 'Partner Listings', path: '/marketing/partners' },
   ],
   hr: [
-    { label: 'Job Applications', path: '/hr/applications' },
+    { label: 'Job Applications', path: hrApplicationsPath() },
     { label: 'HR Employees', path: '/hr/employees' },
     { label: 'Leave Queue', path: '/hr/leave' },
   ],

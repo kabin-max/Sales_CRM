@@ -32,7 +32,18 @@ import { ProjectDetailPage } from './pages/marketing/ProjectDetailPage';
 import { MyTasksPage } from './pages/marketing/MyTasksPage';
 import { SocialContentPage } from './pages/marketing/SocialContentPage';
 import { MarketingTeamPage } from './pages/marketing/MarketingTeamPage';
-import { JobApplicationsPage } from './pages/hr/JobApplicationsPage';
+import { HrApplicationsEntry, RecruitmentGate } from './pages/hr/recruitment/routes';
+import { RecruitmentLayout } from './pages/hr/recruitment/RecruitmentLayout';
+import { RecruitmentOverviewPage } from './pages/hr/recruitment/RecruitmentOverviewPage';
+import { ApplicationsPage } from './pages/hr/recruitment/ApplicationsPage';
+import { ApplicationDetailPage } from './pages/hr/recruitment/ApplicationDetailPage';
+import { JobEditorPage, JobsPage } from './pages/hr/recruitment/JobsPage';
+import { InterviewsPage } from './pages/hr/recruitment/InterviewsPage';
+import { ApprovalsPage } from './pages/hr/recruitment/ApprovalsPage';
+import { TemplatesPage } from './pages/hr/recruitment/TemplatesPage';
+import { SettingsPage } from './pages/hr/recruitment/SettingsPage';
+import { CareersApplyPage, CareersListPage } from './pages/public/CareersApplyPage';
+import { OfferResponsePage } from './pages/public/OfferResponsePage';
 import { BillingPage } from './pages/finance/BillingPage';
 import AwsInvoiceCleanerPage from './pages/finance/AwsInvoiceCleanerPage';
 import { PartnerFieldsPage } from './pages/finance/PartnerFieldsPage';
@@ -97,6 +108,11 @@ export const App: React.FC = () => {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+
+      {/* Public: careers application form and candidate offer link (no sign-in). */}
+      <Route path="/apply" element={<CareersListPage />} />
+      <Route path="/apply/:jobId" element={<CareersApplyPage />} />
+      <Route path="/offer/:token" element={<OfferResponsePage />} />
 
       {/* Authenticated Workspace */}
       <Route
@@ -391,7 +407,7 @@ export const App: React.FC = () => {
           path="/hr/applications"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.JOB_APPLICATION_MANAGE}>
-              <JobApplicationsPage />
+              <HrApplicationsEntry />
             </RoleGuard>
           }
         />
@@ -399,10 +415,31 @@ export const App: React.FC = () => {
           path="/hr/applications/:careerId"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.JOB_APPLICATION_MANAGE}>
-              <JobApplicationsPage />
+              <HrApplicationsEntry />
             </RoleGuard>
           }
         />
+        {/* Recruitment: open to every signed-in employee (interviewers, hiring
+            managers and approvers come from any department); the hrms backend
+            decides what each person can see and do. */}
+        <Route
+          path="/hr/recruitment"
+          element={
+            <RecruitmentGate>
+              <RecruitmentLayout />
+            </RecruitmentGate>
+          }
+        >
+          <Route index element={<RecruitmentOverviewPage />} />
+          <Route path="applications" element={<ApplicationsPage />} />
+          <Route path="applications/:id" element={<ApplicationDetailPage />} />
+          <Route path="jobs" element={<JobsPage />} />
+          <Route path="jobs/:id" element={<JobEditorPage />} />
+          <Route path="interviews" element={<InterviewsPage />} />
+          <Route path="approvals" element={<ApprovalsPage />} />
+          <Route path="templates" element={<TemplatesPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+        </Route>
         <Route
           path="/hr/leave"
           element={

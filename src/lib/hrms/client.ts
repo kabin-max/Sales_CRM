@@ -11,15 +11,14 @@
  */
 import { loadSavedGoogleSession } from '@/lib/googleAuth';
 import type { Profile } from '@/types/crm';
-import { HrContext } from '../../../supabase/functions/_shared/hrms/context.ts';
-import { MemoryMailer } from '../../../supabase/functions/_shared/hrms/mailer.ts';
-import { MemoryHrRepo } from '../../../supabase/functions/_shared/hrms/memoryRepo.ts';
-import type { FileStore } from '../../../supabase/functions/_shared/hrms/repo.ts';
-import { isMutation, isPublicPath, routeHr, routePublic } from '../../../supabase/functions/_shared/hrms/router.ts';
-import { normalizeDept } from '../../../supabase/functions/_shared/hrms/policy.ts';
-import { PUBLIC_ACTOR, type Actor } from '../../../supabase/functions/_shared/hrms/types.ts';
+// Type-only: the core itself is loaded lazily, and only by the in-process
+// (test) transport, so production bundles never include it or pdf-lib.
+import type { MailMessage, FileStore, HrRepo, Mailer } from '../../../supabase/functions/_shared/hrms/repo.ts';
+import type { Actor } from '../../../supabase/functions/_shared/hrms/types.ts';
 
-export type HrTransport = 'function' | 'dev' | 'memory' | 'unavailable';
+import { defaultHrTransport, type HrTransport } from './availability';
+
+export type { HrTransport };
 
 export const HRMS_UPDATED_EVENT = 'crm-hrms-updated';
 
@@ -41,9 +40,13 @@ export class HrClientError extends Error {
 
 // ---- test transport ----------------------------------------------------------
 
+interface MemoryMailerLike extends Mailer {
+  sent: MailMessage[];
+}
+
 interface MemoryWorld {
-  repo: MemoryHrRepo;
-  mailer: MemoryMailer;
+  repo: HrRepo & { transaction<T>(fn: () => Promise<T>): Promise<T> };
+  mailer: MemoryMailerLike;
   files: FileStore & { data: Map<string, { bytes: Uint8Array; contentType: string }> };
   now?: () => Date;
   randomHex?: (n: number) => string;
@@ -69,26 +72,41 @@ export function memoryFileStore(): MemoryWorld['files'] {
   };
 }
 
-/** Tests only: run requests in-process against `w`. */
-export function __setHrTransportForTests(t: HrTransport | null, w?: Partial<MemoryWorld>): MemoryWorld | null {
+/**
+ * Tests only: run requests in-process against `w` (pass a MemoryHrRepo and
+ * MemoryMailer from the core). Without one, an empty world is made on first use.
+ */
+export function __setHrTransportForTests(t: HrTransport | null, w?: Partial<MemoryWorld>): void {
   transportOverride = t;
-  world = t === 'memory' ? { repo: w?.repo ?? new MemoryHrRepo(), mailer: w?.mailer ?? new MemoryMailer(), files: w?.files ?? memoryFileStore(), now: w?.now, randomHex: w?.randomHex } : null;
+  pendingWorld = t === 'memory' ? (w ?? {}) : null;
+  world = null;
+}
+
+let pendingWorld: Partial<MemoryWorld> | null = null;
+
+async function memoryWorld(): Promise<MemoryWorld> {
+  if (world) return world;
+  const [{ MemoryHrRepo }, { MemoryMailer }] = await Promise.all([
+    import('../../../supabase/functions/_shared/hrms/memoryRepo.ts'),
+    import('../../../supabase/functions/_shared/hrms/mailer.ts'),
+  ]);
+  const w = pendingWorld ?? {};
+  world = { repo: w.repo ?? new MemoryHrRepo(), mailer: w.mailer ?? new MemoryMailer(), files: w.files ?? memoryFileStore(), now: w.now, randomHex: w.randomHex };
   return world;
 }
 
+const isPublicPath = (path: string) => path.startsWith('/public/');
+const isMutation = (method: string) => !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+
 export function hrTransport(): HrTransport {
-  if (transportOverride) return transportOverride;
-  const env = import.meta.env;
-  if (env.MODE === 'test') return 'memory';
-  if (env.DEV) return 'dev';
-  if (env.VITE_FEATURE_HRMS === 'true' && env.VITE_SUPABASE_URL) return 'function';
-  return 'unavailable';
+  return transportOverride ?? defaultHrTransport();
 }
 
 type ProfileLike = Pick<Profile, 'id' | 'email' | 'full_name' | 'role' | 'department_code' | 'org_role' | 'status'>;
 
 export function profileToHrActor(p: ProfileLike): Actor {
-  const dept = normalizeDept(p.department_code ?? p.role);
+  // The server's policy normalizes department aliases.
+  const dept = String(p.department_code ?? p.role ?? '').toLowerCase();
   return {
     profile_id: p.id ?? null,
     email: String(p.email || '').toLowerCase(),
@@ -127,8 +145,12 @@ export async function hrRequest<T>(method: string, path: string, body?: unknown,
     throw new HrClientError(503, 'FEATURE_DISABLED', 'The HR system is not set up for this environment yet.');
   }
   if (transport === 'memory') {
-    if (!world) __setHrTransportForTests('memory');
-    const w = world!;
+    const w = await memoryWorld();
+    const [{ HrContext }, { routeHr, routePublic }, { PUBLIC_ACTOR }] = await Promise.all([
+      import('../../../supabase/functions/_shared/hrms/context.ts'),
+      import('../../../supabase/functions/_shared/hrms/router.ts'),
+      import('../../../supabase/functions/_shared/hrms/types.ts'),
+    ]);
     const pub = isPublicPath(path);
     if (!pub && !memoryActor) throw new HrClientError(401, 'UNAUTHORIZED', 'Sign in again to continue.');
     const actor = pub ? PUBLIC_ACTOR : profileToHrActor(memoryActor!);

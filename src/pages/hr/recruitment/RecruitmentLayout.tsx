@@ -1,0 +1,71 @@
+import React, { useMemo } from 'react';
+import { NavLink, Outlet } from 'react-router-dom';
+import { hrApi, type Person } from '@/lib/hrms/api';
+import { ErrorState, Loading, RecruitmentContext, useHrLoad, type RecruitmentSession } from './ui';
+
+interface Tab {
+  to: string;
+  label: string;
+  show: (s: RecruitmentSession) => boolean;
+}
+
+const TABS: Tab[] = [
+  { to: '/hr/recruitment', label: 'Overview', show: () => true },
+  { to: '/hr/recruitment/applications', label: 'Candidates', show: (s) => s.me.can.manage_recruitment },
+  { to: '/hr/recruitment/jobs', label: 'Job Openings', show: (s) => s.me.can.manage_recruitment },
+  { to: '/hr/recruitment/interviews', label: 'Interviews', show: () => true },
+  { to: '/hr/recruitment/approvals', label: 'Approvals', show: () => true },
+  { to: '/hr/recruitment/templates', label: 'Email Templates', show: (s) => s.me.can.manage_recruitment },
+  { to: '/hr/recruitment/settings', label: 'Settings', show: (s) => s.me.can.administer_hr },
+];
+
+/**
+ * Shell for every recruitment screen. Open to every signed-in employee because
+ * interviewers, hiring managers and approvers come from any department; what
+ * each person can see and do is decided by the server (`/me` only mirrors it).
+ */
+export const RecruitmentLayout: React.FC = () => {
+  const { data, error, loading, reload } = useHrLoad(async () => {
+    const me = await hrApi.me();
+    const people: Person[] = me.can.manage_recruitment ? await hrApi.people() : [];
+    return { me, people };
+  }, []);
+
+  const session = useMemo<RecruitmentSession | null>(() => {
+    if (!data) return null;
+    const byId = new Map(data.people.map((p) => [p.id, p.full_name]));
+    return { ...data, personName: (id) => (id ? byId.get(id) ?? 'Unknown' : '—') };
+  }, [data]);
+
+  if (!session) {
+    return (
+      <div className="crm-page">
+        <div className="crm-card">{error && !loading ? <ErrorState message={error} onRetry={reload} /> : <Loading />}</div>
+      </div>
+    );
+  }
+
+  return (
+    <RecruitmentContext.Provider value={session}>
+      <div className="crm-page">
+        <nav aria-label="Recruitment" className="-mx-1 flex gap-1 overflow-x-auto border-b border-slate-200 pb-px">
+          {TABS.filter((t) => t.show(session)).map((t) => (
+            <NavLink
+              key={t.to}
+              to={t.to}
+              end={t.to === '/hr/recruitment'}
+              className={({ isActive }) =>
+                `whitespace-nowrap rounded-t-md px-3 py-2 text-xs font-semibold transition-colors ${
+                  isActive ? 'border-b-2 border-blue-600 text-blue-700' : 'text-slate-500 hover:text-slate-800'
+                }`
+              }
+            >
+              {t.label}
+            </NavLink>
+          ))}
+        </nav>
+        <Outlet />
+      </div>
+    </RecruitmentContext.Provider>
+  );
+};

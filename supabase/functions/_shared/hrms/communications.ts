@@ -122,16 +122,24 @@ export async function previewEmail(ctx: HrContext, appId: string, body: unknown)
   const key = f.oneOf('template_key', TEMPLATE_KEYS, { required: true, label: 'Template' });
   const templateId = f.text('template_id', { max: 64 });
   const extraRaw = (f.raw('context') ?? {}) as Record<string, unknown>;
+  // HR's edited wording, previewed before sending (same rules as sending).
+  const subjectEdit = f.text('subject', { max: 300 });
+  const bodyEdit = f.text('body', { max: 20000 });
   f.done();
   const app = await loadApp(ctx, appId);
-  const t = await ctx.template(key!, templateId && !templateId.startsWith('default:') ? templateId : null);
+  const stored = await ctx.template(key!, templateId && !templateId.startsWith('default:') ? templateId : null);
+  if (subjectEdit && bodyEdit) {
+    const unknown = [...unknownVariables(subjectEdit), ...unknownVariables(bodyEdit)];
+    if (unknown.length) throw new HrError(422, 'VALIDATION', `Unknown variables: ${unknown.join(', ')}`, { fields: { body: 'Remove unknown {{variables}}.' } });
+  }
+  const t = subjectEdit && bodyEdit ? { subject: subjectEdit, body: bodyEdit } : stored;
   // Extra values (interview details on the scheduling form) may fill
   // non-sensitive variables only.
   const allowedExtra = ['interview_round', 'interview_date', 'interview_time', 'interview_mode', 'meeting_details', 'interview_instructions', 'offer_expiry', 'joining_date', 'position'];
   const extra: TemplateContext = {};
   for (const k of allowedExtra) if (typeof extraRaw[k] === 'string') (extra as Record<string, string>)[k] = String(extraRaw[k]).slice(0, 500);
   const rendered = renderTemplate(t.subject, t.body, { ...(await candidateContext(ctx, app)), ...extra });
-  return { ...rendered, to: app.email, template_subject: t.subject, template_body: t.body };
+  return { ...rendered, to: app.email, template_subject: stored.subject, template_body: stored.body };
 }
 
 export async function sendCandidateEmail(ctx: HrContext, appId: string, body: unknown): Promise<EmailMessage> {

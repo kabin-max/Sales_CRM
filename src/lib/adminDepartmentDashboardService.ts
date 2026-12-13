@@ -1,3 +1,4 @@
+import { hrApplicationsPath } from '@/lib/hrms/availability';
 import { crmStore } from './crmStore';
 import { cmsService } from './cmsService';
 import {
@@ -428,8 +429,8 @@ function computeHr(raw: DepartmentRawData, start: string, end: string): Departme
   const emailPending = raw.emailRequests.filter((r) => r.status === 'pending').length;
 
   result.kpis = [
-    { key: 'applications', label: 'Job Applications', value: apps.length, subtext: `${newApps.length} unreviewed`, to: '/hr/applications' },
-    { key: 'pipeline', label: 'Shortlisted / Interview', value: shortlisted.length, subtext: `${offered.length} offered`, to: '/hr/applications' },
+    { key: 'applications', label: 'Job Applications', value: apps.length, subtext: `${newApps.length} unreviewed`, to: hrApplicationsPath() },
+    { key: 'pipeline', label: 'Shortlisted / Interview', value: shortlisted.length, subtext: `${offered.length} offered`, to: hrApplicationsPath() },
     { key: 'leaves', label: 'Leave Queue', value: pendingLeaves, subtext: 'Review required', to: '/hr/leave' },
     { key: 'emails', label: 'Email Requests', value: emailPending, subtext: `${raw.emailRequests.length} total`, to: '/hr/employees' },
   ];
@@ -481,7 +482,7 @@ function computeHr(raw: DepartmentRawData, start: string, end: string): Departme
     meta: `${app.careers?.title || 'Open Role'} · ${app.status || 'New'}`,
     status: app.status || 'New',
     date: safeDate(app.created_at),
-    to: '/hr/applications',
+    to: hrApplicationsPath(),
   }));
   return result;
 }

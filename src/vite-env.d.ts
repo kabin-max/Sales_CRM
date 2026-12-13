@@ -15,6 +15,8 @@ interface ImportMetaEnv {
   readonly VITE_CRM_SUPABASE_PUBLISHABLE_KEY?: string;
   /** 'true' to show the partner custom fields feature. */
   readonly VITE_FEATURE_PARTNER_CUSTOM_FIELDS?: string;
+  /** "true" once the hrms Edge Function and migration 027 are deployed to the shared project. */
+  readonly VITE_FEATURE_HRMS?: string;
 }
 
 interface ImportMeta {

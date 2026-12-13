@@ -83,6 +83,7 @@ const NAV_ICON_MAP: Record<string, IconComponent> = {
   'admin-marketing-careers': Briefcase,
   'admin-marketing-partner-listings': Handshake,
   'admin-hr-applications': Briefcase,
+  'admin-hr-recruitment': Briefcase,
   'admin-hr-leave-requests': CalendarCheck,
   'admin-hr-email-requests': EnvelopeSimple,
   'admin-hr-employees': Users,
@@ -121,6 +122,7 @@ const NAV_ICON_MAP: Record<string, IconComponent> = {
   'workspace-overview': SquaresFour,
   'common-leave': CalendarCheck,
   'common-requests': PaperPlaneTilt,
+  'common-hiring': ClipboardText,
   'team-lead-workspace': Users,
 };
 

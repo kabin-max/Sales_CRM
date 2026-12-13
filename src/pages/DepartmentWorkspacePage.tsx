@@ -1,4 +1,5 @@
-﻿import React, { useCallback, useEffect, useState } from 'react';
+﻿import { hrApplicationsPath } from '@/lib/hrms/availability';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowClockwise, ArrowRight, ArrowUpRight, EnvelopeSimple, Plus } from '@phosphor-icons/react';
 import { useAuth } from '../context/AuthContext';
@@ -522,7 +523,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           label: 'Assigned Applications',
           value: scopedSummaryInput.applications.length,
           subtext: 'Candidate queue',
-          to: '/hr/applications',
+          to: hrApplicationsPath(),
         };
       }
       if (deptCode === 'finance') {
@@ -572,7 +573,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           label: 'Applications Queue',
           value: scopedSummaryInput.applications.length,
           subtext: 'Recruitment pipeline',
-          to: '/hr/applications',
+          to: hrApplicationsPath(),
         };
       }
       if (deptCode === 'finance') {
@@ -1313,7 +1314,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           </Link>
 
           <Link
-            to="/hr/applications"
+            to={hrApplicationsPath()}
             className={`crm-kpi-card group ${view === 'hr-applications' ? 'crm-kpi-card-active' : ''}`}
           >
             <span className="crm-kpi-label">Job Applications</span>

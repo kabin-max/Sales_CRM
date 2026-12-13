@@ -34,6 +34,7 @@ import { App } from '../../App';
 import { ToastProvider } from '@/context/ToastContext';
 import { setAuthenticatedActorProfile } from '@/lib/crmStore';
 import { seedCrmTestState, seedCmsTestState, TEST_USERS } from './testFixtures';
+import { __setHrActorForTests } from '@/lib/hrms/client';
 import { getVisibleNavItems, resolvePermissions } from '@/lib/rbac';
 import { resolveOrgRole } from '@/lib/rbac/permissions';
 
@@ -62,6 +63,11 @@ const ROUTES = [
   '/career-editor', '/career-applications', '/partners', '/partner-onboarding',
   '/partner-announcements', '/billing', '/inquiries', '/consultations', '/product-queries',
   '/support/not-a-uuid', '/team', '/me/leave', '/me/requests', '/profile', '/me/profile',
+  '/hr/recruitment', '/hr/recruitment/applications', '/hr/recruitment/applications?view=board',
+  '/hr/recruitment/applications/missing', '/hr/recruitment/jobs', '/hr/recruitment/jobs/new',
+  '/hr/recruitment/jobs/missing', '/hr/recruitment/interviews', '/hr/recruitment/approvals',
+  '/hr/recruitment/templates', '/hr/recruitment/settings',
+  '/apply', '/apply/missing', `/offer/${'a'.repeat(64)}`,
   '/totally/unknown',
 ];
 
@@ -188,6 +194,7 @@ describe('route smoke test', () => {
     it(`renders every route for ${label}`, async () => {
       authState.profile = profile;
       setAuthenticatedActorProfile(profile);
+      __setHrActorForTests(profile);
       const failures: string[] = [];
       const report: string[] = [];
       for (const path of ROUTES) {
@@ -269,7 +276,8 @@ describe('route smoke test', () => {
     const [, admin] = ROLES[0];
     authState.profile = admin;
     setAuthenticatedActorProfile(admin);
-    expect((await renderRoute('/career-applications/role-42?tab=new')).landed).toBe('/hr/applications/role-42');
+    // With the HRMS backend available (always in tests) the old page forwards to Recruitment.
+    expect((await renderRoute('/career-applications/role-42?tab=new')).landed).toBe('/hr/recruitment/applications');
     expect((await renderRoute('/support/00000000-0000-4000-8000-000000000000')).landed).toBe(
       '/support/tickets/00000000-0000-4000-8000-000000000000'
     );

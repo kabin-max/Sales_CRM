@@ -1,5 +1,6 @@
 import type { OrgRole } from '@/types/crm';
 import { PERMISSIONS, type PermissionCode, hasPermission } from './permissions';
+import { hrmsAvailable } from '../hrms/availability';
 import { ADMIN_DEPARTMENT_SLUGS, adminDepartmentDashboardPath, getAdminDepartmentConfig } from '../adminDepartments';
 
 const ADMIN_DASHBOARD_NAV_ITEMS: readonly NavItem[] = ADMIN_DEPARTMENT_SLUGS.map((slug) => {
@@ -34,6 +35,9 @@ const ADMIN_MODULE_NAV_ITEMS: readonly NavItem[] = [
   { id: 'admin-marketing-blogs', label: 'All Blogs', path: '/admin/marketing/blogs', section: 'marketing', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-marketing-careers', label: 'All Careers', path: '/admin/marketing/careers', section: 'marketing', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-marketing-partner-listings', label: 'Partner Listings', path: '/admin/marketing/partner-listings', section: 'marketing', anyOf: [], showInAdminSidebar: true, adminOnly: true },
+  ...(hrmsAvailable()
+    ? [{ id: 'admin-hr-recruitment', label: 'Recruitment', path: '/hr/recruitment', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true }]
+    : []),
   { id: 'admin-hr-applications', label: 'All Applications', path: '/admin/hr/applications', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-hr-leave-requests', label: 'All Leave Requests', path: '/admin/hr/leave-requests', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-hr-email-requests', label: 'Email Requests', path: '/admin/hr/email-requests', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
@@ -223,9 +227,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     hideFromAdmin: true,
   },
   {
+    // With the HRMS backend live this is the full recruitment workspace;
+    // before that, the previous applications page.
     id: 'hr-applications',
-    label: 'Job Applications',
-    path: '/hr/applications',
+    label: hrmsAvailable() ? 'Recruitment' : 'Job Applications',
+    path: hrmsAvailable() ? '/hr/recruitment' : '/hr/applications',
     section: 'hr',
     anyOf: [PERMISSIONS.JOB_APPLICATION_MANAGE],
   },
@@ -335,6 +341,10 @@ export const NAV_ITEMS: readonly NavItem[] = [
     section: 'common',
     anyOf: [PERMISSIONS.LEAVE_APPLY],
   },
+  // Any employee can be an interviewer, hiring manager or approver.
+  ...(hrmsAvailable()
+    ? [{ id: 'common-hiring', label: 'Interviews & Hiring', path: '/hr/recruitment/interviews', section: 'common' as const, anyOf: [] }]
+    : []),
   {
     id: 'common-requests',
     label: 'My Requests',

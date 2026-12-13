@@ -85,6 +85,7 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/hr': 'HR Dashboard',
   '/hr/employees': 'HR Employees',
   '/hr/applications': 'Job Applications',
+  '/hr/recruitment': 'Recruitment',
   '/hr/leave': 'Leave Approvals',
   '/finance': 'Finance Dashboard',
   '/finance/billing': 'Invoices & Billing',
@@ -120,6 +121,7 @@ function resolvePageHeading(pathname: string): string {
   if (pathname === '/marketing/careers/new' || pathname === '/career-editor') return 'New Career Opening';
   if (pathname.startsWith('/marketing/careers/') || pathname.startsWith('/career-editor/')) return 'Edit Career Opening';
   if (pathname.startsWith('/marketing/projects/')) return 'Project Workspace';
+  if (pathname.startsWith('/hr/recruitment/')) return 'Recruitment';
   if (pathname.startsWith('/hr/applications/') || pathname.startsWith('/career-applications/')) return 'Role Applications';
   if (
     pathname.startsWith('/support/tickets/') ||

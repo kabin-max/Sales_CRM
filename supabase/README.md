@@ -13,3 +13,109 @@ Apply migrations in order inside your dedicated Supabase project SQL Editor or v
 3. Paste Client ID and Secret into **Supabase Dashboard -> Authentication -> Providers -> Google**.
 4. Copy `Project URL` and `anon public` key into `.env` (`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`).
 5. Sign in with your Admin Google account first — User #1 is automatically promoted to `admin`.
+
+---
+
+# HRMS — recruitment (migration 027 + `hrms` Edge Function)
+
+The HRMS lives in the **shared Digo project** (the one `VITE_SUPABASE_URL` points at),
+because job openings *are* the `public.careers` rows Digo-CMS edits and the website
+reads, and applications *are* the `public.career_applications` rows the website writes.
+There is no second candidate database and nothing to synchronize.
+
+## What runs where
+
+| Piece | Location | Notes |
+|---|---|---|
+| Schema, triggers, RLS | `migrations/027_hrms_recruitment.sql` | Idempotent; backfills existing careers/applications. |
+| Business rules | `functions/_shared/hrms/*` | Runtime-neutral core, also used by the Vite dev server and Vitest. |
+| API | `functions/hrms` | Deno Edge Function: Postgres (`SUPABASE_DB_URL`), private `hr-private` bucket, Resend. |
+| UI | `src/pages/hr/recruitment/*`, `src/pages/public/*` | `/hr/recruitment/...`, public `/apply`, `/apply/:jobId`, `/offer/:token`. |
+
+Security model: every `hr_*` table has RLS forced on and **no grants to `anon` or
+`authenticated`**; only the function (service connection) reads or writes them. The
+website keeps exactly its previous rights (read active careers, insert applications);
+an intake trigger forces every workflow column on anonymous inserts, and a transition
+trigger enforces the status graph for every writer, including Digo-CMS. CVs, offer
+letters and signed copies are in the private `hr-private` bucket and are only ever
+served through 5-minute signed URLs after a role check. Internal fields (salary band,
+hiring manager, screening, rejection reasons, evaluations) are never selectable by the
+website and are never available as email template variables.
+
+## Deploy (in this order)
+
+```bash
+# 1. Database (shared project)
+supabase db push            # or run 027_hrms_recruitment.sql in the SQL editor
+
+# 2. Secrets for the function (EMAIL_WEBHOOK_URL=<url> can replace RESEND_API_KEY)
+supabase secrets set \
+  HRMS_ENABLED=true \
+  GOOGLE_CLIENT_ID=<same client id the CRM uses> \
+  ALLOWED_EMAIL_DOMAINS=digosolution.com \
+  CORS_ALLOWED_ORIGINS=https://crm.digosolution.com \
+  PUBLIC_CORS_ORIGINS=https://digosolution.com,https://www.digosolution.com,https://crm.digosolution.com \
+  RESEND_API_KEY=<key> \
+  HR_EMAIL_FROM="Digo Solution Careers <careers@digosolution.com>" \
+  HRMS_CRON_SECRET=$(openssl rand -hex 32)
+# SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY and SUPABASE_DB_URL are provided by the platform.
+
+# 3. Function (it does its own Google sign-in check, like partner-billing)
+supabase functions deploy hrms --no-verify-jwt
+
+# 4. Frontend: build with VITE_FEATURE_HRMS=true and deploy as usual.
+```
+
+Until step 4 the CRM keeps the previous `/hr/applications` page. **Do steps 1–4
+together**: after 027 the legacy stage dropdown on that page can no longer change the
+status column (it is derived from the new pipeline), so the new UI must be live.
+
+`HRMS_ENABLED=false` is a kill switch: the function answers 503 to everything.
+
+### Scheduled work (every 15 minutes)
+
+Closes openings past their deadline, sends the acknowledgement for applications the
+website inserted directly, sends next-day interview reminders, and expires offers.
+Run once in the SQL editor, with the real values (keep the secret out of git):
+
+```sql
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+select cron.schedule('hrms-scheduled', '*/15 * * * *', $$
+  select net.http_post(
+    url     := 'https://<project-ref>.supabase.co/functions/v1/hrms/internal/run-scheduled',
+    headers := jsonb_build_object('content-type','application/json','x-cron-secret','<HRMS_CRON_SECRET>'),
+    body    := '{}'::jsonb);
+$$);
+```
+
+## Careers website integration contract
+
+Any of these works; all land in the same rows the HR portal reads:
+
+1. **Link** each opening's Apply button to `https://crm.digosolution.com/apply/<careers.id>`
+   (full form with CV upload, questions, consent, acknowledgement email). Easiest.
+2. **Call the API** from the website:
+   - `GET  <SUPABASE_URL>/functions/v1/hrms/public/jobs` → open positions (public fields only).
+   - `POST <SUPABASE_URL>/functions/v1/hrms/public/apply` with JSON
+     `{career_id, full_name, email, phone, address, education, experience, skills,
+     cover_letter, consent: true, linkedin_url?, portfolio_url?, answers?: {questionId: text},
+     cv: {name, type, data: <base64>}}` (PDF/DOC/DOCX ≤ 5 MB, checked by content).
+     Headers: `apikey: <anon key>`. Responses: `201 {application_code}`, `409 DUPLICATE_APPLICATION`,
+     `410 JOB_CLOSED`, `422` with `details.fields`, `429` when rate-limited.
+3. **Keep the current direct insert** into `career_applications` (anon key). The trigger
+   validates the opening, blocks duplicates, assigns the code/candidate/recruiter and
+   sets status *Applied*; the scheduled run sends the acknowledgement and notifies HR.
+   The CV then stays at the website's `cv_url` (not the private bucket), so options 1–2
+   are preferred.
+
+Digo-CMS keeps working unchanged: publishing/unpublishing a career toggles `is_active`,
+which the trigger maps to the opening's status; its applicant list still reads
+`career_applications` (the legacy `status` column is kept in step). Deleting an
+application that already has interviews is refused (records are retained for audit).
+
+## Verifying
+
+```bash
+npx vitest run src/lib/__tests__/hrmsRecruitment.test.ts   # full flow + permissions + no-leak
+```

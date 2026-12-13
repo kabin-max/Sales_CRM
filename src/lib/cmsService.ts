@@ -1,3 +1,4 @@
+import { hrApplicationsPath } from '@/lib/hrms/availability';
 import { supabase, isSupabaseConfigured, isCmsBridgeEnabled } from './supabase';
 import { loadSavedGoogleSession } from './googleAuth';
 import {
@@ -2722,7 +2723,7 @@ export const cmsService = {
               type: 'application',
               title: 'New CV Uploaded',
               message: `${a.full_name} applied for ${a.careers?.title || 'a role'}`,
-              path: '/hr/applications',
+              path: hrApplicationsPath(),
               time: a.created_at,
             })
           );
