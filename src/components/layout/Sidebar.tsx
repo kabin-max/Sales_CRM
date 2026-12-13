@@ -26,6 +26,10 @@ import {
   SidebarSimple,
   X,
   EnvelopeSimple,
+  Kanban,
+  ListChecks,
+  MegaphoneSimple,
+  UsersThree,
   type IconProps,
 } from '@phosphor-icons/react';
 import { useAuth } from '../../context/AuthContext';
@@ -98,6 +102,10 @@ const NAV_ICON_MAP: Record<string, IconComponent> = {
   'mkt-blogs': Article,
   'mkt-careers': Briefcase,
   'mkt-partners': Handshake,
+  'mkt-projects': Kanban,
+  'mkt-tasks': ListChecks,
+  'mkt-social': MegaphoneSimple,
+  'mkt-team': UsersThree,
   'hr-dashboard': Users,
   'hr-applications': Briefcase,
   'hr-leave': CalendarCheck,

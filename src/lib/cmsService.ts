@@ -246,14 +246,20 @@ async function callCmsBridge<T>(
     headers: getBridgeHeaders(actor),
     body: JSON.stringify(payload),
   });
+  const { applyRenewedDevToken } = await import('@/lib/googleAuth');
+  applyRenewedDevToken(resp);
   const json = (await resp.json().catch(() => ({}))) as { error?: string } & T;
 
-  // On 401 TOKEN_EXPIRED: silently re-acquire a Google access token and retry once
+  // On 401 TOKEN_EXPIRED / SIGN_IN_REQUIRED: silently re-acquire a Google
+  // access token and retry once; dev quick-login sessions cannot be renewed
+  // after expiry, so they sign out with a clear message instead.
   if (
     resp.status === 401 &&
     !_retried &&
     typeof json.error === 'string' &&
-    (json.error.includes('TOKEN_EXPIRED') || json.error.includes('Invalid, expired'))
+    (json.error.includes('TOKEN_EXPIRED') ||
+      json.error.includes('SIGN_IN_REQUIRED') ||
+      json.error.includes('Invalid, expired'))
   ) {
     try {
       const { reacquireGoogleToken } = await import('@/lib/googleAuth');
@@ -301,6 +307,8 @@ async function bridgeMutate<T>(
     match?: Record<string, unknown>;
     onConflict?: string;
     single?: boolean;
+    /** Blogs: this publish approves the author's pending revision. */
+    approveRevision?: boolean;
   },
   actor?: Partial<CmsActorLike> | null
 ): Promise<T> {
@@ -465,18 +473,33 @@ export const cmsService = {
 
   async saveBlog(
     payload: Omit<CmsBlogPost, 'id' | 'created_at'> & { id?: string },
-    actor?: Partial<CmsActorLike> | null
+    actor?: Partial<CmsActorLike> | null,
+    options?: { existingStatus?: CmsBlogStatus; approveRevision?: boolean }
   ): Promise<CmsBlogPost> {
     const resolvedActor = resolveCurrentActor(actor);
     const nextStatus: CmsBlogStatus = payload.status || 'draft';
-    if (nextStatus === 'published' && resolvedActor && !canActorPublishBlog(resolvedActor as Profile)) {
+    // An author re-saving their own already-live post keeps it published;
+    // that is an edit, not a new publish (the server re-checks ownership).
+    const keepsLivePost = Boolean(payload.id) && options?.existingStatus === 'published';
+    if (
+      nextStatus === 'published' &&
+      !keepsLivePost &&
+      resolvedActor &&
+      !canActorPublishBlog(resolvedActor as Profile)
+    ) {
       throw new Error('PERMISSION_DENIED: Only Marketing Team Lead or Admin (blog.publish) can publish blog posts.');
     }
 
+    // Authorship is stamped only when creating a post; edits keep the
+    // original author (the server enforces this for employees as well).
     const stampedPayload = {
       ...payload,
-      author_email: payload.author_email ?? resolvedActor?.email ?? null,
-      author_id: payload.author_id ?? resolvedActor?.id ?? null,
+      ...(payload.id
+        ? {}
+        : {
+            author_email: payload.author_email ?? resolvedActor?.email ?? null,
+            author_id: payload.author_id ?? resolvedActor?.id ?? null,
+          }),
       show_on_solution: payload.show_on_solution !== false,
       show_on_academy: Boolean(payload.show_on_academy),
     };
@@ -488,6 +511,7 @@ export const cmsService = {
           table: 'blogs',
           payload: payload.id ? { ...stampedPayload, id: payload.id } : stampedPayload,
           single: true,
+          approveRevision: options?.approveRevision === true,
         },
         resolvedActor
       );
@@ -544,6 +568,24 @@ export const cmsService = {
     return created;
   },
 
+  /**
+   * Marketing Lead / Admin decision on an author's pending changes to a live
+   * post: send them back with a note, or discard them. (Approving is a normal
+   * publish via saveBlog with { approveRevision: true }.)
+   */
+  async reviewBlogRevision(
+    id: string,
+    decision: 'request_changes' | 'discard',
+    note: string,
+    actor?: Partial<CmsActorLike> | null
+  ): Promise<void> {
+    if (!isCmsBridgeEnabled) {
+      throw new Error('Reviewing changes to live posts requires the CMS bridge (dev server).');
+    }
+    await callCmsBridge({ action: 'blogRevision', id, decision, note }, resolveCurrentActor(actor));
+    emitCmsUpdated();
+  },
+
   async deleteBlog(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
     assertNotEmployeeDelete(actor);
     if (isCmsBridgeEnabled) {
@@ -562,7 +604,7 @@ export const cmsService = {
 
   async uploadBlogImage(
     file: File,
-    folder: 'blog-posts' | 'partner-logos' | 'reviewer-images' = 'blog-posts'
+    folder: 'blog-posts' | 'partner-logos' | 'reviewer-images' | 'dm-assets' = 'blog-posts'
   ): Promise<string> {
     const ext = file.name.split('.').pop() || 'png';
     const filePath = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
@@ -2944,19 +2986,87 @@ export const cmsService = {
 
       if (canBlogs) {
         const blogs = await this.listBlogs(resolvedActor);
-        blogs
-          .filter((b) => b.status === 'awaiting_approval')
-          .slice(0, 4)
-          .forEach((b) =>
-            items.push({
-              id: `blog-${b.id}`,
-              type: 'blog',
-              title: 'Blog Awaiting Review',
-              message: b.title,
-              path: `/marketing/blogs/${b.id}`,
-              time: b.created_at,
-            })
+        const changedAt = (b: CmsBlogPost) => b.submitted_at || b.updated_at || b.created_at;
+        if (canActorPublishBlog(resolvedActor as Profile)) {
+          // Lead Marketer / Admin: edits to live posts waiting for approval.
+          blogs
+            .filter((b) => b.pending_revision?.state === 'awaiting_approval')
+            .slice(0, 10)
+            .forEach((b) =>
+              items.push({
+                id: `blog-revision-${b.id}-${b.pending_revision?.submitted_at}`,
+                type: 'blog',
+                title: 'Changes to a live blog need approval',
+                message: `${b.pending_revision?.fields.title || b.title} — by ${b.pending_revision?.author_name || 'the author'}`,
+                path: `/marketing/blogs/${b.id}`,
+                time: b.pending_revision?.submitted_at || b.pending_revision?.updated_at || b.created_at,
+              })
+            );
+          // Lead Marketer / Admin: every submission waiting for a decision.
+          // The id includes the submission time, so a re-submitted post
+          // notifies again even if the previous one was dismissed.
+          blogs
+            .filter((b) => b.status === 'awaiting_approval')
+            .slice(0, 10)
+            .forEach((b) =>
+              items.push({
+                id: `blog-review-${b.id}-${changedAt(b)}`,
+                type: 'blog',
+                title: 'Blog submitted for approval',
+                message: `${b.title || 'Untitled post'} — by ${b.author_name || b.author_email || 'a team member'}`,
+                path: `/marketing/blogs/${b.id}`,
+                time: changedAt(b),
+              })
+            );
+        } else {
+          // Employees: outcome of their own submissions (last 7 days). The
+          // Digo-CMS table has no updated_at, so the CRM overlay timestamps
+          // (approved_at / revision_approved_at / reviewed_at) are used.
+          const actorEmail = String(resolvedActor.email || '').toLowerCase();
+          const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+          const recent = (iso?: string | null) => Boolean(iso) && new Date(iso as string).getTime() >= since;
+          const own = blogs.filter(
+            (b) =>
+              (b.author_id && b.author_id === resolvedActor.id) ||
+              (b.author_email && b.author_email.toLowerCase() === actorEmail)
           );
+          own
+            .filter((b) => b.status === 'published' && recent(b.approved_at))
+            .forEach((b) =>
+              items.push({
+                id: `blog-published-${b.id}-${b.approved_at}`,
+                type: 'blog',
+                title: 'Your blog was approved & published',
+                message: b.title || 'Untitled post',
+                path: `/marketing/blogs/${b.id}`,
+                time: b.approved_at as string,
+              })
+            );
+          own
+            .filter((b) => b.status === 'published' && recent(b.revision_approved_at))
+            .forEach((b) =>
+              items.push({
+                id: `blog-revision-approved-${b.id}-${b.revision_approved_at}`,
+                type: 'blog',
+                title: 'Your changes are now live',
+                message: b.title || 'Untitled post',
+                path: `/marketing/blogs/${b.id}`,
+                time: b.revision_approved_at as string,
+              })
+            );
+          own
+            .filter((b) => b.pending_revision?.state === 'changes_requested')
+            .forEach((b) =>
+              items.push({
+                id: `blog-revision-returned-${b.id}-${b.pending_revision?.reviewed_at}`,
+                type: 'blog',
+                title: 'Changes requested on your live post',
+                message: b.pending_revision?.review_note || b.title,
+                path: `/marketing/blogs/${b.id}`,
+                time: b.pending_revision?.reviewed_at || b.pending_revision?.updated_at || b.created_at,
+              })
+            );
+        }
       }
     } catch {
       // return whatever loaded cleanly

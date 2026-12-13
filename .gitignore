@@ -47,6 +47,8 @@ ehthumbs.db
 
 # Local app state
 .local-crm-db.json
+.local-dm-db.json
+.local-dev-session-secret
 *.local
 
 # Local documentation, plans & AI working notes (all kept in docs/)

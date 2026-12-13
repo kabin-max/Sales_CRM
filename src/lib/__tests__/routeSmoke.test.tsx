@@ -53,7 +53,7 @@ const ROUTES = [
   '/sales/partner-onboarding', '/handoff', '/handoff?tab=accounts', '/handoff?tab=ops',
   '/marketing', '/marketing/blogs', '/marketing/blogs/new', '/marketing/blogs/missing-id',
   '/marketing/careers', '/marketing/careers/new', '/marketing/careers/missing-id',
-  '/marketing/partners', '/hr', '/hr/employees', '/hr/applications', '/hr/applications/missing',
+  '/marketing/partners', '/marketing/projects', '/marketing/projects/missing-id', '/marketing/tasks', '/marketing/tasks?scope=review', '/marketing/social', '/marketing/team', '/hr', '/hr/employees', '/hr/applications', '/hr/applications/missing',
   '/hr/leave', '/finance', '/finance/billing', '/support', '/support/tickets',
   '/support/tickets/00000000-0000-4000-8000-000000000000', '/support/inquiries',
   '/support/consultations', '/support/product-queries', '/blogs', '/editor', '/careers',

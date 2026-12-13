@@ -126,6 +126,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [activateVerifiedGoogleUser]);
 
+  // The CMS bridge / marketing API dispatch this when the saved session is
+  // rejected and cannot be renewed (e.g. an expired dev quick-login token).
+  // Previously nothing listened, so the UI stayed "signed in" while every
+  // server call failed with an UNAUTHORIZED error.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleExpired = () => {
+      clearGoogleSession();
+      setAuthenticatedActorProfile(null);
+      setUser(null);
+      setAuthError('Your session has expired. Please sign in again.');
+      queryClient.clear();
+    };
+    window.addEventListener('digo-auth-expired', handleExpired);
+    return () => window.removeEventListener('digo-auth-expired', handleExpired);
+  }, [queryClient]);
+
   useEffect(() => {
     if (!user || typeof window === 'undefined') return;
     let lastCheck = 0;

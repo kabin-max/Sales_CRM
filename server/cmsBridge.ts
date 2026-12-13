@@ -13,6 +13,11 @@
  *    headers.
  *  - Dev quick-login users: accepted only via a short-lived HMAC-signed dev
  *    session token from /__dev_login (when VITE_DEV_QUICK_LOGIN == 'true').
+ *    Tokens expire after 15 idle minutes; active sessions receive a renewed
+ *    token in the DEV_TOKEN_RENEWED_HEADER response header.
+ *  - This Google identity is NOT an SEO/Search Console integration: it only
+ *    proves who is calling, because the bridge acts with the Supabase
+ *    service-role key and must not accept anonymous requests.
  *  - select strings are validated against a plain column-list pattern.
  *  - Employee writes are gated by a per-table department allowlist.
  *  - Blog authorship stamped server-side; employees cannot change published status.
@@ -39,7 +44,60 @@ export interface CmsAssignmentOverlay {
   assigned_admin_email?: string | null;
   author_email?: string | null;
   author_id?: string | null;
+  /**
+   * Blogs only. The shared Digo-CMS `blogs` table has a CHECK constraint that
+   * allows only 'draft' / 'published', so a CRM submission is stored there as
+   * 'draft' and the CRM-only review state is kept in this overlay.
+   */
+  review_status?: 'awaiting_approval' | null;
+  submitted_at?: string | null;
+  /**
+   * Blogs only: an author's edits to their own *live* post. The live row in
+   * Digo-CMS stays untouched until the Marketing Lead approves the revision.
+   */
+  pending_revision?: BlogPendingRevision | null;
+  /** Blogs only: when the Lead approved a submitted post (author notification). */
+  approved_at?: string | null;
+  /** Blogs only: when the Lead last approved a revision (author notification). */
+  revision_approved_at?: string | null;
 }
+
+export type BlogRevisionState = 'draft' | 'awaiting_approval' | 'changes_requested';
+
+export interface BlogPendingRevision {
+  state: BlogRevisionState;
+  fields: Record<string, unknown>;
+  author_email: string;
+  author_name: string;
+  updated_at: string;
+  submitted_at: string | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
+}
+
+/** Blog columns an author may change through a revision (never status/ownership). */
+export const BLOG_REVISION_FIELDS = [
+  'title',
+  'slug',
+  'content',
+  'category',
+  'featured_image_url',
+  'meta_title',
+  'meta_description',
+  'description',
+  'author_name',
+  'show_on_solution',
+  'show_on_academy',
+] as const;
+
+export function pickBlogRevisionFields(payload: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of BLOG_REVISION_FIELDS) if (key in payload) out[key] = payload[key];
+  return out;
+}
+
+/** Status values the CRM uses for blogs that the Digo-CMS table cannot store. */
+export const CRM_ONLY_BLOG_STATUSES = new Set(['awaiting_approval']);
 
 export interface DevDbRecord {
   profiles?: Array<Record<string, unknown>>;
@@ -78,9 +136,32 @@ export interface DevSessionToken {
   sig: string;
 }
 
-// Secret generated once per server start
-const DEV_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+// HMAC secret for dev session tokens. Defaults to a per-process secret; when
+// initDevSessionSecret() is called (dev server with quick-login enabled) it is
+// persisted to a git-ignored, owner-only file so a dev-server restart (which
+// Vite does on every config change) no longer silently invalidates every
+// signed-in dev session.
+let DEV_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 const DEV_SESSION_TTL_MS = 15 * 60 * 1000;
+/** Active sessions get a fresh token once the current one is this old. */
+const DEV_SESSION_RENEW_AFTER_MS = 5 * 60 * 1000;
+export const DEV_SESSION_SECRET_FILENAME = '.local-dev-session-secret';
+/** Response header carrying a renewed dev session token (sliding expiry). */
+export const DEV_TOKEN_RENEWED_HEADER = 'x-digo-dev-token-renewed';
+
+export function initDevSessionSecret(rootDir: string): void {
+  const file = path.resolve(rootDir, DEV_SESSION_SECRET_FILENAME);
+  try {
+    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
+    if (/^[a-f0-9]{64}$/.test(existing)) {
+      DEV_SESSION_SECRET = existing;
+      return;
+    }
+    fs.writeFileSync(file, DEV_SESSION_SECRET, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // Fall back to the per-process secret; sessions then end on restart.
+  }
+}
 
 export function issueDevSessionToken(email: string): string {
   const payload = { email, issuedAt: Date.now() };
@@ -90,6 +171,31 @@ export function issueDevSessionToken(email: string): string {
     .update(data)
     .digest('hex');
   return Buffer.from(JSON.stringify({ ...payload, sig })).toString('base64url');
+}
+
+function decodeDevSessionToken(raw: string): DevSessionToken | null {
+  try {
+    const decoded = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as DevSessionToken;
+    if (!decoded.email || !decoded.issuedAt || !decoded.sig) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sliding expiry: when `raw` is a valid dev token older than
+ * DEV_SESSION_RENEW_AFTER_MS, return a freshly issued token for the same
+ * email; otherwise null. Keeps an actively used dev session alive without
+ * extending an idle one past the 15-minute TTL.
+ */
+export function renewDevSessionTokenIfStale(raw: string): string | null {
+  if (!raw) return null;
+  const email = verifyDevSessionToken(raw);
+  const decoded = decodeDevSessionToken(raw);
+  if (!email || !decoded) return null;
+  if (Date.now() - decoded.issuedAt < DEV_SESSION_RENEW_AFTER_MS) return null;
+  return issueDevSessionToken(email);
 }
 
 export function verifyDevSessionToken(raw: string): string | null {
@@ -336,8 +442,29 @@ export function applyOverlayToRows(
   return rows.map((row) => {
     const id = String(row.id ?? '');
     const overlay = tableMap[id];
-    return overlay ? { ...row, ...overlay } : row;
+    if (!overlay) return row;
+    const { review_status, ...rest } = overlay;
+    const merged: Record<string, unknown> = { ...row, ...rest };
+    // A submitted blog is stored as 'draft' in Digo-CMS; show it as awaiting
+    // approval in the CRM until it is published or returned. If the post was
+    // published (or otherwise changed) directly in Digo-CMS, that wins.
+    if (table === 'blogs' && review_status === 'awaiting_approval' && row.status === 'draft') {
+      merged.status = 'awaiting_approval';
+    } else if (table === 'blogs') {
+      delete merged.submitted_at;
+    }
+    return merged;
   });
+}
+
+function isOwnBlogRow(row: Record<string, unknown>, actor: BridgeActorContext): boolean {
+  const authorId = String(row.author_id ?? '').trim();
+  const authorEmail = String(row.author_email ?? '').trim().toLowerCase();
+  // author_name matching removed (B10/M14)
+  return (
+    (Boolean(authorId) && authorId === actor.id) ||
+    (Boolean(authorEmail) && authorEmail === actor.email)
+  );
 }
 
 export function filterRowsForActor(
@@ -393,15 +520,18 @@ export function filterRowsForActor(
   switch (table) {
     case 'blogs':
       if (actor.departmentCode !== 'marketing') return [];
-      return rows.filter((row) => {
-        const authorId = String(row.author_id ?? '').trim();
-        const authorEmail = String(row.author_email ?? '').trim().toLowerCase();
-        // author_name matching removed (B10/M14)
-        return (
-          (Boolean(authorId) && authorId === actor.id) ||
-          (Boolean(authorEmail) && authorEmail === actor.email)
-        );
-      });
+      // Marketing employees see every published post (read-only) plus their
+      // own drafts/submissions — the same rule as the CRM's local backend.
+      // Previously only own posts were returned, so the existing Digo-CMS
+      // posts were invisible to employees.
+      return rows
+        .filter((row) => row.status === 'published' || isOwnBlogRow(row, actor))
+        .map((row) => {
+          // Another author's unapproved edits are private to them and the Lead.
+          if (!('pending_revision' in row) || isOwnBlogRow(row, actor)) return row;
+          const { pending_revision: _hidden, revision_approved_at: _ra, ...rest } = row;
+          return rest;
+        });
     case 'careers':
       return actor.departmentCode === 'marketing' || actor.departmentCode === 'hr'
         ? rows
@@ -596,15 +726,27 @@ export async function resolveActor(
   }
 
   // 2. Try dev session token (only when quick-login is enabled)
-  if (!email && devTokenHeader && devQuickLoginEnabled) {
-    const devEmail = verifyDevSessionToken(devTokenHeader);
-    if (devEmail) {
-      email = devEmail;
+  if (!email && devTokenHeader) {
+    if (!devQuickLoginEnabled) {
+      throw new Error(
+        'UNAUTHORIZED: SIGN_IN_REQUIRED: Dev quick-login is disabled on this server. Please sign in with Google.',
+      );
     }
+    const devEmail = verifyDevSessionToken(devTokenHeader);
+    if (!devEmail) {
+      // Previously reported as "Bearer <google_token> is required", which hid
+      // the real cause: the 15-minute dev session token had expired.
+      throw new Error(
+        'UNAUTHORIZED: TOKEN_EXPIRED: Your dev login session has expired. Please sign in again.',
+      );
+    }
+    email = devEmail;
   }
 
   if (!email) {
-    throw new Error('UNAUTHORIZED: Authorization: Bearer <google_token> is required.');
+    throw new Error(
+      'UNAUTHORIZED: SIGN_IN_REQUIRED: No sign-in token was sent with this request. Please sign in again.',
+    );
   }
 
   // Domain check

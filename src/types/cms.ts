@@ -18,6 +18,43 @@ export interface CmsBlogPost {
   show_on_academy: boolean;
   created_at: string;
   updated_at?: string;
+  /** CRM-only: when the post was submitted for approval (bridge overlay). */
+  submitted_at?: string | null;
+  /**
+   * CRM-only: the author's unapproved edits to this live post. Visible to
+   * the author and the Marketing Lead / Admin only.
+   */
+  pending_revision?: CmsBlogPendingRevision | null;
+  /** CRM-only: when the Lead approved this post after it was submitted. */
+  approved_at?: string | null;
+  /** CRM-only: when the Lead last approved a revision of this post. */
+  revision_approved_at?: string | null;
+}
+
+export interface CmsBlogPendingRevision {
+  state: 'draft' | 'awaiting_approval' | 'changes_requested';
+  fields: Partial<
+    Pick<
+      CmsBlogPost,
+      | 'title'
+      | 'slug'
+      | 'content'
+      | 'category'
+      | 'featured_image_url'
+      | 'meta_title'
+      | 'meta_description'
+      | 'description'
+      | 'author_name'
+      | 'show_on_solution'
+      | 'show_on_academy'
+    >
+  >;
+  author_email: string;
+  author_name: string;
+  updated_at: string;
+  submitted_at: string | null;
+  review_note?: string | null;
+  reviewed_at?: string | null;
 }
 
 export interface CmsCareer {

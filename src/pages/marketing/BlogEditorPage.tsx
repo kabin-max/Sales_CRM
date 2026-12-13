@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import './blogEditor.css';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -26,6 +28,7 @@ import {
   Info,
   X,
   CaretDown,
+  Trash,
 } from '@phosphor-icons/react';
 import { cmsService } from '../../lib/cmsService';
 import { useAuth } from '../../context/AuthContext';
@@ -39,7 +42,8 @@ import {
   PERMISSIONS,
   resolvePermissions,
 } from '../../lib/rbac';
-import type { CmsBlogStatus } from '../../types/cms';
+import type { CmsBlogPendingRevision, CmsBlogStatus } from '../../types/cms';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
 
 const CALLOUT_PRESETS = [
   { label: 'Architecture status', desc: 'Architecture Status Banner (Default)' },
@@ -61,19 +65,28 @@ function escapeHtml(raw: string): string {
   return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function buildCodeBoxHtml(code: string, lang?: string): string {
+// NOTE: The HTML produced by these builders is stored in the shared `blogs` table and
+// rendered by the public Digo Solution / Digo Academy sites. Keep it byte-for-byte in
+// sync with Digo-CMS (src/pages/BlogEditor.jsx) so posts look identical regardless of
+// which tool authored them.
+function buildCodeBoxHtml(code: string, label?: string): string {
   const escaped = escapeHtml(code);
-  return `<div class="blog-code-box" style="background-color:#030712;border:1px solid rgba(255,255,255,0.15);border-left:4px solid #00D4FF;color:#f8fafc;border-radius:0 10px 10px 0;margin:20px 0;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:13px;line-height:1.6;overflow:hidden;"><div style="display:flex;align-items:center;justify-content:space-between;padding:8px 16px;background-color:rgba(255,255,255,0.05);border-bottom:1px solid rgba(255,255,255,0.1);"><span style="font-size:11px;text-transform:uppercase;letter-spacing:0.1em;color:#00D4FF;font-weight:700;">${
-    lang ? escapeHtml(lang.toUpperCase()) : 'CODE / COMMAND'
-  }</span></div><pre style="margin:0;padding:16px 18px;background:transparent;white-space:pre-wrap;word-break:break-word;overflow-x:auto;"><code style="color:#f8fafc;">${escaped}</code></pre></div>`;
+  const header = label ? escapeHtml(label.toUpperCase()) : 'CODE / COMMAND';
+  return `<div class="blog-code-box" style="background-color: #030712; border: 1px solid rgba(255, 255, 255, 0.15); border-left: 4px solid #00D4FF; color: #f8fafc !important; border-radius: 0 10px 10px 0; margin: 24px 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 14px; line-height: 1.6; overflow: hidden; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);"><div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; background-color: rgba(255, 255, 255, 0.05); border-bottom: 1px solid rgba(255, 255, 255, 0.1); user-select: none;"><div style="display: flex; gap: 6px; align-items: center;"><span style="width: 10px; height: 10px; border-radius: 50%; background-color: #ef4444; display: inline-block;"></span><span style="width: 10px; height: 10px; border-radius: 50%; background-color: #f59e0b; display: inline-block;"></span><span style="width: 10px; height: 10px; border-radius: 50%; background-color: #10b981; display: inline-block;"></span></div><span style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: #00D4FF !important; font-weight: 700;">${header}</span></div><pre style="margin: 0; padding: 18px 20px; background: transparent; font-family: inherit; color: inherit; white-space: pre-wrap; word-break: break-word; overflow-x: auto;"><code style="font-family: inherit; color: #f8fafc !important;">${escaped}</code></pre></div>`;
 }
 
 function buildCalloutBoxHtml(bodyHtml: string, tag?: string | null): string {
   const tagHtml = tag
-    ? `<strong style="color:#ffffff;font-weight:700;font-style:italic;">${escapeHtml(tag)}: </strong>`
+    ? `<strong style="color: #ffffff !important; font-weight: 700; font-style: italic;">${escapeHtml(tag)}: </strong>`
     : '';
-  return `<div class="blog-callout-box" style="background-color:#071c31;border:1px solid rgba(0,212,255,0.22);border-left:4px solid #00D4FF;color:#ffffff;padding:16px 20px;border-radius:0 10px 10px 0;margin:20px 0;font-style:italic;line-height:1.7;font-size:15px;"><p style="margin:0;color:#ffffff;font-style:italic;">${tagHtml}<span style="color:#ffffff;font-style:italic;">${bodyHtml}</span></p></div>`;
+  const inner = tag
+    ? `${tagHtml}<span style="color: #ffffff !important; font-style: italic;">${bodyHtml}</span>`
+    : bodyHtml;
+  return `<div class="blog-callout-box" style="background-color: #071c31; border: 1px solid rgba(0, 212, 255, 0.22); border-left: 4px solid #00D4FF; color: #ffffff !important; padding: 18px 22px; border-radius: 0 10px 10px 0; margin: 24px 0; font-style: italic; line-height: 1.7; font-size: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.25);"><p style="margin: 0; color: #ffffff !important; font-style: italic; line-height: 1.7;">${inner}</p></div>`;
 }
+
+const lenTone = (len: number, min: number, max: number) =>
+  len >= min && len <= max ? 'text-emerald-600' : 'text-amber-600';
 
 function parseMarkdownToHtml(markdown: string): string {
   if (!markdown) return '';
@@ -226,6 +239,19 @@ export const BlogEditorPage: React.FC = () => {
     show_on_academy: false,
   });
 
+  // Owner of the loaded post (null for a new post). Used to keep authorship
+  // unchanged on edits and to show employees a read-only view of posts they
+  // cannot modify (other authors' posts, or published posts).
+  const [loadedAuthor, setLoadedAuthor] = useState<{ id: string | null; email: string | null } | null>(null);
+  // Author's pending (unapproved) edits to a live post, and whether the editor
+  // is currently showing them instead of the live version.
+  const [pendingRevision, setPendingRevision] = useState<CmsBlogPendingRevision | null>(null);
+  const [showingRevision, setShowingRevision] = useState(false);
+  const [liveSlug, setLiveSlug] = useState('');
+  const [revisionNote, setRevisionNote] = useState('');
+  const [showRevisionNote, setShowRevisionNote] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const canPublishRef = useRef(false);
   const [isSlugManual, setIsSlugManual] = useState(false);
   const [activeTab, setActiveTab] = useState<'publishing' | 'seo'>('publishing');
   const [targetKeywords, setTargetKeywords] = useState('');
@@ -283,19 +309,31 @@ export const BlogEditorPage: React.FC = () => {
           navigate('/marketing/blogs');
           return;
         }
+        // The server only sends a pending revision to its author and to the
+        // Lead / Admin. Authors always continue from their revision; the Lead
+        // sees it only once it is submitted for approval.
+        const revision = data.pending_revision ?? null;
+        const useRevision = Boolean(
+          revision && (revision.state === 'awaiting_approval' || !canPublishRef.current)
+        );
+        const rev = useRevision && revision ? revision.fields : {};
+        setPendingRevision(revision);
+        setShowingRevision(useRevision);
+        setLiveSlug(data.slug || '');
         setPostData({
-          title: data.title,
-          content: data.content,
-          category: data.category || 'Product Updates',
+          title: rev.title ?? data.title,
+          content: rev.content ?? data.content,
+          category: rev.category ?? (data.category || 'Product Updates'),
           status: data.status || 'draft',
-          featured_image_url: data.featured_image_url || '',
-          meta_title: data.meta_title || '',
-          meta_description: data.meta_description || '',
-          author_name: data.author_name || 'Marketing',
-          slug: data.slug || '',
-          show_on_solution: data.show_on_solution !== false,
-          show_on_academy: Boolean(data.show_on_academy),
+          featured_image_url: rev.featured_image_url ?? (data.featured_image_url || ''),
+          meta_title: rev.meta_title ?? (data.meta_title || ''),
+          meta_description: rev.meta_description ?? (data.meta_description || ''),
+          author_name: rev.author_name ?? (data.author_name || 'Marketing'),
+          slug: rev.slug ?? (data.slug || ''),
+          show_on_solution: rev.show_on_solution ?? data.show_on_solution !== false,
+          show_on_academy: rev.show_on_academy ?? Boolean(data.show_on_academy),
         });
+        setLoadedAuthor({ id: data.author_id ?? null, email: data.author_email ?? null });
         if (data.slug) setIsSlugManual(true);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Could not load post';
@@ -365,7 +403,9 @@ export const BlogEditorPage: React.FC = () => {
     try {
       showToast('Uploading inline image...', 'info');
       const url = await cmsService.uploadBlogImage(file, 'blog-posts');
-      insertHtmlIntoEditor(`<br/><img src="${url}" alt="Blog visual" class="w-full h-auto rounded-lg my-3" /><br/>`);
+      insertHtmlIntoEditor(
+        `<br/><img src="${escapeHtml(url)}" alt="Blog Image" class="w-full h-auto rounded-xl my-md shadow-sm" /><br/>`
+      );
       showToast('Image inserted', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error uploading image';
@@ -523,9 +563,11 @@ export const BlogEditorPage: React.FC = () => {
     setShowCalloutModal(true);
   };
 
+  const activeCalloutTag = (calloutTag === 'Custom' ? customCalloutTag : calloutTag).trim();
+
   const handleInsertCustomCallout = (e: React.FormEvent) => {
     e.preventDefault();
-    const activeTag = (calloutTag === 'Custom' ? customCalloutTag : calloutTag).trim();
+    const activeTag = activeCalloutTag;
     if (!calloutContent.trim()) {
       showToast('Please enter callout content', 'error');
       return;
@@ -538,6 +580,38 @@ export const BlogEditorPage: React.FC = () => {
     setSavedRange(null);
     showToast('Custom callout box inserted', 'success');
   };
+
+  // Mirrors Digo-CMS "Update Changes": re-save an existing post without changing its status.
+  // Non-publishers cannot re-save a published post in place (saveBlog would reject it).
+
+  // Employees may edit only their own, unpublished posts (enforced by the server too).
+  const isEmployee = isEmployeeProfile(profile);
+  const isOwnPost =
+    !id ||
+    Boolean(
+      loadedAuthor &&
+        ((loadedAuthor.id && loadedAuthor.id === profile?.id) ||
+          (loadedAuthor.email &&
+            profile?.email &&
+            loadedAuthor.email.toLowerCase() === profile.email.toLowerCase()))
+    );
+  const readOnly = isEmployee && Boolean(id) && !isOwnPost;
+  canPublishRef.current = canPublish;
+  // An employee editing their own live post: edits are saved as a pending
+  // revision; the live version stays up until the Marketing Lead approves.
+  const authorEditingLive = !canPublish && Boolean(id) && isOwnPost && postData.status === 'published';
+  // Lead / Admin reviewing an author's submitted changes to a live post.
+  const isReviewingRevision =
+    canPublish && showingRevision && pendingRevision?.state === 'awaiting_approval';
+  // Mirrors Digo-CMS "Update Changes": re-save an existing post without changing its status.
+  const canUpdateInPlace =
+    Boolean(id) &&
+    postData.status !== 'draft' &&
+    !authorEditingLive &&
+    !isReviewingRevision &&
+    (postData.status !== 'published' || canPublish);
+  // Lead Marketer / Admin opening a post that an author submitted for approval.
+  const isReviewing = canPublish && Boolean(id) && postData.status === 'awaiting_approval';
 
   const seoAnalysis = useMemo(() => {
     const cleanText = (postData.content || '')
@@ -619,7 +693,10 @@ export const BlogEditorPage: React.FC = () => {
     return { checks, score };
   }, [postData.content, postData.meta_title, postData.title, postData.meta_description, postData.slug, targetKeywords]);
 
-  const handleSave = async (statusOverride?: CmsBlogStatus) => {
+  const handleSave = async (
+    statusOverride?: CmsBlogStatus,
+    opts: { approveRevision?: boolean } = {}
+  ) => {
     const nextStatus = statusOverride || postData.status;
     if (!postData.title.trim()) {
       showToast('Please enter a post title', 'error');
@@ -638,8 +715,8 @@ export const BlogEditorPage: React.FC = () => {
       showToast('Please add some content to your post', 'error');
       return;
     }
-    if (nextStatus === 'published' && !canPublish) {
-      showToast('Only Admin (blog.publish) can publish directly. Submitting for approval instead.', 'info');
+    if (nextStatus === 'published' && !canPublish && !authorEditingLive) {
+      showToast('Only the Marketing Lead can publish. Use Submit for Approval instead.', 'info');
       return;
     }
 
@@ -657,19 +734,31 @@ export const BlogEditorPage: React.FC = () => {
           meta_title: postData.meta_title,
           meta_description: postData.meta_description,
           author_name: postData.author_name || profile?.fullName || profile?.full_name || 'Marketing',
-          author_id: profile?.id,
-          author_email: profile?.email,
+          // Ownership is set when the post is created and never re-assigned by
+          // an edit (previously every save made the editor the owner).
+          ...(id ? {} : { author_id: profile?.id, author_email: profile?.email }),
           show_on_solution: postData.show_on_solution,
           show_on_academy: postData.show_on_academy,
         },
-        profile
+        profile,
+        { existingStatus: postData.status, approveRevision: opts.approveRevision }
       );
       showToast(
-        nextStatus === 'published'
-          ? 'Post published!'
-          : nextStatus === 'awaiting_approval'
-            ? 'Submitted for Admin approval'
-            : `Post ${id ? 'updated' : 'saved'}!`,
+        authorEditingLive
+          ? nextStatus === 'awaiting_approval'
+            ? 'Changes submitted to the Marketing Lead. The live post stays unchanged until approved.'
+            : 'Changes saved (not live yet)'
+          : opts.approveRevision
+            ? 'Changes approved and now live'
+            : nextStatus === 'published'
+              ? postData.status === 'published'
+                ? 'Live post updated'
+                : 'Post published!'
+              : nextStatus === 'awaiting_approval'
+                ? 'Submitted to the Marketing Lead for approval'
+                : isReviewing && nextStatus === 'draft'
+                  ? 'Returned to the author as a draft'
+                  : `Post ${id ? 'updated' : 'saved'}!`,
         'success'
       );
       navigate('/marketing/blogs');
@@ -678,6 +767,28 @@ export const BlogEditorPage: React.FC = () => {
       showToast(msg, 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRevisionDecision = async (decision: 'request_changes' | 'discard') => {
+    if (!id) return;
+    if (decision === 'request_changes' && !revisionNote.trim()) {
+      showToast('Tell the author what to change.', 'error');
+      return;
+    }
+    try {
+      setSaving(true);
+      await cmsService.reviewBlogRevision(id, decision, revisionNote.trim(), profile);
+      showToast(
+        decision === 'discard' ? 'Pending changes discarded' : 'Changes requested — the author has been notified',
+        'success'
+      );
+      navigate('/marketing/blogs');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update the pending changes', 'error');
+    } finally {
+      setSaving(false);
+      setConfirmDiscard(false);
     }
   };
 
@@ -694,7 +805,7 @@ export const BlogEditorPage: React.FC = () => {
 
   return (
     <div className="crm-page">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           to="/marketing/blogs"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-blue-600"
@@ -711,9 +822,15 @@ export const BlogEditorPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-5 items-start">
+      {/*
+        Two-column layout with fixed sidebar track. The previous flex layout used
+        `lg:w-88` (not a Tailwind v3 class) together with `shrink-0`, so the sidebar
+        grew to its content's max width (e.g. a large cover image) and crushed the
+        editor. A grid with an explicit `minmax(0,1fr)` track cannot be blown out.
+      */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_24rem] gap-5 items-start">
         {/* Main Editor */}
-        <section className="flex-1 w-full crm-card p-5 min-w-0">
+        <section className="crm-card min-w-0 px-4 pb-5 sm:px-5">
           <input
             type="file"
             ref={importFileRef}
@@ -730,7 +847,7 @@ export const BlogEditorPage: React.FC = () => {
           />
 
           {/* Toolbar */}
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-3 mb-4">
+          <div className="sticky top-0 z-20 -mx-4 sm:-mx-5 mb-4 flex flex-wrap items-center gap-1.5 rounded-t-[inherit] border-b border-slate-200 bg-white px-4 sm:px-5 pt-4 pb-3">
             <div className="flex items-center rounded-lg bg-slate-100 p-0.5 gap-0.5">
               <button
                 type="button"
@@ -854,7 +971,7 @@ export const BlogEditorPage: React.FC = () => {
               </div>
 
               {showCalloutMenu && (
-                <div className="absolute left-0 top-full mt-1.5 w-60 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg z-40">
+                <div className="absolute left-0 top-full mt-1.5 w-60 max-w-[calc(100vw-2.5rem)] rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg z-40">
                   <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     Callout Presets
                   </div>
@@ -922,12 +1039,13 @@ export const BlogEditorPage: React.FC = () => {
             value={postData.title}
             onChange={(e) => setPostData((prev) => ({ ...prev, title: e.target.value }))}
             placeholder="Enter a compelling article title..."
-            className="w-full font-display text-2xl font-bold text-slate-900 placeholder:text-slate-300 border-none outline-none bg-transparent mb-2"
+            aria-label="Blog title"
+            className="w-full min-w-0 font-display text-xl sm:text-2xl font-bold text-slate-900 placeholder:text-slate-300 border-none outline-none bg-transparent mb-2"
           />
 
           {/* Slug */}
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 font-mono pb-3 mb-4 border-b border-slate-100">
-            <span>/blog/</span>
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-slate-500 font-mono pb-3 mb-4 border-b border-slate-100">
+            <span className="shrink-0">/blog/</span>
             <input
               type="text"
               value={postData.slug}
@@ -939,7 +1057,8 @@ export const BlogEditorPage: React.FC = () => {
                 }));
               }}
               placeholder="post-slug-url"
-              className="flex-1 max-w-md border-b border-slate-200 focus:border-blue-500 outline-none py-0.5 bg-transparent text-slate-700"
+              aria-label="URL slug"
+              className="min-w-0 flex-1 basis-40 max-w-md border-b border-slate-200 focus:border-blue-500 outline-none py-0.5 bg-transparent text-slate-700"
             />
             {isSlugManual && (
               <button
@@ -964,16 +1083,22 @@ export const BlogEditorPage: React.FC = () => {
               const html = e.currentTarget.innerHTML;
               setPostData((prev) => ({ ...prev, content: html }));
             }}
-            className="min-h-[440px] w-full text-sm leading-relaxed text-slate-800 outline-none prose prose-sm max-w-none"
+            data-placeholder="Add content"
+            aria-label="Blog content"
+            role="textbox"
+            aria-multiline="true"
+            className="blog-editor-canvas min-h-[440px] w-full min-w-0 text-sm leading-relaxed text-slate-800 outline-none"
           />
         </section>
 
         {/* Right Sidebar Settings & SEO */}
-        <aside className="w-full lg:w-88 shrink-0 crm-card overflow-hidden">
-          <div className="flex border-b border-slate-200 bg-slate-50">
+        <aside className="crm-card min-w-0 flex flex-col overflow-hidden lg:sticky lg:top-4 lg:max-h-[calc(100dvh-5.5rem)]">
+          <div className="flex shrink-0 border-b border-slate-200 bg-slate-50" role="tablist" aria-label="Post settings">
             <button
               type="button"
               onClick={() => setActiveTab('publishing')}
+              role="tab"
+              aria-selected={activeTab === 'publishing'}
               className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
                 activeTab === 'publishing'
                   ? 'border-blue-600 text-blue-600 bg-white'
@@ -985,6 +1110,8 @@ export const BlogEditorPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setActiveTab('seo')}
+              role="tab"
+              aria-selected={activeTab === 'seo'}
               className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
                 activeTab === 'seo'
                   ? 'border-blue-600 text-blue-600 bg-white'
@@ -996,7 +1123,9 @@ export const BlogEditorPage: React.FC = () => {
                 className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                   seoAnalysis.score >= 80
                     ? 'bg-emerald-100 text-emerald-700'
-                    : 'bg-amber-100 text-amber-700'
+                    : seoAnalysis.score >= 50
+                      ? 'bg-amber-100 text-amber-700'
+                      : 'bg-rose-100 text-rose-700'
                 }`}
               >
                 {seoAnalysis.score}%
@@ -1004,14 +1133,18 @@ export const BlogEditorPage: React.FC = () => {
             </button>
           </div>
 
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {activeTab === 'publishing' ? (
             <div className="p-4 space-y-4">
               {/* Cover Image */}
               <div>
                 <span className="crm-label">Cover Image</span>
-                <div
+                <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="relative aspect-video w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100 cursor-pointer group"
+                  disabled={uploadingCover}
+                  aria-label={postData.featured_image_url ? 'Replace cover image' : 'Upload cover image'}
+                  className="relative block aspect-video w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100 cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 >
                   {postData.featured_image_url ? (
                     <img
@@ -1020,16 +1153,20 @@ export const BlogEditorPage: React.FC = () => {
                       className="h-full w-full object-cover"
                     />
                   ) : (
-                    <div className="flex h-full items-center justify-center text-xs text-slate-400">
+                    <span className="flex h-full items-center justify-center text-xs text-slate-400">
                       Click to upload cover
-                    </div>
-                  )}
-                  <div className="absolute inset-0 flex items-center justify-center bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <span className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow">
-                      {uploadingCover ? 'Uploading...' : 'Replace Image'}
                     </span>
-                  </div>
-                </div>
+                  )}
+                  <span
+                    className={`absolute inset-0 flex items-center justify-center bg-slate-900/40 transition-opacity ${
+                      uploadingCover ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+                    }`}
+                  >
+                    <span className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 shadow">
+                      {uploadingCover ? 'Uploading...' : postData.featured_image_url ? 'Replace Image' : 'Upload Image'}
+                    </span>
+                  </span>
+                </button>
                 <input
                   type="file"
                   ref={fileInputRef}
@@ -1068,10 +1205,16 @@ export const BlogEditorPage: React.FC = () => {
               <div className="pt-2 border-t border-slate-100 space-y-2">
                 <span className="crm-label">Publishing Destinations</span>
 
-                <label className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5 cursor-pointer hover:bg-slate-50">
-                  <div className="flex items-center gap-2">
-                    <Globe size={16} className="text-blue-600" />
-                    <div>
+                <label
+                  className={`flex items-center justify-between gap-3 rounded-lg border p-2.5 cursor-pointer select-none transition-colors ${
+                    postData.show_on_solution
+                      ? 'border-blue-300 bg-blue-50/70'
+                      : 'border-slate-200 opacity-70 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Globe size={16} className="shrink-0 text-blue-600" />
+                    <div className="min-w-0">
                       <div className="text-xs font-semibold text-slate-800">Digo Solution Website</div>
                       <div className="text-[11px] text-slate-500">Corporate main site</div>
                     </div>
@@ -1082,14 +1225,20 @@ export const BlogEditorPage: React.FC = () => {
                     onChange={(e) =>
                       setPostData((prev) => ({ ...prev, show_on_solution: e.target.checked }))
                     }
-                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    className="h-4 w-4 shrink-0 rounded border-slate-300 text-blue-600"
                   />
                 </label>
 
-                <label className="flex items-center justify-between rounded-lg border border-slate-200 p-2.5 cursor-pointer hover:bg-slate-50">
-                  <div className="flex items-center gap-2">
-                    <GraduationCap size={16} className="text-amber-600" />
-                    <div>
+                <label
+                  className={`flex items-center justify-between gap-3 rounded-lg border p-2.5 cursor-pointer select-none transition-colors ${
+                    postData.show_on_academy
+                      ? 'border-amber-300 bg-amber-50/70'
+                      : 'border-slate-200 opacity-70 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <GraduationCap size={16} className="shrink-0 text-amber-600" />
+                    <div className="min-w-0">
                       <div className="text-xs font-semibold text-slate-800">Digo Academy Portal</div>
                       <div className="text-[11px] text-slate-500">Student portal &amp; LMS</div>
                     </div>
@@ -1100,7 +1249,7 @@ export const BlogEditorPage: React.FC = () => {
                     onChange={(e) =>
                       setPostData((prev) => ({ ...prev, show_on_academy: e.target.checked }))
                     }
-                    className="h-4 w-4 rounded border-slate-300 text-amber-600"
+                    className="h-4 w-4 shrink-0 rounded border-slate-300 text-amber-600"
                   />
                 </label>
               </div>
@@ -1137,7 +1286,13 @@ export const BlogEditorPage: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between">
                   <label className="crm-label" htmlFor="seo-title">SEO Meta Title</label>
-                  <span className="text-[11px] font-mono text-slate-500">
+                  <span
+                    className={`text-[11px] font-mono font-semibold ${lenTone(
+                      (postData.meta_title || postData.title || '').length,
+                      50,
+                      60
+                    )}`}
+                  >
                     {(postData.meta_title || postData.title || '').length}/60
                   </span>
                 </div>
@@ -1149,12 +1304,19 @@ export const BlogEditorPage: React.FC = () => {
                   placeholder="Leave blank to use main title"
                   className="crm-input w-full"
                 />
+                <p className="mt-1 text-[10px] text-slate-400">Recommended: 50–60 characters.</p>
               </div>
 
               <div>
                 <div className="flex items-center justify-between">
                   <label className="crm-label" htmlFor="seo-desc">SEO Meta Description</label>
-                  <span className="text-[11px] font-mono text-slate-500">
+                  <span
+                    className={`text-[11px] font-mono font-semibold ${lenTone(
+                      postData.meta_description.length,
+                      120,
+                      160
+                    )}`}
+                  >
                     {postData.meta_description.length}/160
                   </span>
                 </div>
@@ -1168,12 +1330,23 @@ export const BlogEditorPage: React.FC = () => {
                   placeholder="Short post summary for search listings..."
                   className="crm-textarea"
                 />
+                <p className="mt-0.5 text-[10px] text-slate-400">Recommended: 120–160 characters.</p>
               </div>
 
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
                   <span>SEO Quality Check</span>
-                  <span>{seoAnalysis.score}%</span>
+                  <span
+                    className={`crm-badge ${
+                      seoAnalysis.score >= 80
+                        ? 'crm-badge-emerald'
+                        : seoAnalysis.score >= 50
+                          ? 'crm-badge-amber'
+                          : 'crm-badge-rose'
+                    }`}
+                  >
+                    Score: {seoAnalysis.score}%
+                  </span>
                 </div>
                 {seoAnalysis.checks.map((chk) => (
                   <div key={chk.id} className="flex items-start gap-1.5 text-[11px]">
@@ -1188,9 +1361,183 @@ export const BlogEditorPage: React.FC = () => {
               </div>
             </div>
           )}
+          </div>
 
-          {/* Action Footer */}
-          <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-2">
+          {/* Action Footer — pinned below the scrollable tab content */}
+          {readOnly ? (
+            <div className="shrink-0 border-t border-slate-200 bg-slate-50 p-4">
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                This post belongs to another author. You can view it, but only its author or the Marketing
+                Lead can edit it.
+              </p>
+            </div>
+          ) : (
+          <div className="shrink-0 border-t border-slate-200 bg-slate-50 p-4 space-y-2">
+            {isReviewing && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                <p className="font-semibold">Awaiting your approval</p>
+                <p className="mt-0.5 text-amber-800">
+                  Submitted by {postData.author_name || 'a team member'}. Review the content and SEO, then
+                  approve it, or return it to draft so the author can make changes.
+                </p>
+              </div>
+            )}
+            {isReviewing && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSave('published')}
+                className="crm-btn-primary w-full"
+              >
+                <RocketLaunch weight="bold" size={15} />
+                <span>{saving ? 'Saving...' : 'Approve & Publish'}</span>
+              </button>
+            )}
+            {authorEditingLive && (
+              <>
+                {pendingRevision?.state === 'changes_requested' ? (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+                    <p className="font-semibold">The Marketing Lead requested changes</p>
+                    {pendingRevision.review_note && (
+                      <p className="mt-1 whitespace-pre-wrap text-rose-800">{pendingRevision.review_note}</p>
+                    )}
+                    <p className="mt-1 text-rose-700">Update your changes and submit them again.</p>
+                  </div>
+                ) : pendingRevision?.state === 'awaiting_approval' ? (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    <p className="font-semibold">Your changes are waiting for approval</p>
+                    <p className="mt-0.5 text-amber-800">
+                      The live post stays unchanged until the Marketing Lead approves. You can still adjust and
+                      re-submit.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                    <p className="font-semibold">This post is live</p>
+                    <p className="mt-0.5 text-emerald-800">
+                      {pendingRevision
+                        ? 'You have unsubmitted changes. '
+                        : ''}
+                      Your edits are reviewed by the Marketing Lead before they go live. Until then the current
+                      version stays on the website.
+                    </p>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleSave('awaiting_approval')}
+                  className="crm-btn-primary w-full"
+                >
+                  <PaperPlaneTilt weight="bold" size={15} />
+                  <span>{saving ? 'Saving...' : 'Submit Changes for Approval'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleSave('draft')}
+                  className="crm-btn-secondary w-full"
+                >
+                  <FloppyDisk weight="bold" size={15} />
+                  <span>Save Changes (not live)</span>
+                </button>
+              </>
+            )}
+            {isReviewingRevision && (
+              <>
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  <p className="font-semibold">Changes to a live post need your approval</p>
+                  <p className="mt-0.5 text-amber-800">
+                    {pendingRevision?.author_name || 'The author'} edited this published post. You are viewing
+                    their changes; the website still shows the current version until you approve.
+                  </p>
+                  {liveSlug && postData.show_on_solution && (
+                    <a
+                      href={`https://www.digosolution.com/blog/${liveSlug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 inline-block font-semibold text-blue-700 hover:underline"
+                    >
+                      Compare with the live post ↗
+                    </a>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => handleSave('published', { approveRevision: true })}
+                  className="crm-btn-primary w-full"
+                >
+                  <RocketLaunch weight="bold" size={15} />
+                  <span>{saving ? 'Saving...' : 'Approve & Publish Changes'}</span>
+                </button>
+                {showRevisionNote ? (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={3}
+                      value={revisionNote}
+                      onChange={(e) => setRevisionNote(e.target.value)}
+                      placeholder="What should the author change?"
+                      aria-label="Feedback for the author"
+                      className="crm-textarea"
+                      autoFocus
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleRevisionDecision('request_changes')}
+                        className="crm-btn-secondary flex-1 border-amber-300 text-amber-800 hover:bg-amber-50"
+                      >
+                        Send to Author
+                      </button>
+                      <button type="button" onClick={() => setShowRevisionNote(false)} className="crm-btn-ghost">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setShowRevisionNote(true)}
+                    className="crm-btn-secondary w-full border-amber-300 text-amber-800 hover:bg-amber-50"
+                  >
+                    <ArrowCounterClockwise weight="bold" size={15} />
+                    <span>Request Changes</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setConfirmDiscard(true)}
+                  className="crm-btn-ghost w-full text-rose-600 hover:bg-rose-50"
+                >
+                  <Trash weight="bold" size={15} />
+                  <span>Discard Changes</span>
+                </button>
+              </>
+            )}
+            {canPublish && !isReviewingRevision && pendingRevision && pendingRevision.state !== 'awaiting_approval' && (
+              <p className="rounded-lg border border-slate-200 bg-white p-2.5 text-[11px] text-slate-600">
+                {pendingRevision.author_name || 'The author'} is working on changes to this live post
+                {pendingRevision.state === 'changes_requested' ? ' after your feedback' : ''}. They are not
+                submitted yet.
+              </p>
+            )}
+            {canUpdateInPlace && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSave()}
+                className="crm-btn-primary w-full"
+              >
+                <FloppyDisk weight="bold" size={15} />
+                <span>{saving ? 'Saving...' : 'Update Changes'}</span>
+              </button>
+            )}
+
+            {!authorEditingLive && !isReviewingRevision && (
             <button
               type="button"
               disabled={saving}
@@ -1198,20 +1545,31 @@ export const BlogEditorPage: React.FC = () => {
               className="crm-btn-secondary w-full"
             >
               <FloppyDisk weight="bold" size={15} />
-              <span>{saving ? 'Saving...' : 'Save Draft'}</span>
+              <span>
+                {saving && !canUpdateInPlace
+                  ? 'Saving...'
+                  : isReviewing
+                    ? 'Return to Author (Draft)'
+                    : id && postData.status !== 'draft'
+                      ? 'Move to Draft'
+                      : 'Save Draft'}
+              </span>
             </button>
+            )}
 
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleSave('awaiting_approval')}
-              className="crm-btn-secondary w-full border-amber-300 text-amber-800 hover:bg-amber-50"
-            >
-              <PaperPlaneTilt weight="bold" size={15} />
-              <span>Submit for Approval</span>
-            </button>
+            {!canPublish && !authorEditingLive && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSave('awaiting_approval')}
+                className="crm-btn-secondary w-full border-amber-300 text-amber-800 hover:bg-amber-50"
+              >
+                <PaperPlaneTilt weight="bold" size={15} />
+                <span>{postData.status === 'awaiting_approval' ? 'Re-submit for Approval' : 'Submit for Approval'}</span>
+              </button>
+            )}
 
-            {canPublish ? (
+            {isReviewing || (canPublish && postData.status === 'published') ? null : canPublish ? (
               <button
                 type="button"
                 disabled={saving}
@@ -1221,17 +1579,29 @@ export const BlogEditorPage: React.FC = () => {
                 <RocketLaunch weight="bold" size={15} />
                 <span>Publish Now</span>
               </button>
-            ) : (
+            ) : authorEditingLive ? null : (
               <p className="text-[11px] text-center text-slate-500 pt-1">
-                Admin (<code className="font-mono">blog.publish</code>) approves and publishes submitted drafts.
+                The Marketing Lead reviews and publishes submitted posts. They are notified when you submit.
               </p>
             )}
           </div>
+          )}
         </aside>
       </div>
 
+      <ConfirmModal
+        isOpen={confirmDiscard}
+        onClose={() => setConfirmDiscard(false)}
+        onConfirm={() => handleRevisionDecision('discard')}
+        busy={saving}
+        title="Discard pending changes?"
+        message="The author's unapproved edits will be deleted. The live post is not affected."
+        confirmLabel="Discard Changes"
+      />
+
       {/* Insert / Edit Link Modal */}
-      {showLinkModal && (
+      {/* Modals render in a portal so `.crm-page > * + *` spacing cannot offset the fixed backdrop. */}
+      {showLinkModal && createPortal(
         <div className="crm-modal-backdrop" role="dialog" aria-modal="true" aria-label="Insert Link">
           <div className="crm-modal max-w-md">
             <div className="crm-modal-header">
@@ -1297,10 +1667,10 @@ export const BlogEditorPage: React.FC = () => {
             </form>
           </div>
         </div>
-      )}
+      , document.body)}
 
       {/* Custom Callout Modal */}
-      {showCalloutModal && (
+      {showCalloutModal && createPortal(
         <div className="crm-modal-backdrop" role="dialog" aria-modal="true" aria-label="Custom Callout">
           <div className="crm-modal max-w-lg">
             <div className="crm-modal-header">
@@ -1353,6 +1723,28 @@ export const BlogEditorPage: React.FC = () => {
                     className="crm-textarea"
                   />
                 </div>
+
+                <div>
+                  <span className="crm-label">Live Preview</span>
+                  <div
+                    style={{
+                      backgroundColor: '#071c31',
+                      border: '1px solid rgba(0, 212, 255, 0.22)',
+                      borderLeft: '4px solid #00D4FF',
+                      color: '#ffffff',
+                      padding: '16px 20px',
+                      borderRadius: '0 10px 10px 0',
+                      fontStyle: 'italic',
+                      fontSize: '14px',
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    {activeCalloutTag && (
+                      <strong style={{ fontWeight: 700 }}>{activeCalloutTag}: </strong>
+                    )}
+                    <span>{calloutContent || 'Preview of your text will appear here...'}</span>
+                  </div>
+                </div>
               </div>
               <div className="crm-modal-footer">
                 <button
@@ -1369,7 +1761,7 @@ export const BlogEditorPage: React.FC = () => {
             </form>
           </div>
         </div>
-      )}
+      , document.body)}
     </div>
   );
 };

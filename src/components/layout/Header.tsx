@@ -75,8 +75,12 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/handoff': 'Delivery & Billing',
   '/daily-progress': 'Daily Report',
   '/sales/partner-onboarding': 'Partner Onboarding',
-  '/marketing': 'Marketing Dashboard',
-  '/marketing/blogs': 'Blog Library',
+  '/marketing': 'Digital Marketing Overview',
+  '/marketing/blogs': 'Blog Manager',
+  '/marketing/projects': 'Projects',
+  '/marketing/tasks': 'My Tasks',
+  '/marketing/social': 'Social Media Content',
+  '/marketing/team': 'Team Management',
   '/marketing/careers': 'Careers',
   '/marketing/partners': 'Partner Listings & Reviews',
   '/hr': 'HR Dashboard',
@@ -116,6 +120,7 @@ function resolvePageHeading(pathname: string): string {
   if (pathname.startsWith('/marketing/blogs/') || pathname.startsWith('/editor/')) return 'Edit Blog Post';
   if (pathname === '/marketing/careers/new' || pathname === '/career-editor') return 'New Career Opening';
   if (pathname.startsWith('/marketing/careers/') || pathname.startsWith('/career-editor/')) return 'Edit Career Opening';
+  if (pathname.startsWith('/marketing/projects/')) return 'Project Workspace';
   if (pathname.startsWith('/hr/applications/') || pathname.startsWith('/career-applications/')) return 'Role Applications';
   if (
     pathname.startsWith('/support/tickets/') ||
@@ -188,7 +193,17 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
         .subscribe();
     }
 
+    // Submissions made by other users (e.g. a blog sent for approval) reach
+    // this browser only via realtime, which RLS may filter for the CRM's
+    // bridge users — so also poll while the tab is visible.
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') handleRefresh();
+    }, 60_000);
+    document.addEventListener('visibilitychange', handleRefresh);
+
     return () => {
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', handleRefresh);
       window.removeEventListener('cms-data-updated', handleRefresh);
       window.removeEventListener('crm-data-updated', handleRefresh);
       if (channel && rtClient) {

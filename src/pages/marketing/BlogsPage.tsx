@@ -4,6 +4,7 @@ import {
   PlusCircle,
   MagnifyingGlass,
   PencilSimple,
+  Eye,
   Trash,
   Image as ImageIcon,
   CalendarBlank,
@@ -37,6 +38,7 @@ export const BlogsPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('All');
+  const [statusFilter, setStatusFilter] = useState<'all' | CmsBlogPost['status']>('all');
   const [deleteTarget, setDeleteTarget] = useState<CmsBlogPost | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -66,7 +68,7 @@ export const BlogsPage: React.FC = () => {
     if (!deleteTarget) return;
     try {
       setDeleting(true);
-      await cmsService.deleteBlog(deleteTarget.id);
+      await cmsService.deleteBlog(deleteTarget.id, profile);
       setPosts((prev) => prev.filter((p) => p.id !== deleteTarget.id));
       showToast('Post deleted successfully', 'success');
       setDeleteTarget(null);
@@ -82,7 +84,10 @@ export const BlogsPage: React.FC = () => {
     return {
       total: posts.length,
       published: posts.filter((p) => p.status === 'published').length,
-      review: posts.filter((p) => p.status === 'awaiting_approval').length,
+      // New submissions plus edits to live posts waiting for the Lead.
+      review: posts.filter(
+        (p) => p.status === 'awaiting_approval' || p.pending_revision?.state === 'awaiting_approval'
+      ).length,
       draft: posts.filter((p) => p.status === 'draft').length,
     };
   }, [posts]);
@@ -95,9 +100,13 @@ export const BlogsPage: React.FC = () => {
         post.title.toLowerCase().includes(q) ||
         (post.author_name || '').toLowerCase().includes(q);
       const matchesCategory = activeCategory === 'All' || post.category === activeCategory;
-      return matchesSearch && matchesCategory;
+      const matchesStatus =
+        statusFilter === 'all' ||
+        post.status === statusFilter ||
+        (statusFilter === 'awaiting_approval' && post.pending_revision?.state === 'awaiting_approval');
+      return matchesSearch && matchesCategory && matchesStatus;
     });
-  }, [posts, searchQuery, activeCategory]);
+  }, [posts, searchQuery, activeCategory, statusFilter]);
 
   const getStatusBadgeClass = (status: CmsBlogPost['status']) => {
     switch (status) {
@@ -132,22 +141,25 @@ export const BlogsPage: React.FC = () => {
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="crm-kpi-card">
-          <span className="crm-kpi-label">Total Posts</span>
-          <div className="mt-2 crm-kpi-value">{loading ? '—' : counts.total}</div>
-        </div>
-        <div className="crm-kpi-card">
-          <span className="crm-kpi-label">Published</span>
-          <div className="mt-2 crm-kpi-value text-emerald-700">{loading ? '—' : counts.published}</div>
-        </div>
-        <div className="crm-kpi-card">
-          <span className="crm-kpi-label">Awaiting Approval</span>
-          <div className="mt-2 crm-kpi-value text-amber-700">{loading ? '—' : counts.review}</div>
-        </div>
-        <div className="crm-kpi-card">
-          <span className="crm-kpi-label">Drafts</span>
-          <div className="mt-2 crm-kpi-value text-slate-700">{loading ? '—' : counts.draft}</div>
-        </div>
+        {(
+          [
+            { key: 'all', label: 'Total Posts', value: counts.total, tone: '' },
+            { key: 'published', label: 'Published', value: counts.published, tone: 'text-emerald-700' },
+            { key: 'awaiting_approval', label: 'Awaiting Approval', value: counts.review, tone: 'text-amber-700' },
+            { key: 'draft', label: 'Drafts', value: counts.draft, tone: 'text-slate-700' },
+          ] as const
+        ).map((kpi) => (
+          <button
+            key={kpi.key}
+            type="button"
+            onClick={() => setStatusFilter(kpi.key)}
+            aria-pressed={statusFilter === kpi.key}
+            className={`crm-kpi-card text-left ${statusFilter === kpi.key ? 'crm-kpi-card-active' : ''}`}
+          >
+            <span className="crm-kpi-label">{kpi.label}</span>
+            <div className={`mt-2 crm-kpi-value ${kpi.tone}`}>{loading ? '—' : kpi.value}</div>
+          </button>
+        ))}
       </div>
 
       {/* Main Card */}
@@ -267,8 +279,19 @@ export const BlogsPage: React.FC = () => {
 
                     <td>
                       <div className="flex flex-col items-start gap-1">
-                        <span className={`crm-badge capitalize ${getStatusBadgeClass(post.status)}`}>
-                          {post.status.replace('_', ' ')}
+                        <span className="flex flex-wrap items-center gap-1">
+                          <span className={`crm-badge capitalize ${getStatusBadgeClass(post.status)}`}>
+                            {post.status.replace('_', ' ')}
+                          </span>
+                          {post.pending_revision?.state === 'awaiting_approval' && (
+                            <span className="crm-badge crm-badge-amber">Changes pending approval</span>
+                          )}
+                          {post.pending_revision?.state === 'changes_requested' && (
+                            <span className="crm-badge crm-badge-rose">Changes requested</span>
+                          )}
+                          {post.pending_revision?.state === 'draft' && (
+                            <span className="crm-badge crm-badge-neutral">Unsubmitted changes</span>
+                          )}
                         </span>
                         <div className="flex flex-wrap gap-1">
                           {post.show_on_solution !== false && (
@@ -289,15 +312,26 @@ export const BlogsPage: React.FC = () => {
 
                     <td className="text-right">
                       <div className="inline-flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/marketing/blogs/${post.id}`)}
-                          title="Edit Post"
-                          aria-label={`Edit ${post.title}`}
-                          className="crm-icon-btn"
-                        >
-                          <PencilSimple weight="bold" size={16} />
-                        </button>
+                        {(() => {
+                          // Employees can edit only their own posts (including live ones); others open read-only.
+                          const ownPost =
+                            (post.author_id && post.author_id === profile?.id) ||
+                            (post.author_email &&
+                              profile?.email &&
+                              post.author_email.toLowerCase() === profile.email.toLowerCase());
+                          const viewOnly = isEmployee && !ownPost;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/marketing/blogs/${post.id}`)}
+                              title={viewOnly ? 'View Post' : 'Edit Post'}
+                              aria-label={`${viewOnly ? 'View' : 'Edit'} ${post.title}`}
+                              className="crm-icon-btn"
+                            >
+                              {viewOnly ? <Eye weight="bold" size={16} /> : <PencilSimple weight="bold" size={16} />}
+                            </button>
+                          );
+                        })()}
                         {!isEmployee && (
                           <button
                             type="button"

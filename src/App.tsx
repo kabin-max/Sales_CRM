@@ -26,6 +26,12 @@ import { BlogEditorPage } from './pages/marketing/BlogEditorPage';
 import { CareersPage } from './pages/marketing/CareersPage';
 import { CareerEditorPage } from './pages/marketing/CareerEditorPage';
 import { PartnersPage } from './pages/marketing/PartnersPage';
+import { MarketingOverviewPage } from './pages/marketing/MarketingOverviewPage';
+import { ProjectsPage } from './pages/marketing/ProjectsPage';
+import { ProjectDetailPage } from './pages/marketing/ProjectDetailPage';
+import { MyTasksPage } from './pages/marketing/MyTasksPage';
+import { SocialContentPage } from './pages/marketing/SocialContentPage';
+import { MarketingTeamPage } from './pages/marketing/MarketingTeamPage';
 import { JobApplicationsPage } from './pages/hr/JobApplicationsPage';
 import { BillingPage } from './pages/finance/BillingPage';
 import AwsInvoiceCleanerPage from './pages/finance/AwsInvoiceCleanerPage';
@@ -254,7 +260,7 @@ export const App: React.FC = () => {
           element={
             <EmployeePortalGuard department="marketing">
               <RoleGuard requiredPermission={[PERMISSIONS.BLOG_WRITE, PERMISSIONS.CAREER_MANAGE]}>
-                <DepartmentWorkspacePage view="marketing-home" />
+                <MarketingOverviewPage />
               </RoleGuard>
             </EmployeePortalGuard>
           }
@@ -312,6 +318,46 @@ export const App: React.FC = () => {
           element={
             <RoleGuard requiredPermission={PERMISSIONS.PARTNER_LISTING_MANAGE}>
               <PartnersPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/projects"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.PROJECT_MANAGE, PERMISSIONS.PROJECT_REPORT_WRITE]}>
+              <ProjectsPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/projects/:id"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.PROJECT_MANAGE, PERMISSIONS.PROJECT_REPORT_WRITE]}>
+              <ProjectDetailPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/tasks"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.PROJECT_MANAGE, PERMISSIONS.PROJECT_REPORT_WRITE]}>
+              <MyTasksPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/social"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.PROJECT_MANAGE, PERMISSIONS.PROJECT_REPORT_WRITE]}>
+              <SocialContentPage />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/marketing/team"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.PROJECT_MANAGE}>
+              <MarketingTeamPage />
             </RoleGuard>
           }
         />

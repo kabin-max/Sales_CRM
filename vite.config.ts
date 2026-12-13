@@ -25,6 +25,12 @@ import {
   sanitizeDbStateForClient,
   issueDevSessionToken,
   verifyDevSessionToken,
+  initDevSessionSecret,
+  renewDevSessionTokenIfStale,
+  DEV_TOKEN_RENEWED_HEADER,
+  CRM_ONLY_BLOG_STATUSES,
+  pickBlogRevisionFields,
+  type BlogPendingRevision,
   ALLOWED_CMS_TABLES,
   OVERLAY_ONLY_COLUMNS,
   normalizeDeptLocal,
@@ -35,6 +41,7 @@ import {
   type DevDbRecord,
   type BridgeActorContext,
 } from './server/cmsBridge';
+import { marketingApiPlugin, resolveDmDbPath } from './server/marketingApi';
 
 // ---------------------------------------------------------------------------
 // DB helpers
@@ -587,11 +594,46 @@ async function verifyPbkdf2Server(password: string, encodedHash: string): Promis
   });
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value);
+}
+
 // ---------------------------------------------------------------------------
 // Plugin: Digo CMS bridge  (/__digo_cms_bridge)
 // ---------------------------------------------------------------------------
 
+/**
+ * Tell the public websites (digosolution.com, Digo Academy) to rebuild their
+ * cached blog pages after a blog changes in Supabase. Their /blog pages are
+ * statically cached by Next.js (s-maxage=1y), so without this a new post only
+ * appears after the website is redeployed. Fire-and-forget: a failure never
+ * blocks the CRM save. Requires the website route described in
+ * server/website-blog-revalidation.md.
+ */
+function notifyWebsitesBlogChanged(
+  urls: string[],
+  secret: string,
+  detail: { slug?: unknown; action: string },
+): void {
+  if (!urls.length || !secret) return;
+  for (const url of urls) {
+    void fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-revalidate-secret': secret },
+      body: JSON.stringify({ type: 'blog', slug: typeof detail.slug === 'string' ? detail.slug : null, action: detail.action }),
+      signal: AbortSignal.timeout(8000),
+    })
+      .then((r) => {
+        if (!r.ok) console.warn(`[digo] Website revalidation failed (${r.status}) for ${url}`);
+      })
+      .catch((err) => console.warn(`[digo] Website revalidation error for ${url}: ${err instanceof Error ? err.message : err}`));
+  }
+}
+
 function digoCmsBridgePlugin(config: {
+  revalidateUrls: string[];
+  revalidateSecret: string;
   supabaseUrl: string;
   serviceRoleKey: string;
   allowedDomains: string[];
@@ -628,7 +670,9 @@ function digoCmsBridgePlugin(config: {
 
         if (!adminClient) {
           sendJson(res, 503, {
-            error: 'Digo-CMS Supabase credentials are not configured on server.',
+            error: !config.supabaseUrl
+              ? 'Digo-CMS Supabase credentials are not configured on server: VITE_SUPABASE_URL is missing. Add it to Sales_CRM/.env and restart the dev server.'
+              : 'Digo-CMS Supabase credentials are not configured on server: SUPABASE_SERVICE_ROLE_KEY is missing. The anon key cannot be used here — add the service-role key (server-only, no VITE_ prefix) to Sales_CRM/.env and restart the dev server.',
           });
           return;
         }
@@ -645,6 +689,11 @@ function digoCmsBridgePlugin(config: {
           config.googleClientId,
           readDevDb,
         );
+        // Sliding expiry for dev quick-login sessions (Google sessions are unaffected)
+        if (!authHeader.startsWith('Bearer ')) {
+          const renewed = renewDevSessionTokenIfStale(devTokenHeader);
+          if (renewed) res.setHeader(DEV_TOKEN_RENEWED_HEADER, renewed);
+        }
 
         // ------------------------------------------------------------------
         if (action === 'query') {
@@ -823,11 +872,15 @@ function digoCmsBridgePlugin(config: {
               return;
             }
 
-            // Employees cannot change author_* fields
+            // Employees cannot change author_* fields. Blogs are handled below:
+            // the editor always sends author_id/author_email (and the Author
+            // byline), so for blogs those ownership fields are overwritten with
+            // the verified actor instead of rejecting every employee save.
             if (
-              'author_id' in payload ||
-              'author_email' in payload ||
-              'author_name' in payload
+              table !== 'blogs' &&
+              ('author_id' in payload ||
+                'author_email' in payload ||
+                'author_name' in payload)
             ) {
               sendJson(res, 403, {
                 error: 'FORBIDDEN: Employees cannot change authorship fields.',
@@ -835,16 +888,26 @@ function digoCmsBridgePlugin(config: {
               return;
             }
 
-            // For update/upsert: verify the employee owns or is assigned the row
-            if ((op === 'update' || op === 'upsert') && match.id) {
+            // For update/upsert: verify the employee owns or is assigned the row.
+            // Blog saves send the id inside the payload (upsert, no `match`), so
+            // use it as the target — otherwise the ownership check was skipped.
+            const targetId =
+              match.id ?? (table === 'blogs' ? payload.id : undefined);
+            if ((op === 'update' || op === 'upsert') && targetId) {
               const db = readDevDb();
-              const owns = await verifyEmployeeOwnsRow(
-                adminClient,
-                table,
-                match,
-                actor,
-                db.cmsAssignments,
-              );
+              const { data: existingRow } =
+                table === 'blogs' && !match.id
+                  ? await adminClient.from('blogs').select('id').eq('id', targetId as string).limit(1).maybeSingle()
+                  : { data: { id: targetId } };
+              const owns = !existingRow
+                ? true // upsert creating a new post: authorship is stamped below
+                : await verifyEmployeeOwnsRow(
+                    adminClient,
+                    table,
+                    { id: targetId },
+                    actor,
+                    db.cmsAssignments,
+                  );
               if (!owns) {
                 sendJson(res, 403, {
                   error: 'FORBIDDEN: You can only modify records assigned to or owned by you.',
@@ -863,36 +926,97 @@ function digoCmsBridgePlugin(config: {
               ? (body.match as Record<string, unknown>)
               : {};
 
+          // blogs.author_id is a uuid column in the shared Digo-CMS database.
+          // CRM profile ids are not always UUIDs (e.g. dev quick-login users
+          // "dev-seed-f"), so never send a non-UUID there; ownership is then
+          // tracked by author_email (which every ownership check also uses).
+          if (table === 'blogs' && 'author_id' in payload && !isUuid(payload.author_id)) {
+            payload.author_id = null;
+          }
+
           // Blog-specific rules for employees
           if (table === 'blogs' && actor.orgRole === 'employee') {
-            if (payload.status === 'published') {
+            // Current status of the target post (null for a new post).
+            // Ownership of an existing post was already verified above.
+            let existingStatus: string | null = null;
+            if ((op === 'update' || op === 'upsert') && (match.id ?? payload.id)) {
+              const { data: existing } = await adminClient
+                .from('blogs')
+                .select('status')
+                .eq('id', (match.id ?? payload.id) as string)
+                .limit(1)
+                .maybeSingle();
+              existingStatus = existing
+                ? String((existing as Record<string, unknown>).status ?? '')
+                : null;
+            }
+            if (existingStatus === 'published') {
+              // An author editing their own live post: keep the live version
+              // untouched and store the edits as a pending revision that the
+              // Marketing Lead approves (or sends back). 'awaiting_approval'
+              // submits it; any other status just saves the revision.
+              const postId = String(match.id ?? payload.id);
+              const now = new Date().toISOString();
+              const db = readDevDb();
+              db.cmsAssignments = db.cmsAssignments || {};
+              db.cmsAssignments.blogs = db.cmsAssignments.blogs || {};
+              const prevOverlay = db.cmsAssignments.blogs[postId] || {};
+              const prevRevision = prevOverlay.pending_revision || null;
+              const submit = payload.status === 'awaiting_approval';
+              const revision: BlogPendingRevision = {
+                state: submit ? 'awaiting_approval' : prevRevision?.state === 'changes_requested' ? 'changes_requested' : 'draft',
+                fields: { ...(prevRevision?.fields || {}), ...pickBlogRevisionFields(payload) },
+                author_email: actor.email,
+                author_name: actor.fullName,
+                updated_at: now,
+                submitted_at: submit ? now : prevRevision?.submitted_at ?? null,
+                review_note: submit ? null : prevRevision?.review_note ?? null,
+                reviewed_at: prevRevision?.reviewed_at ?? null,
+              };
+              db.cmsAssignments.blogs[postId] = { ...prevOverlay, pending_revision: revision };
+              writeDevDb(db);
+              const { data: liveRow } = await adminClient
+                .from('blogs')
+                .select('*')
+                .eq('id', postId)
+                .limit(1)
+                .maybeSingle();
+              const overlaid = applyOverlayToRows(
+                'blogs',
+                liveRow ? [liveRow as Record<string, unknown>] : [],
+                db.cmsAssignments,
+              );
+              sendJson(res, 200, { data: body.single ? overlaid[0] ?? null : overlaid });
+              return;
+            } else if (payload.status === 'published') {
               sendJson(res, 403, {
                 error:
                   'PERMISSION_DENIED: Employees cannot publish blogs. Submit for Team Lead review instead.',
               });
               return;
             }
-            // Employees cannot unpublish live posts
-            if (op === 'update' || op === 'upsert') {
-              // Fetch current row to check if it is published
-              const { data: existing } = await adminClient
-                .from('blogs')
-                .select('status')
-                .eq('id', (match.id ?? payload.id) as string)
-                .limit(1)
-                .single();
-              if (existing && (existing as Record<string, unknown>).status === 'published') {
-                sendJson(res, 403, {
-                  error:
-                    'PERMISSION_DENIED: Employees cannot modify published posts. Ask your Team Lead.',
-                });
-                return;
-              }
-            }
-            // Stamp author server-side on insert; never accept client-supplied values
-            if (op === 'insert') {
+            // Ownership fields are always server-controlled for employees:
+            // stamp the verified actor on new posts, and never let an update
+            // move a post to (or away from) another author. The Author byline
+            // (author_name) stays editable, as in Digo-CMS; ownership checks
+            // use author_id / author_email only.
+            delete payload.author_id;
+            delete payload.author_email;
+            const isNewPost =
+              op === 'insert' ||
+              (op === 'upsert' &&
+                !(
+                  await adminClient
+                    .from('blogs')
+                    .select('id')
+                    .eq('id', (match.id ?? payload.id) as string)
+                    .limit(1)
+                    .maybeSingle()
+                ).data);
+            if (isNewPost) {
               payload.author_email = actor.email;
-              payload.author_id = actor.id;
+              payload.author_id = isUuid(actor.id) ? actor.id : null;
+              if (!payload.author_name) payload.author_name = actor.fullName || actor.email;
             }
           }
 
@@ -922,6 +1046,20 @@ function digoCmsBridgePlugin(config: {
             return q.select('*');
           };
 
+          // CRM-only blog review state: the Digo-CMS `blogs_status_check`
+          // constraint accepts only 'draft' / 'published', so an
+          // 'awaiting_approval' submission is written as 'draft' and the
+          // review state is kept in the CRM overlay (see applyOverlayToRows).
+          let blogReviewStatus: 'awaiting_approval' | null | undefined;
+          if (table === 'blogs' && op !== 'delete' && 'status' in payload) {
+            if (CRM_ONLY_BLOG_STATUSES.has(String(payload.status))) {
+              blogReviewStatus = 'awaiting_approval';
+              payload.status = 'draft';
+            } else {
+              blogReviewStatus = null; // published / returned to draft clears it
+            }
+          }
+
           let result = await runMutation(payload);
           if (result.error && isMissingColumnError(result.error)) {
             result = await runMutation(stripOverlayColumns(payload));
@@ -938,9 +1076,13 @@ function digoCmsBridgePlugin(config: {
               ? [result.data as Record<string, unknown>]
               : [];
           const recordId = String(match.id ?? payload.id ?? rows[0]?.id ?? '');
+          const approvesRevision =
+            table === 'blogs' && body.approveRevision === true && actor.orgRole !== 'employee';
           const hasOverlayFields =
             OVERLAY_ONLY_COLUMNS.some((col) => col in payload) ||
-            'assigned_admin_email' in payload;
+            'assigned_admin_email' in payload ||
+            blogReviewStatus !== undefined ||
+            approvesRevision;
           if (recordId && hasOverlayFields) {
             const db = readDevDb();
             db.cmsAssignments = db.cmsAssignments || {};
@@ -960,13 +1102,79 @@ function digoCmsBridgePlugin(config: {
               nextOverlay.author_email = (payload.author_email as string | null) ?? null;
             if ('author_id' in payload)
               nextOverlay.author_id = (payload.author_id as string | null) ?? null;
+            if (
+              blogReviewStatus === null &&
+              prevOverlay.review_status === 'awaiting_approval' &&
+              payload.status === 'published'
+            ) {
+              nextOverlay.approved_at = new Date().toISOString();
+            }
+            if (blogReviewStatus !== undefined) {
+              nextOverlay.review_status = blogReviewStatus;
+              nextOverlay.submitted_at = blogReviewStatus ? new Date().toISOString() : null;
+            }
+            if (approvesRevision) {
+              nextOverlay.pending_revision = null;
+              nextOverlay.revision_approved_at = new Date().toISOString();
+            }
             db.cmsAssignments[table][recordId] = nextOverlay;
             writeDevDb(db);
           }
 
           const dbAfter = readDevDb();
           const overlaid = applyOverlayToRows(table, rows, dbAfter.cmsAssignments);
+          if (table === 'blogs') {
+            notifyWebsitesBlogChanged(config.revalidateUrls, config.revalidateSecret, {
+              slug: rows[0]?.slug ?? payload.slug,
+              action: op,
+            });
+          }
           sendJson(res, 200, { data: body.single ? overlaid[0] ?? null : overlaid });
+          return;
+        }
+
+        // ------------------------------------------------------------------
+        // Marketing Lead / Admin decision on an author's pending revision of a
+        // live blog post (approval itself is a normal publish with
+        // approveRevision: true, so the live row is written in one place).
+        if (action === 'blogRevision') {
+          const isLead =
+            actor.orgRole === 'admin' ||
+            (actor.orgRole === 'team_lead' && actor.departmentCode === 'marketing');
+          if (!isLead) {
+            sendJson(res, 403, {
+              error: 'FORBIDDEN: Only the Marketing Lead or Admin can review blog changes.',
+            });
+            return;
+          }
+          const postId = String(body.id ?? '');
+          const decision = String(body.decision ?? '');
+          const note = String(body.note ?? '').trim().slice(0, 1000);
+          const db = readDevDb();
+          const overlay = db.cmsAssignments?.blogs?.[postId];
+          if (!postId || !overlay?.pending_revision) {
+            sendJson(res, 404, { error: 'NOT_FOUND: This post has no pending changes.' });
+            return;
+          }
+          if (decision === 'request_changes') {
+            if (!note) {
+              sendJson(res, 400, { error: 'VALIDATION: Tell the author what to change.' });
+              return;
+            }
+            overlay.pending_revision = {
+              ...overlay.pending_revision,
+              state: 'changes_requested',
+              review_note: note,
+              reviewed_at: new Date().toISOString(),
+            };
+          } else if (decision === 'discard') {
+            overlay.pending_revision = null;
+          } else {
+            sendJson(res, 400, { error: 'VALIDATION: decision must be request_changes or discard.' });
+            return;
+          }
+          writeDevDb(db);
+          sendJson(res, 200, { data: { ok: true } });
           return;
         }
 
@@ -1094,9 +1302,29 @@ export default defineConfig(({ mode, command }) => {
     localEnv.VITE_SUPABASE_ANON_KEY || cmsEnv.VITE_SUPABASE_ANON_KEY || '';
   const serverServiceRoleKey =
     localEnv.SUPABASE_SERVICE_ROLE_KEY ||
+    cmsEnv.SUPABASE_SERVICE_ROLE_KEY ||
     cmsEnv.VITE_SUPABASE_SERVICE_ROLE_KEY ||
     cmsEnv.NEXT_SUPABASE_SERVICE_ROLE_KEY ||
     '';
+
+  if (command === 'serve') {
+    // Never expose the service-role key to the browser: every VITE_* variable
+    // in Sales_CRM/.env is bundled into client code by Vite.
+    if (localEnv.VITE_SUPABASE_SERVICE_ROLE_KEY) {
+      console.warn(
+        '\n[digo] WARNING: VITE_SUPABASE_SERVICE_ROLE_KEY is set in Sales_CRM/.env. VITE_ variables are sent to the browser. ' +
+          'Rename it to SUPABASE_SERVICE_ROLE_KEY (server-only).\n',
+      );
+    }
+    if (!publicSupabaseUrl || !serverServiceRoleKey) {
+      console.warn(
+        '\n[digo] CMS bridge disabled: ' +
+          (!publicSupabaseUrl ? 'VITE_SUPABASE_URL' : 'SUPABASE_SERVICE_ROLE_KEY') +
+          ' is not set in Sales_CRM/.env (or ../Digo-CMS/.env). Blog/Careers/Partner pages will show ' +
+          '"Digo-CMS Supabase credentials are not configured on server" until it is added and the dev server is restarted.\n',
+      );
+    }
+  }
 
   const allowedDomainEnv =
     localEnv.VITE_ALLOWED_EMAIL_DOMAIN ||
@@ -1111,6 +1339,8 @@ export default defineConfig(({ mode, command }) => {
 
   // Quick-login is opt-in: only when VITE_DEV_QUICK_LOGIN === 'true'
   const devQuickLoginEnabled = localEnv.VITE_DEV_QUICK_LOGIN === 'true';
+  // Keep dev quick-login sessions valid across dev-server restarts.
+  if (command === 'serve' && devQuickLoginEnabled) initDevSessionSecret(__dirname);
 
   const devPort = 5173;
 
@@ -1119,7 +1349,23 @@ export default defineConfig(({ mode, command }) => {
       react(),
       localCrmDevSyncPlugin(devPort),
       devLoginPlugin(devPort, devQuickLoginEnabled),
+      marketingApiPlugin({
+        dbPath: resolveDmDbPath(__dirname),
+        allowedDomains,
+        devQuickLoginEnabled,
+        googleClientId,
+        readDevDb,
+        readJsonBody,
+        sendJson,
+        rejectCrossOrigin: (req, res) => rejectCrossOrigin(req, res, devPort),
+      }),
       digoCmsBridgePlugin({
+        // Server-only (no VITE_ prefix): comma-separated website revalidate URLs + shared secret.
+        revalidateUrls: (localEnv.DIGO_SITE_REVALIDATE_URLS || '')
+          .split(',')
+          .map((u: string) => u.trim())
+          .filter((u: string) => /^https?:\/\//.test(u)),
+        revalidateSecret: localEnv.DIGO_SITE_REVALIDATE_SECRET || '',
         supabaseUrl: publicSupabaseUrl,
         serviceRoleKey: serverServiceRoleKey,
         allowedDomains,

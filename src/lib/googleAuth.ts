@@ -357,6 +357,30 @@ export function loadSavedGoogleSession(rawAllowedDomains?: string): VerifiedGoog
   }
 }
 
+/** Response header used by the dev server to hand back a renewed dev token. */
+export const DEV_TOKEN_RENEWED_HEADER = 'x-digo-dev-token-renewed';
+
+/**
+ * Store a renewed dev quick-login token (sliding expiry) returned by the dev
+ * server. No-op for Google sessions or when no session is saved.
+ */
+export function applyRenewedDevToken(resp: Pick<Response, 'headers'>): void {
+  try {
+    const renewed = resp.headers?.get?.(DEV_TOKEN_RENEWED_HEADER);
+    if (!renewed || typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(GOOGLE_SESSION_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw) as Partial<VerifiedGoogleUser>;
+    if (!saved?.devToken) return;
+    window.localStorage.setItem(GOOGLE_SESSION_STORAGE_KEY, JSON.stringify({ ...saved, devToken: renewed }));
+  } catch {
+    // Ignore storage errors; the next request simply uses the previous token.
+  }
+}
+
+/** Event fired when the server rejects the saved session and it cannot be renewed. */
+export const AUTH_EXPIRED_EVENT = 'digo-auth-expired';
+
 export function clearGoogleSession(): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {

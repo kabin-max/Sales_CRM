@@ -1,0 +1,78 @@
+/*
+ * Blog editor canvas styles (scoped to the Marketing blog editor only).
+ *
+ * Digo-CMS renders the editor with `.prose` rules defined in its own
+ * index.css; Sales_CRM has no @tailwindcss/typography plugin and Tailwind's
+ * preflight strips heading sizes, list markers and margins, so formatted
+ * content looked like plain text. These rules mirror the CMS styling and are
+ * limited to `.blog-editor-canvas` so no other CRM page is affected.
+ * The stored HTML is unchanged.
+ */
+.blog-editor-canvas {
+  overflow-wrap: anywhere;
+}
+.blog-editor-canvas:empty::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+  pointer-events: none;
+}
+.blog-editor-canvas h1,
+.blog-editor-canvas h2,
+.blog-editor-canvas h3 {
+  font-family: var(--font-display, 'Outfit', system-ui, sans-serif);
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.25;
+  margin: 1.75rem 0 0.75rem;
+}
+.blog-editor-canvas h1 { font-size: 1.75rem; }
+.blog-editor-canvas h2 { font-size: 1.375rem; }
+.blog-editor-canvas h3 { font-size: 1.125rem; }
+.blog-editor-canvas > :first-child { margin-top: 0; }
+.blog-editor-canvas p { margin: 0 0 1rem; }
+.blog-editor-canvas ul,
+.blog-editor-canvas ol {
+  margin: 0 0 1rem;
+  padding-left: 1.5rem;
+}
+.blog-editor-canvas ul { list-style: disc; }
+.blog-editor-canvas ol { list-style: decimal; }
+.blog-editor-canvas li { margin: 0.25rem 0; }
+.blog-editor-canvas a {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.blog-editor-canvas strong,
+.blog-editor-canvas b { font-weight: 700; }
+.blog-editor-canvas img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.75rem;
+  margin: 1.5rem 0;
+}
+.blog-editor-canvas pre {
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+}
+.blog-editor-canvas blockquote { max-width: 100%; }
+.blog-editor-canvas table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 1.25rem 0;
+  border: 1px solid #cbd5e1;
+}
+.blog-editor-canvas th,
+.blog-editor-canvas td {
+  border: 1px solid #cbd5e1;
+  padding: 0.625rem 1rem;
+  text-align: left;
+}
+.blog-editor-canvas th {
+  background-color: #f1f5f9;
+  font-weight: 700;
+}

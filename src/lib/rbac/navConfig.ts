@@ -155,7 +155,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // Digital Marketing
   {
     id: 'mkt-dashboard',
-    label: 'Marketing Dashboard',
+    label: 'Overview',
     path: '/marketing',
     section: 'marketing',
     anyOf: [PERMISSIONS.BLOG_WRITE, PERMISSIONS.CAREER_MANAGE],
@@ -163,10 +163,41 @@ export const NAV_ITEMS: readonly NavItem[] = [
   },
   {
     id: 'mkt-blogs',
-    label: 'Blogs',
+    label: 'Blog Manager',
     path: '/marketing/blogs',
     section: 'marketing',
     anyOf: [PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH],
+  },
+  {
+    id: 'mkt-projects',
+    label: 'Projects',
+    path: '/marketing/projects',
+    section: 'marketing',
+    anyOf: [PERMISSIONS.PROJECT_MANAGE, PERMISSIONS.PROJECT_REPORT_WRITE],
+    showInAdminSidebar: true,
+  },
+  {
+    id: 'mkt-tasks',
+    label: 'My Tasks',
+    path: '/marketing/tasks',
+    section: 'marketing',
+    anyOf: [PERMISSIONS.PROJECT_MANAGE, PERMISSIONS.PROJECT_REPORT_WRITE],
+  },
+  {
+    id: 'mkt-social',
+    label: 'Social Media Content',
+    path: '/marketing/social',
+    section: 'marketing',
+    anyOf: [PERMISSIONS.PROJECT_MANAGE, PERMISSIONS.PROJECT_REPORT_WRITE],
+    showInAdminSidebar: true,
+  },
+  {
+    id: 'mkt-team',
+    label: 'Team Management',
+    path: '/marketing/team',
+    section: 'marketing',
+    anyOf: [PERMISSIONS.PROJECT_MANAGE],
+    showInAdminSidebar: true,
   },
   {
     id: 'mkt-careers',
