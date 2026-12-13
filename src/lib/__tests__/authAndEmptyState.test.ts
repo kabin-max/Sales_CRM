@@ -42,7 +42,6 @@ describe('Zero Dummy Data & Direct Google Domain Auth', () => {
     expect(admin.email).toBe('admin@digosolution.com');
 
     expect(await crmStore.getClients()).toEqual([]);
-    expect(await crmStore.getDeals()).toEqual([]);
     expect(await crmStore.getLeads()).toEqual([]);
     expect(await crmStore.getActivities()).toEqual([]);
     expect(await crmStore.getHandoffTasks()).toEqual([]);

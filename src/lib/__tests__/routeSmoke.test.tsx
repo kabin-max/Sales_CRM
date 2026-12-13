@@ -55,6 +55,8 @@ const ROUTES = [
   '/marketing/careers', '/marketing/careers/new', '/marketing/careers/missing-id',
   '/marketing/partners', '/marketing/projects', '/marketing/projects/missing-id', '/marketing/tasks', '/marketing/tasks?scope=review', '/marketing/social', '/marketing/team', '/hr', '/hr/employees', '/hr/applications', '/hr/applications/missing',
   '/hr/leave', '/finance', '/finance/billing', '/support', '/support/tickets',
+  '/marketing/partners', '/hr', '/hr/employees', '/hr/applications', '/hr/applications/missing',
+  '/hr/leave', '/finance', '/finance/billing', '/finance/partner-fields', '/support', '/support/tickets',
   '/support/tickets/00000000-0000-4000-8000-000000000000', '/support/inquiries',
   '/support/consultations', '/support/product-queries', '/blogs', '/editor', '/careers',
   '/career-editor', '/career-applications', '/partners', '/partner-onboarding',

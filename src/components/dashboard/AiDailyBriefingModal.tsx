@@ -1,14 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { X, ArrowRight, Warning } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
-import { Deal, Activity, Quotation } from '../../types/crm';
-import { formatNpr } from '../../lib/formatters';
+import { Lead, Activity, Quotation, LEAD_STATUS_LABELS } from '../../types/crm';
+import { formatNpr, getKathmanduDateString } from '../../lib/formatters';
 import { toBikramSambat } from '../../lib/nepalCalendar';
+import { logLoadError } from '../../lib/logLoadError';
 
 interface AiDailyBriefingModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onNavigateToDeal?: (deal: Deal) => void;
+  onNavigateToLead?: (lead: Lead) => void;
   onNavigateToTasks?: () => void;
   onNavigateToQuotes?: () => void;
 }
@@ -16,10 +17,10 @@ interface AiDailyBriefingModalProps {
 export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
   isOpen,
   onClose,
-  onNavigateToDeal,
+  onNavigateToLead,
   onNavigateToTasks,
 }) => {
-  const [deals, setDeals] = useState<Deal[]>([]);
+  const [leads, setLeads] = useState<Lead[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,15 +29,16 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
     if (isOpen) {
       setLoading(true);
       Promise.all([
-        crmStore.getDeals(),
+        crmStore.getLeads(),
         crmStore.getActivities(),
         crmStore.listQuotations(),
       ])
         .then(([d, a, q]) => {
-          setDeals(d);
+          setLeads(d);
           setActivities(a);
           setQuotations(q);
         })
+        .catch(logLoadError('daily briefing data'))
         .finally(() => setLoading(false));
     }
   }, [isOpen]);
@@ -52,16 +54,17 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
 
   if (!isOpen) return null;
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Kathmandu calendar day: the UTC date is still "yesterday" until 05:45 NPT.
+  const todayStr = getKathmanduDateString();
   const bsToday = toBikramSambat();
 
-  const dealsToPush = deals
-    .filter(
-      (d) =>
-        d.stage !== 'won' &&
-        d.stage !== 'lost' &&
-        (d.stage === 'negotiation' || d.stage === 'quoted' || (d.deal_value_npr && d.deal_value_npr >= 200000))
-    )
+  // Open leads worth pushing today: qualified, or estimated at NPR 2 lakh+.
+  const leadValue = (l: Lead) => l.estimated_value_npr ?? l.expected_value_npr ?? 0;
+  const openLeads = leads.filter(
+    (l) => !l.is_deleted && l.status !== 'converted' && l.status !== 'disqualified'
+  );
+  const leadsToPush = openLeads
+    .filter((l) => l.status === 'qualified' || leadValue(l) >= 200000)
     .slice(0, 4);
 
   const overdueTasks = activities.filter(
@@ -73,11 +76,9 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
   );
 
   const fourteenDaysAgo = new Date(Date.now() - 14 * 86400000).toISOString();
-  const staleDeals = deals.filter(
-    (d) => d.stage !== 'won' && d.stage !== 'lost' && d.updated_at < fourteenDaysAgo
-  );
+  const staleLeads = openLeads.filter((l) => l.updated_at < fourteenDaysAgo);
 
-  const totalPushValueNpr = dealsToPush.reduce((sum, d) => sum + (d.deal_value_npr || 0), 0);
+  const totalPushValueNpr = leadsToPush.reduce((sum, l) => sum + leadValue(l), 0);
 
   return (
     <div className="crm-modal-backdrop" onClick={onClose}>
@@ -114,8 +115,8 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
             <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="crm-kpi-card">
-                  <span className="crm-kpi-label">Deals to Advance</span>
-                  <div className="mt-1.5 crm-kpi-value">{dealsToPush.length}</div>
+                  <span className="crm-kpi-label">Leads to Advance</span>
+                  <div className="mt-1.5 crm-kpi-value">{leadsToPush.length}</div>
                   <div className="mt-0.5 text-[11px] tabular-nums text-slate-500">
                     {formatNpr(totalPushValueNpr)}
                   </div>
@@ -137,32 +138,34 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
               <div className="crm-card overflow-hidden">
                 <div className="crm-section-header">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                    Priority Deals
+                    Priority Leads
                   </h4>
                 </div>
-                {dealsToPush.length === 0 ? (
-                  <div className="p-4 text-xs text-slate-500">No priority deals right now.</div>
+                {leadsToPush.length === 0 ? (
+                  <div className="p-4 text-xs text-slate-500">No priority leads right now.</div>
                 ) : (
                   <div className="divide-y divide-slate-100">
-                    {dealsToPush.map((deal) => (
+                    {leadsToPush.map((lead) => (
                       <button
-                        key={deal.id}
+                        key={lead.id}
                         type="button"
                         onClick={() => {
-                          onNavigateToDeal?.(deal);
+                          onNavigateToLead?.(lead);
                           onClose();
                         }}
                         className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50 transition-colors"
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900 truncate">{deal.title}</div>
+                          <div className="text-xs font-semibold text-slate-900 truncate">
+                            {lead.company_name || lead.name}
+                          </div>
                           <div className="mt-0.5 text-[11px] text-slate-500 truncate">
-                            <span className="capitalize">{deal.stage}</span> ·{' '}
-                            {deal.next_step || deal.nextStep || 'Follow up'}
+                            {LEAD_STATUS_LABELS[lead.status]} ·{' '}
+                            {lead.followup_date ? `Follow up ${lead.followup_date.slice(0, 10)}` : 'Follow up'}
                           </div>
                         </div>
                         <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 shrink-0">
-                          {formatNpr(deal.deal_value_npr || deal.deal_value || 0)}
+                          {formatNpr(leadValue(lead))}
                         </span>
                       </button>
                     ))}
@@ -204,11 +207,11 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
                 </div>
               )}
 
-              {staleDeals.length > 0 && (
+              {staleLeads.length > 0 && (
                 <div className="flex items-center gap-2.5 rounded-lg border border-amber-200 bg-amber-50/60 px-3.5 py-2.5 text-xs text-amber-900">
                   <Warning aria-hidden="true" weight="fill" className="h-4 w-4 shrink-0 text-amber-600" />
                   <span>
-                    <strong>{staleDeals.length} open deal{staleDeals.length === 1 ? '' : 's'}</strong> with no activity in the past 14 days.
+                    <strong>{staleLeads.length} open lead{staleLeads.length === 1 ? '' : 's'}</strong> with no activity in the past 14 days.
                   </span>
                 </div>
               )}

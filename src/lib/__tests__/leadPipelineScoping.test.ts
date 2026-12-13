@@ -39,6 +39,17 @@ async function createLeadAs(actorId: string, overrides: Record<string, unknown> 
   } as Parameters<typeof crmStore.createLead>[0]);
 }
 
+/** Plant a lead owned by a non-Sales user. createLead correctly refuses this,
+ *  so it is written straight to the store to model legacy/imported data. */
+async function plantLeadOwnedBy(ownerId: string) {
+  const lead = await createLeadAs(TEST_USERS.SALES_BIKASH);
+  const db = loadLocalDb();
+  const row = db.leads.find((l) => l.id === lead.id)!;
+  row.owner_id = ownerId;
+  saveLocalDb(db);
+  return { ...lead, owner_id: ownerId };
+}
+
 describe('Lead Pipeline scoping — Phase E', () => {
   beforeEach(async () => {
     window.localStorage.clear();
@@ -73,7 +84,7 @@ describe('Lead Pipeline scoping — Phase E', () => {
   });
 
   it('Sales Team Lead cannot see or act on another department lead', async () => {
-    const marketingLead = await createLeadAs(TEST_USERS.MARKETING_AAYUSHA);
+    const marketingLead = await plantLeadOwnedBy(TEST_USERS.MARKETING_AAYUSHA);
     const salesLead = makeTeamLead(TEST_USERS.SALES_SITA);
 
     setActor(salesLead.id);

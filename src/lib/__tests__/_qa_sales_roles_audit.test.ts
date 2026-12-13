@@ -12,7 +12,7 @@ import { getAdminModuleConfig } from '@/lib/adminList/registry';
 import { loadAdminSalesSnapshot } from '@/lib/adminList/adminSalesQueries';
 import { loadAdminDepartmentDashboard } from '@/lib/adminDepartmentDashboardService';
 import { currentPeriodStart } from '@/lib/adminDepartments';
-import { ActivityType, CurrencyCode, DealStage, type Profile } from '@/types/crm';
+import { ActivityType, CurrencyCode, type Profile } from '@/types/crm';
 import { seedCrmTestState, TEST_USERS } from './testFixtures';
 
 const SESSION_KEY = 'digo_sales_crm_active_user_v1';
@@ -164,11 +164,9 @@ describe('QA Audit: Sales Employee + Sales Team Lead + Admin', () => {
     setSessionActor(salesEmpCProfile);
     const empCLeads = await crmStore.getLeads();
     const empCClients = await crmStore.getClients();
-    const empCDeals = await crmStore.getDeals();
     const empCActs = await crmStore.getActivities();
     expect(empCLeads.some((l) => l.owner_id === salesEmpBProfile.id)).toBe(false);
     expect(empCClients.some((c) => c.owner_id === salesEmpBProfile.id)).toBe(false);
-    expect(empCDeals.some((d) => d.owner_id === salesEmpBProfile.id)).toBe(false);
     expect(empCActs.some((a) => a.user_id === salesEmpBProfile.id)).toBe(false);
 
     await expect(crmStore.updateLead(createdLead.id, { status: 'disqualified' })).rejects.toThrow(/FORBIDDEN/);
@@ -180,23 +178,17 @@ describe('QA Audit: Sales Employee + Sales Team Lead + Admin', () => {
     setSessionActor(salesEmpBProfile);
     const [conv1, conv2] = await Promise.all([
       crmStore.convertLead(createdLead.id, {
-        dealTitle: 'QA Enterprise AWS Deal',
-        dealValueNpr: 350000,
-        currency: 'NPR',
+        valueNpr: 350000,
       }),
       crmStore.convertLead(createdLead.id, {
-        dealTitle: 'QA Enterprise AWS Deal',
-        dealValueNpr: 350000,
-        currency: 'NPR',
+        valueNpr: 350000,
       }),
     ]);
     expect(conv1.client.id).toBe(conv2.client.id);
     expect(conv1.client.source_lead_id).toBe(createdLead.id);
     // Check sequential idempotent conversion (note: concurrent Promise.all shares inFlightConversions)
     const conv3 = await crmStore.convertLead(createdLead.id, {
-      dealTitle: 'QA Enterprise AWS Deal',
-      dealValueNpr: 350000,
-      currency: 'NPR',
+      valueNpr: 350000,
     });
     expect(conv3.client.id).toBe(conv1.client.id);
     expect(conv3.alreadyConverted).toBe(true);
@@ -229,7 +221,6 @@ describe('QA Audit: Sales Employee + Sales Team Lead + Admin', () => {
     // Security blocks for Employee B
     await expect(crmStore.getAdminLeads()).rejects.toThrow(/FORBIDDEN/);
     await expect(crmStore.getAdminClients()).rejects.toThrow(/FORBIDDEN/);
-    await expect(crmStore.getAdminDeals()).rejects.toThrow(/FORBIDDEN/);
     await expect(crmStore.getAdminActivities()).rejects.toThrow(/FORBIDDEN/);
     await expect(
       crmStore.setSalesTarget({
@@ -305,14 +296,12 @@ describe('QA Audit: Sales Employee + Sales Team Lead + Admin', () => {
     // Team visibility in store
     const teamLeads = await crmStore.getLeads();
     const teamClients = await crmStore.getClients();
-    const teamDeals = await crmStore.getDeals();
     const teamActs = await crmStore.getActivities();
     expect(teamLeads.some((l) => l.owner_id === salesEmpBProfile.id)).toBe(true);
     expect(teamLeads.some((l) => l.owner_id === salesEmpCProfile.id)).toBe(true);
     const bClient = teamClients.find((c) => c.owner_id === salesEmpBProfile.id)!;
     expect(bClient.is_contact_hidden).toBeFalsy();
     expect(bClient.phone).not.toBe('');
-    expect(teamDeals.some((d) => d.owner_id === salesEmpBProfile.id)).toBe(true);
     expect(teamActs.some((a) => a.user_id === salesEmpBProfile.id)).toBe(true);
 
     // Team Lead gets FULL department detail: no masked contacts on any team lead/client
@@ -403,7 +392,6 @@ describe('QA Audit: Sales Employee + Sales Team Lead + Admin', () => {
       logDate: todayStr,
       callsCount: 7,
       meetingsCount: 2,
-      dealsMovedCount: 1,
       highlights: 'QA Daily Log',
     });
     await crmStore.createActivity({

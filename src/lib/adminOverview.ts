@@ -167,7 +167,6 @@ export function isOperationalSection(
 export function scopeAdminOverviewSummaryInput<T extends {
   profiles: readonly Profile[];
   clients: readonly { owner_id?: string }[];
-  deals: readonly { owner_id?: string }[];
   leads: readonly { owner_id?: string }[];
   handoffs: readonly { assigned_to?: string | null }[];
   dailyLogs: readonly { user_id: string; userId?: string }[];
@@ -229,7 +228,6 @@ export function scopeAdminOverviewSummaryInput<T extends {
     ...input,
     profiles: visibleProfiles,
     clients: input.clients.filter((client) => ownsRecord(client.owner_id)),
-    deals: input.deals.filter((deal) => ownsRecord(deal.owner_id)),
     leads: input.leads.filter((lead) => ownsRecord(lead.owner_id)),
     handoffs: input.handoffs.filter((handoff) => isAssigned(handoff.assigned_to)),
     dailyLogs: input.dailyLogs.filter((log) => visibleIds.has(log.userId || log.user_id)),

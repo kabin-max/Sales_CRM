@@ -297,14 +297,10 @@ export const LeadsPipelinePage: React.FC = () => {
     setConvertTarget(lead);
   };
 
-  const handleConvert = async (input: { dealTitle: string; dealValueNpr: number }) => {
+  const handleConvert = async (input: { valueNpr: number }) => {
     if (!convertTarget) return;
-    const result = await crmStore.convertLead(convertTarget.id, {
-      dealTitle: input.dealTitle || undefined,
-      // 0 is a valid value; the dialog already rejects blank/negative input.
-      dealValueNpr: input.dealValueNpr,
-      currency: 'NPR',
-    });
+    // 0 is a valid value; the dialog already rejects blank/negative input.
+    const result = await crmStore.convertLead(convertTarget.id, { valueNpr: input.valueNpr });
     showToast(
       result.alreadyConverted
         ? `"${result.client.company_name}" was already converted.`
@@ -471,7 +467,7 @@ export const LeadsPipelinePage: React.FC = () => {
           postponedDate: newDate,
         });
       } else {
-        showToast('Deals are rescheduled from the Deals page.', 'info');
+        showToast('This event cannot be rescheduled here.', 'info');
         return;
       }
       showToast('Event rescheduled', 'success');
@@ -574,7 +570,7 @@ export const LeadsPipelinePage: React.FC = () => {
       {loading && (
         <div className="flex items-center justify-center py-20 text-slate-500">
           <CircleNotch size={22} className="animate-spin mr-2" />
-          Loading pipelineâ€¦
+          Loading pipeline…
         </div>
       )}
 
@@ -648,10 +644,10 @@ export const LeadsPipelinePage: React.FC = () => {
                   <td className="py-2 text-slate-600">{lead.company_name}</td>
                   <td className="py-2">{LEAD_STATUS_LABELS[lead.status]}</td>
                   <td className="py-2 text-slate-600">
-                    {profilesById.get(lead.owner_id)?.full_name || 'â€”'}
+                    {profilesById.get(lead.owner_id)?.full_name || '—'}
                   </td>
                   <td className="py-2 text-slate-600">
-                    {lead.followup_date?.slice(0, 10) || 'â€”'}
+                    {lead.followup_date?.slice(0, 10) || '—'}
                   </td>
                 </tr>
               ))}

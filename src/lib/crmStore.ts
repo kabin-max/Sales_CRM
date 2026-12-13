@@ -22,7 +22,6 @@ import {
   type ProfileAuditEntry,
 } from './profileAuthority';
 import {
-  STAGE_MAP,
   type Activity,
   type ActivityType,
   type AddTeamUserInput,
@@ -40,9 +39,6 @@ import {
   type DailyProgressLog,
   type DailyProgressReportPage,
   type DailyProgressReportQuery,
-  type Deal,
-  type DealStage,
-  type DealStageHistory,
   type DepartmentCode,
   type DepartmentTarget,
   type DuplicateCheckResult,
@@ -337,6 +333,51 @@ function demoteOtherTeamLeadsInDepartment(
   }
 }
 
+/**
+ * Deals were removed: a client's onboarded value now drives earnings. Data
+ * saved before that keeps its value by summing the client's non-lost deals.
+ * The legacy `deals`/`stageHistory` arrays are dropped from the state.
+ */
+type LegacyDeal = {
+  client_id?: string;
+  stage?: string;
+  is_deleted?: boolean;
+  deal_value_npr?: number;
+};
+
+function migrateLegacyDealValues(parsed: Partial<CrmDatabaseState>): Client[] {
+  const clients = parsed.clients ?? [];
+  const legacyDeals = ((parsed as { deals?: LegacyDeal[] }).deals ?? []).filter(
+    (d) => !d.is_deleted && d.stage !== 'lost'
+  );
+  if (legacyDeals.length === 0) return clients;
+  const valueByClient = new Map<string, number>();
+  for (const deal of legacyDeals) {
+    if (!deal.client_id) continue;
+    valueByClient.set(
+      deal.client_id,
+      (valueByClient.get(deal.client_id) ?? 0) + (Number(deal.deal_value_npr) || 0)
+    );
+  }
+  return clients.map((client) =>
+    client.onboarded_value_npr == null && valueByClient.has(client.id)
+      ? { ...client, onboarded_value_npr: valueByClient.get(client.id)! }
+      : client
+  );
+}
+
+/** Handoff tasks saved before deals were removed carried `deal_value_npr`. */
+function migrateLegacyHandoffTask(task: HandoffTask): HandoffTask {
+  const legacy = task as HandoffTask & {
+    deal_id?: string;
+    deal_title?: string;
+    deal_value_npr?: number;
+  };
+  if (legacy.value_npr != null && legacy.deal_value_npr === undefined) return task;
+  const { deal_id: _id, deal_title: _title, deal_value_npr, ...rest } = legacy;
+  return { ...rest, value_npr: legacy.value_npr ?? deal_value_npr ?? 0 };
+}
+
 export function loadLocalDb(): CrmDatabaseState {
   purgeLegacyDummyStorage();
   try {
@@ -349,15 +390,15 @@ export function loadLocalDb(): CrmDatabaseState {
           settings: parsed.settings ?? defaults.settings,
           profiles: (parsed.profiles ?? []).map(canonicalizeProfileRecord),
           invitations: parsed.invitations ?? [],
-          clients: parsed.clients ?? [],
-          deals: parsed.deals ?? [],
-          stageHistory: parsed.stageHistory ?? [],
+          clients: migrateLegacyDealValues(parsed),
           activities: parsed.activities ?? [],
           dailyLogs: parsed.dailyLogs ?? [],
-          targets: (parsed.targets ?? []).map((t) => ({
-            ...t,
-            clients_target: t.clients_target ?? t.deals_won_target ?? 0,
-          })),
+          targets: (parsed.targets ?? []).map((t) => {
+            const { deals_won_target: legacyClientsTarget, ...rest } = t as typeof t & {
+              deals_won_target?: number;
+            };
+            return { ...rest, clients_target: t.clients_target ?? legacyClientsTarget ?? 0 };
+          }),
           departmentTargets: parsed.departmentTargets ?? [],
           transfers: parsed.transfers ?? [],
           auditLogs: parsed.auditLogs ?? [],
@@ -369,7 +410,7 @@ export function loadLocalDb(): CrmDatabaseState {
           leads: parsed.leads ?? [],
           leadNotes: parsed.leadNotes ?? [],
           leadActivities: parsed.leadActivities ?? [],
-          handoffTasks: parsed.handoffTasks ?? [],
+          handoffTasks: (parsed.handoffTasks ?? []).map(migrateLegacyHandoffTask),
           employeeDocuments: parsed.employeeDocuments ?? [],
           employeeContracts: parsed.employeeContracts ?? [],
           employeeTargets: parsed.employeeTargets ?? [],
@@ -587,7 +628,6 @@ async function syncFromDevServerDb(forceInTest = false): Promise<void> {
     const collectionsToMerge = [
       'leads',
       'clients',
-      'deals',
       'activities',
       'dailyLogs',
       'targets',
@@ -811,6 +851,68 @@ function requireSalesOrAdminActor(db: CrmDatabaseState, actorId: string): Profil
   return actor;
 }
 
+/**
+ * Resolve who will own a new sales record. Employees always own their own;
+ * a Sales Team Lead may assign within their team; Admin may assign to any
+ * active Sales profile. Anything else is rejected rather than silently
+ * creating a record no sales pipeline will show.
+ */
+function resolveSalesRecordOwner(
+  db: CrmDatabaseState,
+  actor: Profile,
+  requestedOwnerId: string | null | undefined
+): string {
+  if (!requestedOwnerId || requestedOwnerId === actor.id) return actor.id;
+  const orgRole = resolveOrgRole(actor);
+  if (orgRole === 'employee') return actor.id;
+  const owner = db.profiles.find((p) => p.id === requestedOwnerId);
+  const ownerIsActiveSales =
+    owner?.status === 'active' &&
+    normalizeDepartmentCode(owner.department_code ?? owner.role) === 'sales';
+  if (!ownerIsActiveSales) {
+    throw new Error('FORBIDDEN: Sales records can only be assigned to an active Sales team member.');
+  }
+  if (orgRole === 'team_lead' && !getScopedUserIdsForActor(db, actor)?.has(owner.id)) {
+    throw new Error('FORBIDDEN: You can only assign records within your own team.');
+  }
+  return owner.id;
+}
+
+/**
+ * Handoff tasks an actor may see. Shared by reads and writes so a task that is
+ * hidden from someone can't be changed by them either.
+ */
+function visibleHandoffTasks(db: CrmDatabaseState, actor: Profile): HandoffTask[] {
+  const orgRole = resolveOrgRole(actor);
+  const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+  const list = db.handoffTasks || [];
+  if (orgRole === 'admin') return list;
+  if (actorDept === 'support' || actorDept === 'finance') {
+    const queue: HandoffDepartment = actorDept === 'support' ? 'ops' : 'accounts';
+    return list.filter(
+      (t) =>
+        t.department === queue &&
+        (orgRole === 'team_lead' || !t.assigned_to || t.assigned_to === actor.id)
+    );
+  }
+  if (actorDept === 'sales') {
+    // Sales sees the delivery/billing progress of its own team's clients.
+    const scopedIds = getScopedUserIdsForActor(db, actor);
+    const clientIds = new Set(
+      db.clients
+        .filter((c) => !c.is_deleted && Boolean(scopedIds?.has(c.owner_id)))
+        .map((c) => c.id)
+    );
+    return list.filter((t) => clientIds.has(t.client_id));
+  }
+  return [];
+}
+
+/** Department that works a handoff queue (and whose Team Lead assigns it). */
+function handoffOwningDepartment(task: Pick<HandoffTask, 'department'>): DepartmentCode {
+  return task.department === 'ops' ? 'support' : 'finance';
+}
+
 function canManageLeadRecord(db: CrmDatabaseState, actor: Profile, lead: Lead): boolean {
   const orgRole = resolveOrgRole(actor);
   if (orgRole === 'admin') return true;
@@ -878,24 +980,6 @@ function syncLeadFollowupDate(db: CrmDatabaseState, leadId: string): void {
   lead.updated_at = new Date().toISOString();
 }
 
-function syncDealFollowupDate(db: CrmDatabaseState, dealId?: string | null): void {
-  if (!dealId) return;
-  const deal = (db.deals || []).find((d) => d.id === dealId);
-  if (!deal) return;
-  const openDueDates = (db.activities || [])
-    .filter(
-      (a) =>
-        !a.is_deleted &&
-        a.deal_id === dealId &&
-        a.is_task &&
-        !a.completed_at &&
-        Boolean(a.due_at)
-    )
-    .map((a) => String(a.due_at))
-    .sort();
-  deal.next_followup_date = openDueDates[0] ? openDueDates[0].slice(0, 10) : null;
-  deal.updated_at = new Date().toISOString();
-}
 
 /**
  * Non-destructive migration for legacy converted leads/clients and activities.
@@ -1109,7 +1193,6 @@ function syncSalesTargetFromEmployeeTarget(
     period_month: `${monthPrefix}-01`,
     revenue_target_npr: 0,
     clients_target: 0,
-    deals_won_target: 0,
     daily_calls_target: 15,
     daily_meetings_target: 3,
     set_by: actorId,
@@ -1118,11 +1201,7 @@ function syncSalesTargetFromEmployeeTarget(
   };
 
   if (target.metric === 'revenue_npr') salesTarget.revenue_target_npr = target.target_value;
-  if (target.metric === 'clients_onboarded') {
-    salesTarget.clients_target = target.target_value;
-    salesTarget.deals_won_target = target.target_value;
-  }
-  if (target.metric === 'deals_won') salesTarget.deals_won_target = target.target_value;
+  if (target.metric === 'clients_onboarded') salesTarget.clients_target = target.target_value;
   if (target.metric === 'daily_calls') salesTarget.daily_calls_target = target.target_value;
   if (target.metric === 'daily_meetings') salesTarget.daily_meetings_target = target.target_value;
   salesTarget.set_by = actorId;
@@ -1148,96 +1227,95 @@ function generateFiscalQuoteNumber(db: CrmDatabaseState): string {
   return `${prefix}${String(nextSeq).padStart(3, '0')}`;
 }
 
-function ensureHandoffTasksForDeal(db: CrmDatabaseState, deal: Deal, _actorId: string): void {
+/**
+ * Create the Support (ops) delivery task and the Finance (accounts) billing
+ * task for a newly onboarded client. Idempotent per client and department.
+ */
+function ensureHandoffTasksForClient(db: CrmDatabaseState, client: Client): void {
   db.handoffTasks = db.handoffTasks || [];
-  const existingOps = db.handoffTasks.find((t) => t.deal_id === deal.id && t.department === 'ops');
-  const existingAccounts = db.handoffTasks.find((t) => t.deal_id === deal.id && t.department === 'accounts');
-  const client = db.clients.find((c) => c.id === deal.client_id);
+  const existingOps = db.handoffTasks.find((t) => t.client_id === client.id && t.department === 'ops');
+  const existingAccounts = db.handoffTasks.find(
+    (t) => t.client_id === client.id && t.department === 'accounts'
+  );
   const nowIso = new Date().toISOString();
-  const d = new Date();
-  d.setDate(d.getDate() + 3);
-  const dueDate = getKathmanduDateString(d);
+  const dueDate = getKathmanduDateString(new Date(Date.now() + 3 * 86_400_000));
+  const valueNpr = Number(client.onboarded_value_npr) || 0;
+  const label = `${client.company_name} - ${client.services?.[0] || 'Onboarding'}`;
 
-  const titleLower = deal.title.toLowerCase();
-  let businessLine: 'Digo Solution' | 'Digo Academy' | 'HulakZen' = 'Digo Solution';
+  const keywords = `${label} ${(client.services ?? []).join(' ')}`.toLowerCase();
+  let businessLine: HandoffTask['business_line'] = 'Digo Solution';
   let opsTaskType: HandoffTaskType = 'aws_account_setup';
-  let opsTitle = `AWS Organization & Root Account Setup - ${deal.title}`;
+  let opsTitle = `AWS Organization & Root Account Setup - ${label}`;
   let opsDesc = `Provision AWS member account under Digo Master Reseller Payer. Configure AWS IAM Identity Center and architecture review.`;
 
-  if (titleLower.includes('training') || titleLower.includes('cohort') || titleLower.includes('academy')) {
+  if (keywords.includes('training') || keywords.includes('cohort') || keywords.includes('academy')) {
     businessLine = 'Digo Academy';
     opsTaskType = 'cohort_enrollment';
-    opsTitle = `Student Cohort Enrollment - ${deal.title}`;
+    opsTitle = `Student Cohort Enrollment - ${label}`;
     opsDesc = `Enroll cohort members into AWS certification training batch, grant portal credentials and syllabus.`;
-  } else if (titleLower.includes('devops') || titleLower.includes('migration') || titleLower.includes('consolidation')) {
-    businessLine = 'Digo Solution';
+  } else if (keywords.includes('devops') || keywords.includes('migration') || keywords.includes('consolidation')) {
     opsTaskType = 'project_kickoff';
-    opsTitle = `DevOps & Migration Technical Kickoff - ${deal.title}`;
+    opsTitle = `DevOps & Migration Technical Kickoff - ${label}`;
     opsDesc = `Hold engineering kickoff meeting with client team, review Terraform architecture and milestone schedule.`;
-  } else if (titleLower.includes('hulakzen') || titleLower.includes('whatsapp') || titleLower.includes('sms')) {
+  } else if (keywords.includes('hulakzen') || keywords.includes('whatsapp') || keywords.includes('sms')) {
     businessLine = 'HulakZen';
     opsTaskType = 'project_kickoff';
-    opsTitle = `HulakZen SaaS & Cloud API Provisioning - ${deal.title}`;
+    opsTitle = `HulakZen SaaS & Cloud API Provisioning - ${label}`;
     opsDesc = `Provision HulakZen SaaS tenant, configure WhatsApp Business Cloud API webhooks and delivery credits.`;
   }
 
-  const opsUser =
-    db.profiles.find((p) => p.role === 'ops' || p.role === 'support') || db.profiles[0];
-  const accountsUser =
-    db.profiles.find((p) => p.role === 'accounts' || p.role === 'finance') || db.profiles[0];
+  // Assign to an active member of the team that works the queue (the Team
+  // Lead first); leave unassigned rather than guessing someone else.
+  const pickAssignee = (dept: DepartmentCode): Profile | undefined => {
+    const members = db.profiles.filter(
+      (p) => p.status === 'active' && normalizeDepartmentCode(p.department_code ?? p.role) === dept
+    );
+    return members.find((p) => resolveOrgRole(p) === 'team_lead') ?? members[0];
+  };
+  const opsUser = pickAssignee('support');
+  const accountsUser = pickAssignee('finance');
+  const base = {
+    client_id: client.id,
+    client_name: client.contact_name || 'Client Contact',
+    company_name: client.company_name || 'Client Company',
+    value_npr: valueNpr,
+    business_line: businessLine,
+    status: 'pending' as const,
+    due_date: dueDate,
+    notes: 'Auto-generated when the client was onboarded.',
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
 
   if (!existingOps) {
     db.handoffTasks.unshift({
+      ...base,
       id: uid('ht'),
-      deal_id: deal.id,
-      deal_title: deal.title,
-      client_id: deal.client_id,
-      client_name: client?.contact_name || 'Client Contact',
-      company_name: client?.company_name || 'Client Company',
-      deal_value_npr: deal.deal_value_npr,
-      business_line: businessLine,
       department: 'ops',
       task_type: opsTaskType,
       title: opsTitle,
       description: opsDesc,
-      status: 'pending',
-      assigned_to: opsUser?.id || null,
-      assigned_name: opsUser?.full_name || 'Ops Team',
-      due_date: dueDate,
-      notes: 'Auto-generated upon Deal Won state transition.',
-      created_at: nowIso,
-      updated_at: nowIso,
+      assigned_to: opsUser?.id ?? null,
+      assigned_name: opsUser?.full_name ?? null,
     });
   }
 
   if (!existingAccounts) {
-    const vatAmount = Math.round(deal.deal_value_npr * 0.13 * 100) / 100;
-    const totalWithVat = Math.round((deal.deal_value_npr + vatAmount) * 100) / 100;
-    const estTds = Math.round(deal.deal_value_npr * 0.015 * 100) / 100;
-
+    const vatAmount = Math.round(valueNpr * 0.13 * 100) / 100;
+    const totalWithVat = Math.round((valueNpr + vatAmount) * 100) / 100;
+    const estTds = Math.round(valueNpr * 0.015 * 100) / 100;
     db.handoffTasks.unshift({
+      ...base,
       id: uid('ht'),
-      deal_id: deal.id,
-      deal_title: deal.title,
-      client_id: deal.client_id,
-      client_name: client?.contact_name || 'Client Contact',
-      company_name: client?.company_name || 'Client Company',
-      deal_value_npr: deal.deal_value_npr,
-      business_line: businessLine,
       department: 'accounts',
       task_type: 'invoice_issuance',
-      title: `Issue 13% VAT Tax Invoice & TDS Notice - ${deal.title}`,
-      description: `Generate IRD tax invoice for NPR ${deal.deal_value_npr.toLocaleString()} + 13% VAT (Total NPR ${totalWithVat.toLocaleString()}). Request 1.5% TDS deposit slip (approx NPR ${estTds.toLocaleString()}).`,
-      status: 'pending',
-      assigned_to: accountsUser?.id || null,
-      assigned_name: accountsUser?.full_name || 'Accounts Team',
-      due_date: dueDate,
+      title: `Issue 13% VAT Tax Invoice & TDS Notice - ${label}`,
+      description: `Generate IRD tax invoice for NPR ${valueNpr.toLocaleString()} + 13% VAT (Total NPR ${totalWithVat.toLocaleString()}). Request 1.5% TDS deposit slip (approx NPR ${estTds.toLocaleString()}).`,
+      assigned_to: accountsUser?.id ?? null,
+      assigned_name: accountsUser?.full_name ?? null,
       invoice_amount_npr: totalWithVat,
       tds_amount_npr: estTds,
       payment_status: 'unbilled',
-      notes: 'Auto-generated upon Deal Won state transition.',
-      created_at: nowIso,
-      updated_at: nowIso,
     });
   }
 }
@@ -1419,7 +1497,6 @@ function mapDailyProgressLog(log: DailyProgressLog): DailyProgressLog {
     logDate: log.log_date,
     callsCount: log.calls_count,
     meetingsCount: log.meetings_count,
-    dealsMovedCount: log.deals_updated,
     highlights: log.summary_note,
     tomorrowPriorities: log.priorities || '',
   };
@@ -2420,6 +2497,10 @@ export const crmService = {
       .filter((c) => {
         if (isAdmin && options?.includeDeleted) return true;
         if (c.is_deleted) return false;
+        // Only Sales, Finance and Admin may see client records at all. (Sales
+        // reps see colleagues' clients with contacts masked, below; other
+        // departments previously got every client via getClientById.)
+        if (!isAdmin && !isFinance && actorDept !== 'sales') return false;
         if (options?.ownOnly && !isAdmin) {
           if (isFinance) return true;
           if (isSalesTeamLead && scopedSalesIds) return scopedSalesIds.has(c.owner_id);
@@ -2508,11 +2589,10 @@ export const crmService = {
     }
 
     const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
+    // Clients are created by Sales (or Admin); other departments only view them.
+    const actor = requireSalesOrAdminActor(db, actorId);
     const nowIso = new Date().toISOString();
-    const orgRole = resolveOrgRole(actor);
-    const assignedOwner =
-      (orgRole === 'admin' || orgRole === 'team_lead') && input.owner_id ? input.owner_id : actor.id;
+    const assignedOwner = resolveSalesRecordOwner(db, actor, input.owner_id);
 
     const newClient: Client = {
       id: uid('cli'),
@@ -2669,363 +2749,15 @@ export const crmService = {
     saveLocalDb(db);
   },
 
-  // 5. Deals & Pipeline Operations
-  async listDeals(
-    actorId: string,
-    options?: { includeDeleted?: boolean; clientId?: string }
-  ): Promise<Deal[]> {
-    if (isSupabaseConfigured && supabase) {
-      let query = supabase.from('deals').select('*').order('position', { ascending: true });
-      if (!options?.includeDeleted) query = query.eq('is_deleted', false);
-      if (options?.clientId) query = query.eq('client_id', options.clientId);
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data || []) as Deal[];
-    }
-
-    const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
-    const orgRole = resolveOrgRole(actor);
-    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
-    const scopedIds = getScopedUserIdsForActor(db, actor);
-
-    return db.deals
-      .filter((d) => {
-        if (options?.clientId && d.client_id !== options.clientId) return false;
-        if (orgRole === 'admin') return options?.includeDeleted ? true : !d.is_deleted;
-        if (actorDept === 'sales' && scopedIds) return !d.is_deleted && scopedIds.has(d.owner_id);
-        return false;
-      })
-      .sort((a, b) => a.position - b.position)
-      .map((d) => structuredClone(d));
-  },
-
-  async createDeal(
-    actorId: string,
-    input: {
-      client_id: string;
-      title: string;
-      stage?: DealStage;
-      currency: CurrencyCode;
-      deal_value: number;
-      business_line?: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
-      deal_type?: 'one_time' | 'monthly_recurring' | 'per_seat';
-      monthly_value_npr?: number | null;
-      next_step?: string | null;
-      next_step_date?: string | null;
-      exchange_rate_to_npr?: number;
-      expected_close_date?: string | null;
-      next_followup_date?: string | null;
-      lost_reason?: string | null;
-      notes?: string;
-      owner_id?: string;
-    }
-  ): Promise<Deal> {
-    if (!input.title || input.title.trim().length < 2) {
-      throw new Error('Deal title must be at least 2 characters.');
-    }
-    const stage = input.stage || 'new';
-    if (stage === 'lost' && (!input.lost_reason || input.lost_reason.trim().length < 3)) {
-      throw new Error('A lost reason is required when marking a deal as Lost.');
-    }
-
-    const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
-    const orgRole = resolveOrgRole(actor);
-    const scopedIds = getScopedUserIdsForActor(db, actor);
-    const client = db.clients.find((c) => c.id === input.client_id && !c.is_deleted);
-    if (!client) throw new Error('Linked client does not exist.');
-    const canUseClient =
-      orgRole === 'admin' ||
-      (orgRole === 'team_lead' && Boolean(scopedIds?.has(client.owner_id))) ||
-      client.owner_id === actor.id;
-    if (!canUseClient) {
-      throw new Error('FORBIDDEN: Cannot create a deal under another salesperson client.');
-    }
-
-    const rate =
-      input.currency === 'NPR'
-        ? 1.0
-        : input.exchange_rate_to_npr && input.exchange_rate_to_npr > 0
-          ? input.exchange_rate_to_npr
-          : db.settings.default_usd_to_npr;
-
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('deals')
-        .insert({
-          client_id: input.client_id,
-          owner_id: (orgRole === 'admin' || orgRole === 'team_lead') && input.owner_id ? input.owner_id : actor.id,
-          title: input.title.trim(),
-          stage,
-          currency: input.currency,
-          deal_value: Number(input.deal_value) || 0,
-          exchange_rate_to_npr: rate,
-          expected_close_date: input.expected_close_date || null,
-          next_followup_date: input.next_followup_date || null,
-          lost_reason: stage === 'lost' ? input.lost_reason?.trim() : null,
-          notes: input.notes?.trim() || '',
-          created_by: actor.id,
-        })
-        .select('*')
-        .single();
-      if (error) throw error;
-      return data as Deal;
-    }
-
-    const nowIso = new Date().toISOString();
-    const stageDeals = db.deals.filter((d) => d.stage === stage && !d.is_deleted);
-    const maxPos = stageDeals.reduce((m, d) => Math.max(m, d.position), 0);
-    const val = Math.max(0, Number(input.deal_value) || 0);
-
-    const newDeal: Deal = {
-      id: uid('deal'),
-      client_id: input.client_id,
-      owner_id: (orgRole === 'admin' || orgRole === 'team_lead') && input.owner_id ? input.owner_id : client.owner_id,
-      title: input.title.trim(),
-      stage,
-      position: maxPos + 1000,
-      currency: input.currency,
-      deal_value: val,
-      exchange_rate_to_npr: rate,
-      deal_value_npr: Math.round(val * rate * 100) / 100,
-      business_line: input.business_line || 'Digo Solution',
-      businessLine: input.business_line || 'Digo Solution',
-      deal_type: input.deal_type || 'one_time',
-      dealType: input.deal_type || 'one_time',
-      monthly_value_npr: input.monthly_value_npr || null,
-      monthlyValueNpr: input.monthly_value_npr || null,
-      next_step: input.next_step || 'Follow up with client',
-      nextStep: input.next_step || 'Follow up with client',
-      next_step_date: input.next_step_date || input.next_followup_date || null,
-      nextStepDate: input.next_step_date || input.next_followup_date || null,
-      expected_close_date: input.expected_close_date || null,
-      next_followup_date: input.next_step_date || input.next_followup_date || null,
-      closed_at: stage === 'won' || stage === 'lost' ? nowIso : null,
-      lost_reason: stage === 'lost' ? input.lost_reason?.trim() || null : null,
-      notes: input.notes?.trim() || '',
-      is_deleted: false,
-      created_by: actor.id,
-      created_at: nowIso,
-      updated_at: nowIso,
-    };
-
-    db.deals.push(newDeal);
-    db.stageHistory.unshift({
-      id: uid('hist'),
-      deal_id: newDeal.id,
-      from_stage: null,
-      to_stage: stage,
-      changed_by: actor.id,
-      duration_seconds: 0,
-      note: 'Deal created',
-      changed_at: nowIso,
-    });
-
-    appendAudit(db, {
-      table_name: 'deals',
-      record_id: newDeal.id,
-      action: 'INSERT',
-      actor_id: actor.id,
-      new_data: newDeal as unknown as Record<string, unknown>,
-    });
-    saveLocalDb(db);
-    return structuredClone(newDeal);
-  },
-
-  async updateDeal(
-    actorId: string,
-    dealId: string,
-    patch: Partial<
-      Pick<
-        Deal,
-        | 'title'
-        | 'stage'
-        | 'position'
-        | 'currency'
-        | 'deal_value'
-        | 'exchange_rate_to_npr'
-        | 'expected_close_date'
-        | 'next_followup_date'
-        | 'lost_reason'
-        | 'notes'
-        | 'owner_id'
-      >
-    >
-  ): Promise<Deal> {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('deals')
-        .update(patch)
-        .eq('id', dealId)
-        .select('*')
-        .single();
-      if (error) throw error;
-      return data as Deal;
-    }
-
-    const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
-    const orgRole = resolveOrgRole(actor);
-    const scopedIds = getScopedUserIdsForActor(db, actor);
-    const deal = db.deals.find((d) => d.id === dealId && !d.is_deleted);
-    if (!deal) throw new Error('Deal record not found.');
-    const canManage =
-      orgRole === 'admin' ||
-      (orgRole === 'team_lead' && Boolean(scopedIds?.has(deal.owner_id))) ||
-      deal.owner_id === actor.id;
-    if (!canManage) {
-      throw new Error('FORBIDDEN: You can only update deals within your allowed scope.');
-    }
-    if (patch.owner_id && patch.owner_id !== deal.owner_id && orgRole !== 'admin' && orgRole !== 'team_lead') {
-      throw new Error('FORBIDDEN: Only a Team Lead or Administrator can reassign deal ownership.');
-    }
-
-    const nextStage = patch.stage ?? deal.stage;
-    const nextLostReason = patch.lost_reason !== undefined ? patch.lost_reason : deal.lost_reason;
-    if (nextStage === 'lost' && (!nextLostReason || nextLostReason.trim().length < 3)) {
-      throw new Error('Provide a brief lost reason when moving a deal to Lost.');
-    }
-
-    const oldData = structuredClone(deal);
-    const prevStage = deal.stage;
-    const nowIso = new Date().toISOString();
-
-    const nextCurrency = patch.currency ?? deal.currency;
-    const nextVal =
-      patch.deal_value !== undefined ? Math.max(0, Number(patch.deal_value)) : deal.deal_value;
-    const nextRate =
-      nextCurrency === 'NPR'
-        ? 1.0
-        : patch.exchange_rate_to_npr ??
-          (deal.currency === 'USD' ? deal.exchange_rate_to_npr : db.settings.default_usd_to_npr);
-
-    Object.assign(deal, {
-      ...patch,
-      stage: nextStage,
-      currency: nextCurrency,
-      deal_value: nextVal,
-      exchange_rate_to_npr: nextRate,
-      deal_value_npr: Math.round(nextVal * nextRate * 100) / 100,
-      lost_reason: nextStage === 'lost' ? nextLostReason?.trim() || null : null,
-      closed_at:
-        nextStage === 'won' || nextStage === 'lost' ? deal.closed_at || nowIso : null,
-      updated_at: nowIso,
-    });
-
-    if (nextStage !== prevStage) {
-      const lastTransition = db.stageHistory
-        .filter((h) => h.deal_id === deal.id)
-        .sort((a, b) => b.changed_at.localeCompare(a.changed_at))[0];
-      const durationSeconds = lastTransition
-        ? Math.max(1, Math.round((Date.now() - new Date(lastTransition.changed_at).getTime()) / 1000))
-        : null;
-
-      db.stageHistory.unshift({
-        id: uid('hist'),
-        deal_id: deal.id,
-        from_stage: prevStage,
-        to_stage: nextStage,
-        changed_by: actor.id,
-        duration_seconds: durationSeconds,
-        note: nextStage === 'lost' ? deal.lost_reason : null,
-        changed_at: nowIso,
-      });
-    }
-
-    if (nextStage === 'won' && prevStage !== 'won') {
-      ensureHandoffTasksForDeal(db, deal, actor.id);
-    }
-
-    appendAudit(db, {
-      table_name: 'deals',
-      record_id: deal.id,
-      action: patch.owner_id && patch.owner_id !== oldData.owner_id ? 'REASSIGN' : 'UPDATE',
-      actor_id: actor.id,
-      old_data: oldData as unknown as Record<string, unknown>,
-      new_data: deal as unknown as Record<string, unknown>,
-    });
-    saveLocalDb(db);
-    return structuredClone(deal);
-  },
-
-  async softDeleteDeal(actorId: string, dealId: string): Promise<void> {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('deals')
-        .update({ is_deleted: true, deleted_at: new Date().toISOString(), deleted_by: actorId })
-        .eq('id', dealId);
-      if (error) throw error;
-      return;
-    }
-    const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
-    const orgRole = resolveOrgRole(actor);
-    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
-    const deal = db.deals.find((d) => d.id === dealId && !d.is_deleted);
-    if (!deal) throw new Error('Deal not found.');
-    if (actor.org_role === 'employee') {
-      throw new Error('FORBIDDEN: Employees cannot delete deals.');
-    }
-    if (orgRole !== 'admin') {
-      const scopedIds = getScopedUserIdsForActor(db, actor);
-      if (actorDept !== 'sales' || !scopedIds?.has(deal.owner_id)) {
-        throw new Error('FORBIDDEN: Cannot archive another salesperson deal.');
-      }
-    }
-    const oldData = structuredClone(deal);
-    const nowIso = new Date().toISOString();
-    deal.is_deleted = true;
-    deal.deleted_at = nowIso;
-    deal.deleted_by = actor.id;
-    deal.updated_at = nowIso;
-
-    appendAudit(db, {
-      table_name: 'deals',
-      record_id: deal.id,
-      action: 'SOFT_DELETE',
-      actor_id: actor.id,
-      old_data: oldData as unknown as Record<string, unknown>,
-      new_data: deal as unknown as Record<string, unknown>,
-    });
-    saveLocalDb(db);
-  },
-
-  async listStageHistory(actorId: string, dealId?: string): Promise<DealStageHistory[]> {
-    if (isSupabaseConfigured && supabase) {
-      let query = supabase
-        .from('deal_stage_history')
-        .select('*')
-        .order('changed_at', { ascending: false });
-      if (dealId) query = query.eq('deal_id', dealId);
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data || []) as DealStageHistory[];
-    }
-    const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
-    const scopedIds = getScopedUserIdsForActor(db, actor);
-    const allowedDealIds = new Set(
-      db.deals
-        .filter((d) => !scopedIds || (scopedIds.has(d.owner_id) && !d.is_deleted))
-        .map((d) => d.id)
-    );
-    return db.stageHistory
-      .filter((h) => allowedDealIds.has(h.deal_id) && (!dealId || h.deal_id === dealId))
-      .sort((a, b) => b.changed_at.localeCompare(a.changed_at))
-      .map((h) => structuredClone(h));
-  },
-
   // 6. Activities & Follow-Up Tasks
   async listActivities(
     actorId: string,
-    options?: { clientId?: string; dealId?: string; onlyOpenTasks?: boolean; includeDeleted?: boolean }
+    options?: { clientId?: string; onlyOpenTasks?: boolean; includeDeleted?: boolean }
   ): Promise<Activity[]> {
     if (isSupabaseConfigured && supabase) {
       let query = supabase.from('activities').select('*').order('occurred_at', { ascending: false });
       if (!options?.includeDeleted) query = query.eq('is_deleted', false);
       if (options?.clientId) query = query.eq('client_id', options.clientId);
-      if (options?.dealId) query = query.eq('deal_id', options.dealId);
       if (options?.onlyOpenTasks) query = query.eq('is_task', true).is('completed_at', null);
       const { data, error } = await query;
       if (error) throw error;
@@ -3042,7 +2774,6 @@ export const crmService = {
       .filter((a) => {
         if (!options?.includeDeleted && a.is_deleted) return false;
         if (options?.clientId && a.client_id !== options.clientId) return false;
-        if (options?.dealId && a.deal_id !== options.dealId) return false;
         if (options?.onlyOpenTasks && (!a.is_task || Boolean(a.completed_at))) return false;
         if (orgRole === 'admin') return true;
         if (actorDept === 'sales' && scopedIds) return scopedIds.has(a.user_id);
@@ -3057,7 +2788,6 @@ export const crmService = {
     input: {
       client_id?: string | null;
       lead_id?: string | null;
-      deal_id?: string | null;
       type: ActivityType;
       outcome?: string;
       summary: string;
@@ -3079,7 +2809,6 @@ export const crmService = {
         .insert({
           client_id: input.client_id || null,
           lead_id: input.lead_id || null,
-          deal_id: input.deal_id || null,
           user_id: actorId,
           type: input.type,
           outcome: input.outcome?.trim() || null,
@@ -3124,7 +2853,6 @@ export const crmService = {
       id: uid('act'),
       client_id: client?.id || null,
       lead_id: lead?.id || null,
-      deal_id: input.deal_id || null,
       // Assign the follow-up to the record owner (not the creator) so it shows
       // up in the owner's /follow-ups even when a Team Lead schedules it.
       user_id: targetOwnerId,
@@ -3145,9 +2873,6 @@ export const crmService = {
     if (!act.is_task && client) {
       client.last_contacted_at = nowIso;
       client.updated_at = nowIso;
-    }
-    if (act.is_task && act.due_at && act.deal_id) {
-      syncDealFollowupDate(db, act.deal_id);
     }
     if (act.is_task && act.due_at && act.lead_id) {
       syncLeadFollowupDate(db, act.lead_id);
@@ -3204,7 +2929,6 @@ export const crmService = {
         await this.createActivity(actorId, {
           client_id: updated.client_id,
           lead_id: updated.lead_id,
-          deal_id: updated.deal_id,
           type: 'follow_up',
           summary: params.nextSummary?.trim() || 'Scheduled follow up call',
           is_task: true,
@@ -3237,7 +2961,6 @@ export const crmService = {
       client.updated_at = nowIso;
     }
     if (task.lead_id) syncLeadFollowupDate(db, task.lead_id);
-    if (task.deal_id) syncDealFollowupDate(db, task.deal_id);
 
     appendAudit(db, {
       table_name: 'activities',
@@ -3254,7 +2977,6 @@ export const crmService = {
       await this.createActivity(actorId, {
         client_id: task.client_id,
         lead_id: task.lead_id,
-        deal_id: task.deal_id,
         type: 'follow_up',
         summary: params.nextSummary?.trim() || 'Next scheduled follow up',
         is_task: true,
@@ -3269,7 +2991,6 @@ export const crmService = {
     input: {
       leadId?: string | null;
       clientId?: string | null;
-      dealId?: string | null;
       type: ActivityType;
       summary?: string;
       notes: string;
@@ -3304,7 +3025,6 @@ export const crmService = {
     const created = await this.createActivity(actorId, {
       client_id: client?.id ?? null,
       lead_id: lead?.id ?? null,
-      deal_id: input.dealId ?? null,
       type: input.type,
       summary: label,
       notes: input.notes,
@@ -3413,12 +3133,6 @@ export const crmService = {
         activity.updated_at = client.updated_at;
       }
     }
-    for (const deal of db.deals || []) {
-      if (deal.client_id === client.id && !deal.is_deleted) {
-        deal.owner_id = nextOwner.id;
-        deal.updated_at = client.updated_at;
-      }
-    }
     appendAudit(db, {
       table_name: 'clients',
       record_id: client.id,
@@ -3436,9 +3150,8 @@ export const crmService = {
     actorId: string,
     targetUserId: string,
     dateStr: string = getKathmanduDateString()
-  ): Promise<{ calls: number; meetings: number; followups: number; dealsUpdated: number }> {
+  ): Promise<{ calls: number; meetings: number; followups: number }> {
     const acts = await this.listActivities(actorId);
-    const deals = await this.listDeals(actorId);
 
     const dayActs = acts.filter(
       (a) =>
@@ -3452,20 +3165,17 @@ export const crmService = {
     const followups = dayActs.filter(
       (a) => a.is_task && a.completed_at && getKathmanduDateString(new Date(a.completed_at)) === dateStr
     ).length;
-    const dealsUpdated = deals.filter(
-      (d) => d.owner_id === targetUserId && getKathmanduDateString(new Date(d.updated_at)) === dateStr
-    ).length;
-
-    return { calls, meetings, followups, dealsUpdated };
+    return { calls, meetings, followups };
   },
 
   /**
  * Paginated daily-report history with a strict server-side access boundary.
  *
- * - Regular users (including Team Leads) may only read their own reports.
+ * - Employees may only read their own reports.
+ * - Team Leads may read reports of members of their own department.
  * - Administrators may read any user's reports.
  * - The target user is always resolved from the `userId` argument, never
- *   trusted from the client. A non-admin asking for another user's id gets
+ *   trusted from the client. Asking for someone outside your scope gets
  *   FORBIDDEN rather than a silently scoped result.
  */
 async listDailyProgressReports(
@@ -3491,20 +3201,27 @@ async listDailyProgressReports(
     if (!actor || (actor as Profile).status !== 'active') {
       throw new Error('UNAUTHORIZED: Active CRM session required.');
     }
-    const isAdmin = resolveOrgRole(actor as Profile) === 'admin';
+    const actorOrgRole = resolveOrgRole(actor as Profile);
     const targetUserId = requestedUserId || actorId;
-    if (targetUserId !== actorId && !isAdmin) {
+    if (targetUserId !== actorId && actorOrgRole === 'employee') {
       throw new Error("FORBIDDEN: You can only view your own daily reports.");
     }
 
     if (targetUserId !== actorId) {
       const { data: target, error: targetError } = await supabase
         .from('profiles')
-        .select('id')
+        .select('id, department_code, role')
         .eq('id', targetUserId)
         .maybeSingle();
       if (targetError) throw targetError;
       if (!target) throw new Error('Employee not found.');
+      if (
+        actorOrgRole === 'team_lead' &&
+        normalizeDepartmentCode(target.department_code ?? target.role) !==
+          normalizeDepartmentCode((actor as Profile).department_code ?? (actor as Profile).role)
+      ) {
+        throw new Error('FORBIDDEN: You can only view daily reports of your own team.');
+      }
     }
 
     let scoped = supabase
@@ -3533,16 +3250,20 @@ async listDailyProgressReports(
 
   const db = loadLocalDb();
   const actor = requireActiveActor(db, actorId);
-  const isAdmin = resolveOrgRole(actor) === 'admin';
   const targetUserId = requestedUserId || actorId;
 
-  // Security boundary: only Admins may target another user's reports.
-  if (targetUserId !== actorId && !isAdmin) {
+  // Security boundary: employees see only their own reports; a Team Lead
+  // sees their department's members; an Admin sees anyone.
+  if (targetUserId !== actorId && resolveOrgRole(actor) === 'employee') {
     throw new Error('FORBIDDEN: You can only view your own daily reports.');
   }
 
   const target = db.profiles.find((p) => p.id === targetUserId);
   if (!target) throw new Error('Employee not found.');
+  const scopedIds = getScopedUserIdsForActor(db, actor);
+  if (scopedIds && !scopedIds.has(targetUserId)) {
+    throw new Error('FORBIDDEN: You can only view daily reports of your own team.');
+  }
 
   const filtered = db.dailyLogs
     .filter((log) => log.user_id === targetUserId)
@@ -3593,7 +3314,6 @@ async listDailyProgressReports(
       calls_count: number;
       meetings_count: number;
       followups_completed: number;
-      deals_updated: number;
       summary_note: string;
       blockers?: string;
       priorities?: string;
@@ -3613,7 +3333,6 @@ async listDailyProgressReports(
             calls_count: input.calls_count,
             meetings_count: input.meetings_count,
             followups_completed: input.followups_completed,
-            deals_updated: input.deals_updated,
             summary_note: input.summary_note.trim(),
             blockers: input.blockers?.trim() || null,
             priorities: input.priorities?.trim() || null,
@@ -3638,7 +3357,6 @@ async listDailyProgressReports(
         calls_count: Math.max(0, Number(input.calls_count) || 0),
         meetings_count: Math.max(0, Number(input.meetings_count) || 0),
         followups_completed: Math.max(0, Number(input.followups_completed) || 0),
-        deals_updated: Math.max(0, Number(input.deals_updated) || 0),
         summary_note: input.summary_note.trim(),
         blockers: input.blockers?.trim() || null,
         priorities: input.priorities?.trim() || null,
@@ -3663,7 +3381,6 @@ async listDailyProgressReports(
       calls_count: Math.max(0, Number(input.calls_count) || 0),
       meetings_count: Math.max(0, Number(input.meetings_count) || 0),
       followups_completed: Math.max(0, Number(input.followups_completed) || 0),
-      deals_updated: Math.max(0, Number(input.deals_updated) || 0),
       summary_note: input.summary_note.trim(),
       blockers: input.blockers?.trim() || null,
       priorities: input.priorities?.trim() || null,
@@ -3723,7 +3440,6 @@ async listDailyProgressReports(
       period_month: string;
       revenue_target_npr: number;
       clients_target?: number;
-      deals_won_target: number;
       daily_calls_target: number;
       daily_meetings_target: number;
     }
@@ -4044,7 +3760,7 @@ async listDailyProgressReports(
       clientIds?: string[];
       reason: string;
     }
-  ): Promise<{ clients_moved: number; deals_moved: number; tasks_moved: number }> {
+  ): Promise<{ clients_moved: number; tasks_moved: number }> {
     if (params.fromUserId === params.toUserId) {
       throw new Error('Source and target assignee must be different team members.');
     }
@@ -4057,7 +3773,7 @@ async listDailyProgressReports(
         p_reason: params.reason,
       });
       if (error) throw error;
-      return data as { clients_moved: number; deals_moved: number; tasks_moved: number };
+      return data as { clients_moved: number; tasks_moved: number };
     }
 
     const db = loadLocalDb();
@@ -4099,25 +3815,6 @@ async listDailyProgressReports(
     }
 
     const movedClientSet = new Set(movedClientIds);
-    const movedDealIds: string[] = [];
-    for (const d of db.deals) {
-      const matchesScope = filterSet ? movedClientSet.has(d.client_id) : d.owner_id === params.fromUserId;
-      if (!d.is_deleted && d.stage !== 'won' && d.stage !== 'lost' && matchesScope) {
-        const oldDeal = structuredClone(d);
-        d.owner_id = params.toUserId;
-        d.updated_at = nowIso;
-        movedDealIds.push(d.id);
-        appendAudit(db, {
-          table_name: 'deals',
-          record_id: d.id,
-          action: 'REASSIGN',
-          actor_id: actorId,
-          old_data: oldDeal as unknown as Record<string, unknown>,
-          new_data: d as unknown as Record<string, unknown>,
-        });
-      }
-    }
-
     const movedTaskIds: string[] = [];
     for (const a of db.activities) {
       const matchesScope = filterSet
@@ -4162,11 +3859,9 @@ async listDailyProgressReports(
       to_user_id: params.toUserId,
       transferred_by: actorId,
       clients_count: movedClientIds.length,
-      deals_count: movedDealIds.length,
       tasks_count: movedTaskIds.length,
       affected_record_ids: {
         clients: movedClientIds,
-        deals: movedDealIds,
         tasks: movedTaskIds,
       },
       reason: params.reason.trim() || 'Portfolio transfer',
@@ -4185,7 +3880,6 @@ async listDailyProgressReports(
 
     return {
       clients_moved: movedClientIds.length,
-      deals_moved: movedDealIds.length,
       tasks_moved: movedTaskIds.length,
     };
   },
@@ -4193,7 +3887,7 @@ async listDailyProgressReports(
   async deactivateUserAndRevoke(
     actorId: string,
     params: { userId: string; transferToUserId?: string; reason: string }
-  ): Promise<{ clients_moved: number; deals_moved: number; tasks_moved: number }> {
+  ): Promise<{ clients_moved: number; tasks_moved: number }> {
     if (actorId === params.userId) {
       throw new Error('You cannot deactivate your own active Admin account.');
     }
@@ -4205,9 +3899,8 @@ async listDailyProgressReports(
         p_reason: params.reason,
       });
       if (error) throw error;
-      return (data?.transfer || { clients_moved: 0, deals_moved: 0, tasks_moved: 0 }) as {
+      return (data?.transfer || { clients_moved: 0, tasks_moved: 0 }) as {
         clients_moved: number;
-        deals_moved: number;
         tasks_moved: number;
       };
     }
@@ -4241,7 +3934,7 @@ async listDailyProgressReports(
         reason: params.reason,
       });
     }
-    return { clients_moved: 0, deals_moved: 0, tasks_moved: 0 };
+    return { clients_moved: 0, tasks_moved: 0 };
   },
 
   async reactivateUser(actorId: string, userId: string): Promise<void> {
@@ -4305,7 +3998,7 @@ async listDailyProgressReports(
 
   async restoreSoftDeletedRecord(
     actorId: string,
-    tableName: 'clients' | 'deals' | 'activities',
+    tableName: 'clients' | 'activities',
     recordId: string
   ): Promise<void> {
     if (isSupabaseConfigured && supabase) {
@@ -4331,22 +4024,6 @@ async listDailyProgressReports(
       rec.updated_at = nowIso;
       appendAudit(db, {
         table_name: 'clients',
-        record_id: rec.id,
-        action: 'RESTORE',
-        actor_id: actorId,
-        old_data: oldData as unknown as Record<string, unknown>,
-        new_data: rec as unknown as Record<string, unknown>,
-      });
-    } else if (tableName === 'deals') {
-      const rec = db.deals.find((d) => d.id === recordId);
-      if (!rec) throw new Error('Deal not found in Trash.');
-      const oldData = structuredClone(rec);
-      rec.is_deleted = false;
-      rec.deleted_at = null;
-      rec.deleted_by = null;
-      rec.updated_at = nowIso;
-      appendAudit(db, {
-        table_name: 'deals',
         record_id: rec.id,
         action: 'RESTORE',
         actor_id: actorId,
@@ -4464,7 +4141,7 @@ async listDailyProgressReports(
 
   async listQuotations(
     actorId: string,
-    filters?: { dealId?: string; clientId?: string; status?: QuotationStatus; businessLine?: BusinessLine }
+    filters?: { clientId?: string; status?: QuotationStatus; businessLine?: BusinessLine }
   ): Promise<Quotation[]> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
@@ -4477,17 +4154,13 @@ async listDailyProgressReports(
     if (!isAdmin && !isFinance && !isSales) return [];
 
     let quotes = db.quotations;
-    if (filters?.dealId) quotes = quotes.filter((q) => q.deal_id === filters.dealId);
     if (filters?.clientId) quotes = quotes.filter((q) => q.client_id === filters.clientId);
     if (filters?.status) quotes = quotes.filter((q) => q.status === filters.status);
     if (filters?.businessLine) quotes = quotes.filter((q) => q.business_line === filters.businessLine);
 
     if (isSales && orgRole !== 'team_lead') {
       const myClientIds = new Set(db.clients.filter((c) => c.owner_id === actorId).map((c) => c.id));
-      const myDealIds = new Set(db.deals.filter((d) => d.owner_id === actorId).map((d) => d.id));
-      quotes = quotes.filter(
-        (q) => q.created_by === actorId || myClientIds.has(q.client_id) || (q.deal_id && myDealIds.has(q.deal_id))
-      );
+      quotes = quotes.filter((q) => q.created_by === actorId || myClientIds.has(q.client_id));
     }
 
     return quotes.map((q) => {
@@ -4526,7 +4199,6 @@ async listDailyProgressReports(
   async createQuotation(
     actorId: string,
     payload: {
-      deal_id?: string;
       client_id: string;
       business_line: BusinessLine;
       currency?: CurrencyCode;
@@ -4561,8 +4233,10 @@ async listDailyProgressReports(
     const settings = db.priceSettings;
 
     const client = db.clients.find((c) => c.id === payload.client_id);
-    if (!client) throw new Error('Client record not found.');
-    const deal = payload.deal_id ? db.deals.find((d) => d.id === payload.deal_id) : undefined;
+    const visibleClients = await this.listClients(actorId);
+    if (!client || !visibleClients.some((c) => c.id === client.id)) {
+      throw new Error('Client record not found.');
+    }
 
     const hasAwsLines = payload.items.some((i) => i.is_aws_line);
     const validityDays =
@@ -4598,8 +4272,6 @@ async listDailyProgressReports(
 
     const newQuotation: Quotation = {
       id: quoteId,
-      deal_id: deal?.id || null,
-      deal_title: deal?.title || null,
       client_id: client.id,
       client_name: client.contact_name,
       company_name: client.company_name,
@@ -4702,7 +4374,10 @@ async listDailyProgressReports(
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const quote = db.quotations.find((q) => q.id === quotationId);
-    if (!quote) throw new Error('Quotation not found.');
+    const visibleQuotes = await this.listQuotations(actorId);
+    if (!quote || !visibleQuotes.some((q) => q.id === quotationId)) {
+      throw new Error('Quotation not found.');
+    }
 
     const oldStatus = quote.status;
     quote.status = status;
@@ -4819,34 +4494,9 @@ async listDailyProgressReports(
       created_at: nowIso,
     });
 
-    if (quote.deal_id) {
-      const deal = db.deals.find((d) => d.id === quote.deal_id);
-      if (deal) {
-        const oldStage = deal.stage;
-        deal.stage = 'won';
-        deal.deal_value = quote.total;
-        deal.deal_value_npr = quote.total;
-        deal.currency = quote.currency || 'NPR';
-        deal.closed_at = nowIso;
-        deal.updated_at = nowIso;
-
-        db.stageHistory.push({
-          id: uid('dsh'),
-          deal_id: deal.id,
-          from_stage: oldStage,
-          to_stage: 'won',
-          changed_by: 'Online Customer Acceptance',
-          duration_seconds: 0,
-          changed_at: nowIso,
-          note: `Quotation ${quote.number} accepted online by ${payload.acceptedByName}`,
-        });
-      }
-    }
-
     db.activities.push({
       id: uid('act'),
       client_id: quote.client_id,
-      deal_id: quote.deal_id || null,
       user_id: quote.created_by,
       type: 'follow_up',
       summary: `[Handoff: Ops] Technical Setup & Kickoff: ${quote.company_name || quote.client_name}`,
@@ -4863,7 +4513,6 @@ async listDailyProgressReports(
     db.activities.push({
       id: uid('act'),
       client_id: quote.client_id,
-      deal_id: quote.deal_id || null,
       user_id: quote.created_by,
       type: 'follow_up',
       summary: `[Handoff: Accounts] Tax Invoice Generation: ${quote.number} (${quote.company_name})`,
@@ -4886,7 +4535,6 @@ async listDailyProgressReports(
       new_data: {
         status: 'accepted',
         accepted_by_name: payload.acceptedByName,
-        deal_moved_to_won: quote.deal_id,
       },
     });
 
@@ -4915,7 +4563,6 @@ async listDailyProgressReports(
     db.activities.push({
       id: uid('act'),
       client_id: quote.client_id,
-      deal_id: quote.deal_id || null,
       user_id: quote.created_by,
       type: 'follow_up',
       summary: `Quotation Revision Requested: ${quote.company_name || quote.client_name}`,
@@ -5097,6 +4744,10 @@ async listDailyProgressReports(
     const orgRole = resolveOrgRole(actor);
     const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
     const scopedIds = getScopedUserIdsForActor(db, actor);
+
+    // Leads are Sales data: other departments see none (access matrix). Sales
+    // reps still see colleagues' leads with contacts masked, below.
+    if (orgRole !== 'admin' && actorDept !== 'sales') return [];
 
     let list = (db.leads || []).filter((l) => !l.is_deleted);
 
@@ -5505,7 +5156,7 @@ async listDailyProgressReports(
     }
   ): Promise<Lead> {
     const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
+    const actor = requireSalesOrAdminActor(db, actorId);
 
     if (!input.name || input.name.trim().length < 2) {
       throw new Error('Lead contact name is required.');
@@ -5551,7 +5202,7 @@ async listDailyProgressReports(
       priority: 'medium',
       tags: [],
       board_position: 0,
-      owner_id: (orgRole === 'admin' || orgRole === 'team_lead') && input.owner_id ? input.owner_id : actor.id,
+      owner_id: resolveSalesRecordOwner(db, actor, input.owner_id),
       first_contacted_at: null,
       is_deleted: false,
       created_at: nowIso,
@@ -5593,7 +5244,7 @@ async listDailyProgressReports(
     leads: Lead[];
   }> {
     const db = loadLocalDb();
-    const actor = requireActiveActor(db, actorId);
+    const actor = requireSalesOrAdminActor(db, actorId);
 
     const { rows, columnMapping, skipDuplicates = true } = payload;
     let importedCount = 0;
@@ -5714,46 +5365,38 @@ async listDailyProgressReports(
    * - Validates required fields + duplicate client contacts before any write.
    * - Re-parents all lead activities (open + historical) to the new client.
    */
-  async convertLeadToClientDeal(
+  /**
+   * Onboard a lead as a client. Records the agreed value on the client (it
+   * drives sales earnings) and creates the Support delivery and Finance
+   * billing tasks for it.
+   */
+  async convertLeadToClient(
     actorId: string,
     leadId: string,
-    options?: {
-      dealTitle?: string;
-      dealValueNpr?: number;
-      currency?: CurrencyCode;
-      expectedCloseDate?: string;
-      createDeal?: boolean;
-    }
+    options?: { valueNpr?: number }
   ): Promise<ConvertLeadResult> {
     const inFlight = inFlightConversions.get(leadId);
     if (inFlight) return inFlight;
     if (
-      options?.dealValueNpr !== undefined &&
-      (!Number.isFinite(options.dealValueNpr) || options.dealValueNpr < 0)
+      options?.valueNpr !== undefined &&
+      (!Number.isFinite(options.valueNpr) || options.valueNpr < 0)
     ) {
-      throw new Error('INVALID_DEAL_VALUE: Deal value must be 0 or more.');
+      throw new Error('INVALID_VALUE: The onboarded value must be 0 or more.');
     }
 
     const promise = (async (): Promise<ConvertLeadResult> => {
       await syncFromDevServerDb();
       if (isSupabaseConfigured && supabase) {
+        // NOTE: the database function (migration 022) still creates a deal
+        // row; it needs a migration to match the client-only flow.
         const { data, error } = await supabase.rpc('convert_lead_to_client', {
           p_lead_id: leadId,
-          p_deal_title: options?.dealTitle ?? null,
-          p_deal_value_npr: options?.dealValueNpr ?? 250000,
-          p_currency: options?.currency ?? 'NPR',
-          p_expected_close_date: options?.expectedCloseDate ?? null,
+          p_deal_value_npr: options?.valueNpr ?? 0,
         });
         if (error) throw new Error(error.message);
-        const payload = data as {
-          client: Client;
-          deal: Deal | null;
-          lead: Lead;
-          already_converted: boolean;
-        };
+        const payload = data as { client: Client; lead: Lead; already_converted: boolean };
         return {
           client: payload.client,
-          deal: payload.deal,
           lead: payload.lead,
           alreadyConverted: Boolean(payload.already_converted),
         };
@@ -5776,20 +5419,15 @@ async listDailyProgressReports(
         if (!alreadyClient) {
           throw new Error('LEAD_ALREADY_CONVERTED: Converted client record is missing.');
         }
-        const alreadyDeal = (db.deals || []).find(
-          (d) => d.id === lead.converted_deal_id || d.client_id === alreadyClient.id
-        );
         if (lead.status !== 'converted') {
           lead.status = 'converted';
           lead.converted_client_id = alreadyClient.id;
-          lead.converted_deal_id = alreadyDeal?.id ?? null;
           lead.converted_at = lead.converted_at || new Date().toISOString();
           lead.updated_at = new Date().toISOString();
           saveLocalDb(db);
         }
         return {
           client: structuredClone(alreadyClient),
-          deal: alreadyDeal ? structuredClone(alreadyDeal) : null,
           lead: structuredClone(lead),
           alreadyConverted: true,
         };
@@ -5831,9 +5469,6 @@ async listDailyProgressReports(
       const txLead = (txDb.leads || []).find((l) => l.id === leadId)!;
       const nowIso = new Date().toISOString();
       const ownerId = txLead.owner_id || actor.id;
-      const dClose = new Date();
-      dClose.setDate(dClose.getDate() + 30);
-      const closeDate = options?.expectedCloseDate || getKathmanduDateString(dClose);
       const clientId = uid('cli');
 
       const newClient: Client = {
@@ -5854,6 +5489,7 @@ async listDailyProgressReports(
         notes: `Converted from Lead (${txLead.id}). ${txLead.notes}`.trim(),
         source_lead_id: txLead.id,
         converted_at: nowIso,
+        onboarded_value_npr: options?.valueNpr ?? txLead.expected_value_npr ?? 0,
         last_contacted_at: txLead.first_contacted_at || nowIso,
         is_deleted: false,
         created_by: actor.id,
@@ -5862,59 +5498,18 @@ async listDailyProgressReports(
       };
       txDb.clients.unshift(newClient);
 
-      let newDeal: Deal | null = null;
-      if (options?.createDeal !== false) {
-        const dealVal = options?.dealValueNpr ?? 250000;
-        const currency = options?.currency || 'NPR';
-        const rate = currency === 'USD' ? txDb.settings.default_usd_to_npr : 1.0;
-        const dealTitle =
-          options?.dealTitle?.trim() ||
-          `${txLead.company_name} - ${txLead.interests[0] || 'Initial Requirement'}`;
-        newDeal = {
-          id: uid('deal'),
-          client_id: newClient.id,
-          owner_id: ownerId,
-          title: dealTitle,
-          stage: 'contacted',
-          position: 1000,
-          currency,
-          deal_value: dealVal,
-          exchange_rate_to_npr: rate,
-          deal_value_npr:
-            currency === 'USD' ? Math.round(dealVal * rate * 100) / 100 : dealVal,
-          expected_close_date: closeDate,
-          next_followup_date: getKathmanduDateString(new Date(Date.now() + 86400000)),
-          notes: `Lead Notes: ${txLead.notes}`,
-          is_deleted: false,
-          created_by: actor.id,
-          created_at: nowIso,
-          updated_at: nowIso,
-        };
-        txDb.deals.unshift(newDeal);
-        txDb.stageHistory.unshift({
-          id: uid('hist'),
-          deal_id: newDeal.id,
-          from_stage: null,
-          to_stage: 'contacted',
-          changed_by: actor.id,
-          duration_seconds: 0,
-          note: 'Converted from Lead capture',
-          changed_at: nowIso,
-        });
-      }
+      ensureHandoffTasksForClient(txDb, newClient);
 
       // Move open + historical lead follow-ups to the new client, preserving
       // lead_id for traceability and open tasks for /follow-ups.
       for (const activity of txDb.activities || []) {
         if (activity.lead_id !== txLead.id) continue;
         activity.client_id = newClient.id;
-        activity.deal_id = activity.deal_id ?? newDeal?.id ?? null;
         activity.updated_at = nowIso;
       }
 
       txLead.status = 'converted';
       txLead.converted_client_id = newClient.id;
-      txLead.converted_deal_id = newDeal?.id ?? null;
       txLead.converted_at = nowIso;
       txLead.updated_at = nowIso;
 
@@ -5925,7 +5520,7 @@ async listDailyProgressReports(
         body: `Converted to client ${newClient.company_name || newClient.contact_name}`,
         metadata: {
           client_id: newClient.id,
-          deal_id: newDeal?.id ?? null,
+          onboarded_value_npr: newClient.onboarded_value_npr ?? 0,
         },
       });
 
@@ -5948,14 +5543,12 @@ async listDailyProgressReports(
         new_data: {
           status: 'converted',
           converted_client_id: newClient.id,
-          converted_deal_id: newDeal?.id ?? null,
         },
       });
 
       saveLocalDb(txDb);
       return {
         client: structuredClone(newClient),
-        deal: newDeal ? structuredClone(newDeal) : null,
         lead: structuredClone(txLead),
         alreadyConverted: false,
       };
@@ -6247,6 +5840,9 @@ async listDailyProgressReports(
     }
     const lead = (db.leads || []).find((l) => l.id === leadId && !l.is_deleted);
     if (!lead) throw new Error('Lead not found.');
+    if (!canManageLeadRecord(db, actor, lead)) {
+      throw new Error('FORBIDDEN: You can only delete leads owned by your team.');
+    }
 
     lead.is_deleted = true;
     lead.deleted_at = new Date().toISOString();
@@ -6264,52 +5860,24 @@ async listDailyProgressReports(
   // --- HANDOFF TASKS (OPS/SUPPORT & ACCOUNTS/FINANCE) ---
   async listHandoffTasks(
     actorId: string,
-    options?: { department?: HandoffDepartment; status?: HandoffStatus; dealId?: string }
+    options?: { department?: HandoffDepartment; status?: HandoffStatus; clientId?: string }
   ): Promise<HandoffTask[]> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
-    const orgRole = resolveOrgRole(actor);
-    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
 
-    let list = db.handoffTasks || [];
-    if (orgRole !== 'admin') {
-      if (actorDept === 'support') {
-        list = list.filter(
-          (t) =>
-            t.department === 'ops' &&
-            (orgRole === 'team_lead' ? true : !t.assigned_to || t.assigned_to === actor.id)
-        );
-      } else if (actorDept === 'finance') {
-        list = list.filter(
-          (t) =>
-            t.department === 'accounts' &&
-            (orgRole === 'team_lead' ? true : !t.assigned_to || t.assigned_to === actor.id)
-        );
-      } else if (actorDept === 'sales') {
-        const scopedIds = getScopedUserIdsForActor(db, actor);
-        const dealIds = new Set(
-          db.deals
-            .filter((d) => !d.is_deleted && Boolean(scopedIds?.has(d.owner_id)))
-            .map((d) => d.id)
-        );
-        list = list.filter((t) => dealIds.has(t.deal_id));
-      } else {
-        return [];
-      }
-    }
+    let list = visibleHandoffTasks(db, actor);
 
     if (options?.department) list = list.filter((t) => t.department === options.department);
     if (options?.status) list = list.filter((t) => t.status === options.status);
-    if (options?.dealId) list = list.filter((t) => t.deal_id === options.dealId);
+    if (options?.clientId) list = list.filter((t) => t.client_id === options.clientId);
 
-    return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return structuredClone(list).sort((a, b) => b.created_at.localeCompare(a.created_at));
   },
 
   async getHandoffTaskById(actorId: string, taskId: string): Promise<HandoffTask | null> {
-    const db = loadLocalDb();
-    requireActiveActor(db, actorId);
-    const task = (db.handoffTasks || []).find((t) => t.id === taskId);
-    return task ? structuredClone(task) : null;
+    // Same visibility as the list: a task outside the actor's queue is "not found".
+    const tasks = await this.listHandoffTasks(actorId);
+    return tasks.find((t) => t.id === taskId) ?? null;
   },
 
   async assignHandoffTask(
@@ -6334,10 +5902,28 @@ async listDailyProgressReports(
     const orgRole = resolveOrgRole(actor);
     db.handoffTasks = db.handoffTasks || [];
     const task = db.handoffTasks.find((t) => t.id === taskId);
-    if (!task) throw new Error('Handoff task not found.');
+    // A task outside the actor's queue is reported as missing, not forbidden.
+    if (!task || !visibleHandoffTasks(db, actor).some((t) => t.id === taskId)) {
+      throw new Error('Handoff task not found.');
+    }
+    const owningDept = handoffOwningDepartment(task);
+    const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    const worksThisQueue = orgRole === 'admin' || actorDept === owningDept;
+    if (!worksThisQueue) {
+      throw new Error('FORBIDDEN: Only the team that works this handoff queue can update it.');
+    }
 
-    if ('assigned_to' in patch && orgRole === 'employee') {
-      throw new Error('FORBIDDEN: Only Team Leads or Admin can assign handoff tasks.');
+    if ('assigned_to' in patch) {
+      if (orgRole === 'employee') {
+        throw new Error('FORBIDDEN: Only Team Leads or Admin can assign handoff tasks.');
+      }
+      if (patch.assigned_to) {
+        const assignee = db.profiles.find((p) => p.id === patch.assigned_to);
+        const assigneeDept = normalizeDepartmentCode(assignee?.department_code ?? assignee?.role);
+        if (assignee?.status !== 'active' || assigneeDept !== owningDept) {
+          throw new Error('FORBIDDEN: Assign this task to an active member of the team that works it.');
+        }
+      }
     }
 
     const oldData = structuredClone(task);
@@ -6392,6 +5978,12 @@ async listDailyProgressReports(
   ): Promise<HandoffTask> {
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
+    if (resolveOrgRole(actor) !== 'admin') {
+      const client = db.clients.find((c) => c.id === payload.client_id && !c.is_deleted);
+      if (!client || !getScopedUserIdsForActor(db, actor)?.has(client.owner_id)) {
+        throw new Error('FORBIDDEN: You can only create handoff tasks for clients in your team.');
+      }
+    }
     const nowIso = new Date().toISOString();
 
     const newTask: HandoffTask = {
@@ -6511,7 +6103,7 @@ export const crmStore = {
   async getAdminHandoffTasks(options?: {
     department?: HandoffDepartment;
     status?: HandoffStatus;
-    dealId?: string;
+    clientId?: string;
   }) {
     const db = loadLocalDb();
     requireAdminActor(db, getCurrentActorId());
@@ -6554,22 +6146,6 @@ export const crmStore = {
     return crmService.listProfiles(getCurrentActorId());
   },
 
-  async getAdminDeals() {
-    await syncFromDevServerDb();
-    const db = loadLocalDb();
-    requireAdminActor(db, getCurrentActorId());
-    const list = await crmService.listDeals(getCurrentActorId());
-    return list.map((d) => ({
-      ...d,
-      value: d.deal_value,
-      clientId: d.client_id,
-      ownerId: d.owner_id,
-      businessLine: d.business_line,
-      dealType: d.deal_type,
-      expectedCloseDate: d.expected_close_date,
-      stageEnteredAt: d.created_at,
-    }));
-  },
     async getAdminLeads(options?: { status?: LeadStatus; search?: string; ownerId?: string }) {
     await syncFromDevServerDb();
     const db = loadLocalDb();
@@ -6598,7 +6174,7 @@ export const crmStore = {
       }));
   },
 
-  async getAdminActivities(filters?: { clientId?: string; dealId?: string; leadId?: string }) {
+  async getAdminActivities(filters?: { clientId?: string; leadId?: string }) {
     await syncFromDevServerDb();
     const db = loadLocalDb();
     requireAdminActor(db, getCurrentActorId());
@@ -6612,7 +6188,6 @@ export const crmStore = {
       performedBy: a.user_id,
       clientId: a.client_id,
       leadId: a.lead_id,
-      dealId: a.deal_id,
     }));
   },
 
@@ -6729,106 +6304,13 @@ export const crmStore = {
     };
   },
 
-  async getDeals(filters?: { clientId?: string; ownerId?: string }) {
-    const actorId = getCurrentActorId();
-    const list = await crmService.listDeals(actorId, filters ? { clientId: filters.clientId } : undefined);
-    let filtered = list;
-    if (filters?.ownerId) filtered = filtered.filter((d) => d.owner_id === filters.ownerId);
-    return filtered.map((d) => ({
-      ...d,
-      value: d.deal_value,
-      clientId: d.client_id,
-      ownerId: d.owner_id,
-      expectedCloseDate: d.expected_close_date,
-      stageEnteredAt: d.created_at,
-      lostReason: d.lost_reason,
-    }));
-  },
 
-  async getDealById(dealId: string) {
-    const deals = await this.getDeals();
-    return deals.find((d) => d.id === dealId) || null;
-  },
 
-  async createDeal(payload: {
-    title: string;
-    clientId?: string;
-    client_id?: string;
-    ownerId?: string;
-    owner_id?: string;
-    value?: number;
-    deal_value?: number;
-    currency: CurrencyCode;
-    stage: DealStage;
-    business_line?: 'Digo Solution' | 'Digo Academy' | 'HulakZen';
-    deal_type?: 'one_time' | 'monthly_recurring' | 'per_seat';
-    monthly_value_npr?: number;
-    monthlyValueNpr?: number;
-    next_step?: string;
-    nextStep?: string;
-    next_step_date?: string;
-    nextStepDate?: string;
-    expectedCloseDate?: string;
-    expected_close_date?: string;
-    notes?: string;
-  }) {
-    const actorId = getCurrentActorId();
-    const created = await crmService.createDeal(actorId, {
-      title: payload.title,
-      client_id: payload.clientId || payload.client_id || '',
-      deal_value: payload.value !== undefined ? payload.value : (payload.deal_value || 0),
-      currency: payload.currency,
-      stage: payload.stage,
-      business_line: payload.business_line,
-      deal_type: payload.deal_type,
-      monthly_value_npr: payload.monthly_value_npr || payload.monthlyValueNpr,
-      next_step: payload.next_step || payload.nextStep,
-      next_step_date: payload.next_step_date || payload.nextStepDate,
-      expected_close_date: payload.expectedCloseDate || payload.expected_close_date,
-      notes: payload.notes,
-      owner_id: payload.ownerId || payload.owner_id,
-    });
-    return {
-      ...created,
-      value: created.deal_value,
-      clientId: created.client_id,
-      ownerId: created.owner_id,
-      expectedCloseDate: created.expected_close_date,
-      nextStep: created.next_step,
-      nextStepDate: created.next_step_date,
-      businessLine: created.business_line,
-      dealType: created.deal_type,
-      stageEnteredAt: created.created_at,
-      lostReason: created.lost_reason,
-    };
-  },
 
-  async updateDealStage(dealId: string, stage: DealStage, lostReason?: string) {
-    const actorId = getCurrentActorId();
-    const updated = await crmService.updateDeal(actorId, dealId, { stage, lost_reason: lostReason });
-    return {
-      ...updated,
-      value: updated.deal_value,
-      clientId: updated.client_id,
-      ownerId: updated.owner_id,
-      expectedCloseDate: updated.expected_close_date,
-      stageEnteredAt: updated.created_at,
-      lostReason: updated.lost_reason,
-    };
-  },
 
-  async deleteDeal(dealId: string) {
-    const actorId = getCurrentActorId();
-    await crmService.softDeleteDeal(actorId, dealId);
-  },
 
-  async getDealStageHistory(dealId: string) {
-    const actorId = getCurrentActorId();
-    const list = await crmService.listStageHistory(actorId, dealId);
-    return list.map((h) => ({ ...h, daysInStage: h.days_in_stage, enteredAt: h.entered_at }));
-  },
 
-  async getActivities(filters?: { clientId?: string; dealId?: string; leadId?: string }) {
+  async getActivities(filters?: { clientId?: string; leadId?: string }) {
     const actorId = getCurrentActorId();
     const list = await crmService.listActivities(actorId, filters);
     return list.map((a) => ({
@@ -6840,7 +6322,6 @@ export const crmStore = {
       performedBy: a.user_id,
       clientId: a.client_id,
       leadId: a.lead_id,
-      dealId: a.deal_id,
     }));
   },
 
@@ -6849,8 +6330,6 @@ export const crmStore = {
     client_id?: string;
     leadId?: string;
     lead_id?: string;
-    dealId?: string;
-    deal_id?: string;
     performedBy?: string;
     user_id?: string;
     type: ActivityType;
@@ -6870,7 +6349,6 @@ export const crmStore = {
     const created = await crmService.createActivity(actorId, {
       client_id: payload.clientId || payload.client_id || null,
       lead_id: payload.leadId || payload.lead_id || null,
-      deal_id: payload.dealId || payload.deal_id,
       type: payload.type,
       summary: payload.title || payload.summary || 'Activity',
       outcome: payload.description || payload.outcome,
@@ -6889,7 +6367,6 @@ export const crmStore = {
       performedBy: created.user_id,
       clientId: created.client_id,
       leadId: created.lead_id,
-      dealId: created.deal_id,
     };
   },
 
@@ -6918,7 +6395,6 @@ export const crmStore = {
     act.occurred_at = newDate;
     act.updated_at = new Date().toISOString();
     if (act.lead_id) syncLeadFollowupDate(db, act.lead_id);
-    if (act.deal_id) syncDealFollowupDate(db, act.deal_id);
     saveLocalDb(db);
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('crm-data-updated'));
   },
@@ -6926,7 +6402,6 @@ export const crmStore = {
   async scheduleFollowUp(payload: {
     leadId?: string | null;
     clientId?: string | null;
-    dealId?: string | null;
     type: ActivityType;
     summary?: string;
     notes: string;
@@ -6945,7 +6420,6 @@ export const crmStore = {
       performedBy: created.user_id,
       clientId: created.client_id,
       leadId: created.lead_id,
-      dealId: created.deal_id,
     };
   },
 
@@ -6968,12 +6442,11 @@ export const crmStore = {
     return crmService.listDailyProgressReports(actorId, query);
   },
 
+  /** Another member's report history: Admins (anyone) and Team Leads (own team). */
   async getAdminDailyProgressReports(
     userId: string,
     query: Omit<DailyProgressReportQuery, 'userId'> = {}
   ) {
-    const db = loadLocalDb();
-    requireAdminActor(db, getCurrentActorId());
     return crmService.listDailyProgressReports(getCurrentActorId(), {
       ...query,
       userId,
@@ -6991,7 +6464,6 @@ export const crmStore = {
       logDate: l.log_date,
       callsCount: l.calls_count,
       meetingsCount: l.meetings_count,
-      dealsMovedCount: l.deals_updated,
       highlights: l.summary_note,
       tomorrowPriorities: l.priorities || '',
     }));
@@ -7002,7 +6474,6 @@ export const crmStore = {
     logDate: string;
     callsCount: number;
     meetingsCount: number;
-    dealsMovedCount?: number;
     highlights?: string;
     blockers?: string;
     tomorrowPriorities?: string;
@@ -7013,7 +6484,6 @@ export const crmStore = {
       calls_count: payload.callsCount,
       meetings_count: payload.meetingsCount,
       followups_completed: 0,
-      deals_updated: payload.dealsMovedCount || 0,
       summary_note: payload.highlights || 'Daily summary check-in completed.',
       blockers: payload.blockers,
       priorities: payload.tomorrowPriorities,
@@ -7028,7 +6498,7 @@ export const crmStore = {
       ...t,
       userId: t.user_id,
       targetAmountNpr: t.revenue_target_npr,
-      clientsTarget: t.clients_target ?? (t.deals_won_target || 3) + 2,
+      clientsTarget: t.clients_target ?? 5,
       currency: 'NPR' as CurrencyCode,
     }));
   },
@@ -7050,7 +6520,6 @@ export const crmStore = {
       period_month: periodMonth,
       revenue_target_npr: payload.targetAmountNpr,
       clients_target: clientsTargetVal,
-      deals_won_target: clientsTargetVal,
       daily_calls_target: 15,
       daily_meetings_target: 3,
     });
@@ -7079,15 +6548,12 @@ export const crmStore = {
     const isAdmin = orgRole === 'admin';
     if (!isAdmin && actorDept !== 'sales') return [];
 
-    const [settings, activeClients, activeDeals, activeLeads, monthTargets] = await Promise.all([
-      this.getCrmSettings().catch(() => null),
+    const [activeClients, activeLeads, monthTargets] = await Promise.all([
       this.getClients().catch(() => []),
-      this.getDeals().catch(() => []),
       this.getLeads().catch(() => []),
       this.getSalesTargets(year, month).catch(() => []),
     ]);
 
-    const fx = settings?.default_usd_to_npr || 135.5;
     const leadStatusWeights: Record<LeadStatus, number> = {
       new: 0.2,
       contacted: 0.35,
@@ -7104,28 +6570,19 @@ export const crmStore = {
 
     return scopedProfiles.map((p) => {
       const target = monthTargets.find((t) => t.user_id === p.id);
-      const clientTarget = target?.clients_target ?? target?.deals_won_target ?? 0;
+      const clientTarget = target?.clients_target ?? 0;
       const earningTargetNpr = target?.revenue_target_npr ?? 0;
 
       const userClients = activeClients.filter((c) => c.owner_id === p.id);
-      const userDeals = activeDeals.filter((d) => d.owner_id === p.id);
       const userOpenLeads = activeLeads.filter(
         (l) => l.owner_id === p.id && l.status !== 'converted' && l.status !== 'disqualified'
       );
 
-      let confirmedEarningNpr = 0;
-      let openClientDealsSimulatedNpr = 0;
-
-      for (const d of userDeals) {
-        const rawVal = d.deal_value ?? d.value ?? 0;
-        const valNpr = d.deal_value_npr || (d.currency === 'USD' ? rawVal * fx : rawVal);
-        if (d.stage === 'won') {
-          confirmedEarningNpr += Math.round(valNpr);
-        } else if (d.stage !== 'lost') {
-          const weight = STAGE_MAP[d.stage]?.weight ?? 0.3;
-          openClientDealsSimulatedNpr += Math.round(valNpr * weight);
-        }
-      }
+      // Confirmed earnings = the agreed value of every client this rep onboarded.
+      const confirmedEarningNpr = userClients.reduce(
+        (sum, c) => sum + Math.round(Number(c.onboarded_value_npr) || 0),
+        0
+      );
 
       let leadsSimulatedNpr = 0;
       for (const l of userOpenLeads) {
@@ -7134,8 +6591,7 @@ export const crmStore = {
         leadsSimulatedNpr += Math.round(baseVal * weight);
       }
 
-      const totalSimulatedEarningNpr =
-        confirmedEarningNpr + openClientDealsSimulatedNpr + leadsSimulatedNpr;
+      const totalSimulatedEarningNpr = confirmedEarningNpr + leadsSimulatedNpr;
 
       return {
         userId: p.id,
@@ -7148,7 +6604,6 @@ export const crmStore = {
         onboardedClientsCount: userClients.length,
         activeLeadsCount: userOpenLeads.length,
         confirmedEarningNpr,
-        openClientDealsSimulatedNpr,
         leadsSimulatedNpr,
         totalSimulatedEarningNpr,
       };
@@ -7205,15 +6660,9 @@ export const crmStore = {
     const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
     if (orgRole !== 'admin' && actorDept !== 'sales') return [];
 
-    const [settings, activeDeals, activeClients] = await Promise.all([
-      this.getCrmSettings().catch(() => null),
-      this.getDeals().catch(() => []),
-      this.getClients().catch(() => []),
-    ]);
+    const activeClients = await this.getClients().catch(() => [] as Client[]);
+    if (activeClients.length === 0) return [];
 
-    if (activeDeals.length === 0 && activeClients.length === 0) return [];
-
-    const fx = settings?.default_usd_to_npr || 135.5;
     const todayStr = getKathmanduDateString();
     const [curY, curM] = todayStr.split('-').map(Number);
 
@@ -7232,29 +6681,22 @@ export const crmStore = {
       const monthKey = `${y}-${String(m).padStart(2, '0')}`;
       const bs = toBikramSambat(refDate);
 
-      let confirmedNpr = 0;
-      let openWeightedNpr = 0;
-      for (const d of activeDeals) {
-        const dealDate = (d.updated_at || d.created_at || '').slice(0, 7);
-        if (dealDate !== monthKey) continue;
-        const rawVal = d.deal_value ?? d.value ?? 0;
-        const valNpr = d.deal_value_npr || (d.currency === 'USD' ? rawVal * fx : rawVal);
-        if (d.stage === 'won') confirmedNpr += Math.round(valNpr);
-        else if (d.stage !== 'lost') {
-          const weight = STAGE_MAP[d.stage]?.weight ?? 0.3;
-          openWeightedNpr += Math.round(valNpr * weight);
-        }
-      }
-
-      const clientsOnboarded = activeClients.filter(
-        (c) => (c.created_at || c.updated_at || '').slice(0, 7) === monthKey
-      ).length;
+      // A client counts in the month it was onboarded (converted, or created
+      // directly), with its agreed value as that month's confirmed revenue.
+      const monthClients = activeClients.filter(
+        (c) => (c.converted_at || c.created_at || '').slice(0, 7) === monthKey
+      );
+      const confirmedNpr = monthClients.reduce(
+        (sum, c) => sum + Math.round(Number(c.onboarded_value_npr) || 0),
+        0
+      );
+      const clientsOnboarded = monthClients.length;
 
       buckets.push({
         monthKey,
         monthLabel: `${bs.monthNameEn} ${bs.year}`,
         confirmedNpr,
-        simulatedNpr: confirmedNpr + openWeightedNpr,
+        simulatedNpr: confirmedNpr,
         clientsOnboarded,
       });
     }
@@ -7306,15 +6748,12 @@ export const crmStore = {
     const isAdmin = orgRole === 'admin';
     if (!isAdmin && actorDept !== 'sales') return [];
 
-    const [settings, clientsList, dealsList, activitiesList, leadsList] = await Promise.all([
-      this.getCrmSettings().catch(() => null),
+    const [clientsList, activitiesList, leadsList] = await Promise.all([
       this.getClients().catch(() => []),
-      this.getDeals().catch(() => []),
       this.getActivities().catch(() => []),
       this.getLeads().catch(() => []),
     ]);
 
-    const fx = settings?.default_usd_to_npr || 135.5;
     const profileMap = new Map(profilesList.map((p) => [p.id, p]));
     const clientMap = new Map(clientsList.map((c) => [c.id, c]));
     const events: CalendarScheduleEvent[] = [];
@@ -7341,34 +6780,6 @@ export const crmStore = {
         leadText: act.calendar_lead_text || undefined,
         otherStatusLabel: act.calendar_other_status || undefined,
         description: act.calendar_description || act.outcome || act.summary,
-      });
-    }
-
-    for (const deal of dealsList) {
-      if (deal.is_deleted || deal.stage === 'lost') continue;
-      const rawDate = deal.next_step_date || deal.next_followup_date || deal.expected_close_date;
-      if (!rawDate) continue;
-      const client = clientMap.get(deal.client_id);
-      const owner = profileMap.get(deal.created_by || deal.owner_id);
-      const valNpr =
-        deal.deal_value_npr || (deal.currency === 'USD' ? (deal.deal_value || 0) * fx : deal.deal_value || 0);
-      const status: CalendarEventStatus =
-        deal.calendar_status || (deal.stage === 'won' ? 'done' : 'scheduled');
-      events.push({
-        id: `deal:${deal.id}`,
-        sourceType: 'deal',
-        recordId: deal.id,
-        leadId: null,
-        date: rawDate.slice(0, 10),
-        title: deal.next_step ? `${deal.title} â€” ${deal.next_step}` : deal.title,
-        clientOrCompany: client?.company_name || client?.contact_name || 'Client Deal',
-        ownerId: deal.owner_id,
-        ownerName: owner?.full_name || 'Sales Team',
-        status,
-        leadText: deal.calendar_lead_text || undefined,
-        otherStatusLabel: deal.calendar_other_status || undefined,
-        description: deal.calendar_description || deal.notes || 'Client deal milestone',
-        dealValueNpr: Math.round(valNpr),
       });
     }
 
@@ -7522,20 +6933,6 @@ export const crmStore = {
         act.occurred_at = `${payload.postponedDate}T10:00:00.000Z`;
       }
       act.updated_at = nowIso;
-    } else if (kind === 'deal') {
-      const deal = (db.deals || []).find((d) => d.id === recordId && !d.is_deleted);
-      if (!deal) throw new Error('Scheduled client deal not found.');
-      deal.calendar_status = payload.status;
-      deal.calendar_description = desc;
-      deal.calendar_lead_text = payload.status === 'lead' ? payload.leadText?.trim() || '' : null;
-      deal.calendar_other_status =
-        payload.status === 'other' ? payload.otherStatusLabel?.trim() || 'Other' : null;
-      if (payload.status === 'postponed' && payload.postponedDate) {
-        deal.next_step_date = payload.postponedDate;
-        deal.next_followup_date = payload.postponedDate;
-      }
-      deal.notes = `${deal.notes ? `${deal.notes}\n` : ''}[Calendar Update]: ${desc}`;
-      deal.updated_at = nowIso;
     } else if (kind === 'lead') {
       const lead = (db.leads || []).find((l) => l.id === recordId && !l.is_deleted);
       if (!lead) throw new Error('Scheduled lead follow-up not found.');
@@ -7598,7 +6995,6 @@ export const crmStore = {
     }
     return {
       transferredClients: res.clients_moved,
-      transferredDeals: res.deals_moved,
       transferredTasks: res.tasks_moved,
     };
   },
@@ -7693,11 +7089,10 @@ export const crmStore = {
   async getDeletedRecords() {
     if (isSupabaseConfigured && supabase) {
       if (authenticatedActorProfile?.role !== 'admin') {
-        return { clients: [], deals: [], activities: [], leads: [] };
+        return { clients: [], activities: [], leads: [] };
       }
-      const [clientsRes, dealsRes, actsRes, leadsRes] = await Promise.all([
+      const [clientsRes, actsRes, leadsRes] = await Promise.all([
         supabase.from('clients').select('*').eq('is_deleted', true),
-        supabase.from('deals').select('*').eq('is_deleted', true),
         supabase.from('activities').select('*').eq('is_deleted', true),
         supabase.from('leads').select('*').eq('is_deleted', true),
       ]);
@@ -7707,12 +7102,6 @@ export const crmStore = {
           name: c.contact_name,
           company: c.company_name,
           ownerId: c.owner_id,
-        })),
-        deals: ((dealsRes.data || []) as Deal[]).map((d) => ({
-          ...d,
-          value: d.deal_value,
-          clientId: d.client_id,
-          ownerId: d.owner_id,
         })),
         activities: ((actsRes.data || []) as Activity[]).map((a) => ({
           ...a,
@@ -7726,21 +7115,18 @@ export const crmStore = {
     const actorId = getCurrentActorId();
     const actor = db.profiles.find((p) => p.id === actorId);
     if (!actor || resolveOrgRole(actor) !== 'admin') {
-      return { clients: [], deals: [], activities: [], leads: [] };
+      return { clients: [], activities: [], leads: [] };
     }
     return {
       clients: db.clients
         .filter((c) => c.is_deleted)
         .map((c) => ({ ...c, name: c.contact_name, company: c.company_name, ownerId: c.owner_id })),
-      deals: db.deals
-        .filter((d) => d.is_deleted)
-        .map((d) => ({ ...d, value: d.deal_value, clientId: d.client_id, ownerId: d.owner_id })),
       activities: db.activities.filter((a) => a.is_deleted).map((a) => ({ ...a, title: a.summary })),
       leads: (db.leads || []).filter((l) => l.is_deleted),
     };
   },
 
-  async restoreSoftDeletedRecord(tableName: 'clients' | 'deals' | 'activities', id: string) {
+  async restoreSoftDeletedRecord(tableName: 'clients' | 'activities', id: string) {
     const actorId = getCurrentActorId();
     await crmService.restoreSoftDeletedRecord(actorId, tableName, id);
   },
@@ -7774,7 +7160,6 @@ export const crmStore = {
   },
 
   async getQuotations(filters?: {
-    dealId?: string;
     clientId?: string;
     status?: QuotationStatus;
     businessLine?: BusinessLine;
@@ -7784,7 +7169,6 @@ export const crmStore = {
   },
 
   async listQuotations(filters?: {
-    dealId?: string;
     clientId?: string;
     status?: QuotationStatus;
     businessLine?: BusinessLine;
@@ -7866,10 +7250,10 @@ export const crmStore = {
 
   async convertLead(
     leadId: string,
-    options?: Parameters<typeof crmService.convertLeadToClientDeal>[2]
+    options?: Parameters<typeof crmService.convertLeadToClient>[2]
   ) {
     const actorId = getCurrentActorId();
-    const result = await crmService.convertLeadToClientDeal(actorId, leadId, options);
+    const result = await crmService.convertLeadToClient(actorId, leadId, options);
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('crm-data-updated'));
     return result;
   },
@@ -7956,7 +7340,7 @@ export const crmStore = {
   async getHandoffTasks(options?: {
     department?: HandoffDepartment;
     status?: HandoffStatus;
-    dealId?: string;
+    clientId?: string;
   }) {
     const actorId = getCurrentActorId();
     return crmService.listHandoffTasks(actorId, options);
@@ -8011,7 +7395,7 @@ export const crmStore = {
       cmsService.listProductQueries(actor).catch(() => []),
     ]);
 
-    const deals = db.deals.filter((d) => !d.is_deleted);
+    const activeClients = db.clients.filter((c) => !c.is_deleted);
     const leads = db.leads.filter((l) => !l.is_deleted);
     const handoffs = db.handoffTasks || [];
     const curMonthPrefix = getKathmanduDateString().slice(0, 7);
@@ -8032,9 +7416,10 @@ export const crmStore = {
         activeProfiles.find((p) => resolveOrgRole(p) === 'team_lead') ?? null;
 
       if (dept.code === 'sales') {
-        const wonValue = deals
-          .filter((d) => d.stage === 'won')
-          .reduce((sum, d) => sum + (d.deal_value_npr || d.deal_value || 0), 0);
+        const wonValue = activeClients.reduce(
+          (sum, c) => sum + (Number(c.onboarded_value_npr) || 0),
+          0
+        );
         const totalTarget = monthTargets.reduce((sum, t) => sum + (t.revenue_target_npr || 0), 0);
         const pct =
           totalTarget > 0
@@ -8057,8 +7442,8 @@ export const crmStore = {
           activeCount: activeProfiles.length,
           totalCount: deptProfiles.length,
           headlineMetricLabel: 'Partners & Pipeline',
-          headlineMetricValue: `${partnerProfiles.length} partners Â· ${deals.length} deals`,
-          secondaryMetricText: `${leads.length} leads Â· NPR ${wonValue.toLocaleString()} won`,
+          headlineMetricValue: `${partnerProfiles.length} partners · ${activeClients.length} clients`,
+          secondaryMetricText: `${leads.length} leads · NPR ${wonValue.toLocaleString()} onboarded`,
           progressPct: pct,
         };
       }
@@ -8075,7 +7460,7 @@ export const crmStore = {
           totalCount: deptProfiles.length,
           headlineMetricLabel: 'Published Blogs',
           headlineMetricValue: `${published}/${blogs.length} blogs`,
-          secondaryMetricText: `${careers.filter((c) => c.is_active).length} active roles Â· ${partnerLogos.length} partner logos`,
+          secondaryMetricText: `${careers.filter((c) => c.is_active).length} active roles · ${partnerLogos.length} partner logos`,
           progressPct: pct,
         };
       }
@@ -8093,7 +7478,7 @@ export const crmStore = {
           totalCount: deptProfiles.length,
           headlineMetricLabel: 'Applications Screened',
           headlineMetricValue: `${reviewed}/${apps.length} reviewed`,
-          secondaryMetricText: `${careers.filter((c) => c.is_active).length} open roles Â· ${pendingEmail} email reqs`,
+          secondaryMetricText: `${careers.filter((c) => c.is_active).length} open roles · ${pendingEmail} email reqs`,
           progressPct: pct,
         };
       }
@@ -8131,7 +7516,7 @@ export const crmStore = {
         totalCount: deptProfiles.length,
         headlineMetricLabel: 'Tickets Resolved',
         headlineMetricValue: `${resolvedTickets}/${tickets.length} resolved`,
-        secondaryMetricText: `${escalated} escalated Â· ${inquiries.length} inq Â· ${consultations.length} cons Â· ${productQueries.length} queries`,
+        secondaryMetricText: `${escalated} escalated · ${inquiries.length} inq · ${consultations.length} cons · ${productQueries.length} queries`,
         progressPct: pct,
       };
     });
@@ -8208,7 +7593,7 @@ export const crmStore = {
       dept: departmentDisplayName(deptCode),
       deptCode,
       type: input.type?.trim() || 'Annual Leave',
-      dates: input.startDate === input.endDate ? input.startDate : `${input.startDate} â€“ ${input.endDate}`,
+      dates: input.startDate === input.endDate ? input.startDate : `${input.startDate} – ${input.endDate}`,
       startDate: input.startDate,
       endDate: input.endDate,
       days,

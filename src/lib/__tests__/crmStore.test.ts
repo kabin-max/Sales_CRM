@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { crmStore, crmService } from '../crmStore';
 import { TEST_USERS, seedCrmTestState } from './testFixtures';
 import { normalizePhone, normalizeEmail } from '../formatters';
-import { DealStage, CurrencyCode, ActivityType } from '../../types/crm';
+import { CurrencyCode, ActivityType } from '../../types/crm';
 import {
   toBikramSambat,
   isNepalWorkingDay,
@@ -42,34 +42,8 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
     });
   });
 
-  describe('Deal Pipeline Stage History', () => {
-    it('records stage duration when deal advances', async () => {
-      const deals = await crmStore.getDeals();
-      const firstDeal = deals[0];
-      expect(firstDeal).toBeDefined();
-
-      await crmStore.updateDealStage(firstDeal.id, DealStage.NEGOTIATION);
-
-      const updated = await crmStore.getDealById(firstDeal.id);
-      expect(updated?.stage).toBe(DealStage.NEGOTIATION);
-
-      const history = await crmStore.getDealStageHistory(firstDeal.id);
-      expect(history.length).toBeGreaterThan(0);
-    });
-
-    it('requires lostReason when marking a deal as lost', async () => {
-      const deals = await crmStore.getDeals();
-      const deal = deals[0];
-
-      await crmStore.updateDealStage(deal.id, DealStage.LOST, 'Budget cut');
-      const updated = await crmStore.getDealById(deal.id);
-      expect(updated?.stage).toBe(DealStage.LOST);
-      expect(updated?.lostReason).toBe('Budget cut');
-    });
-  });
-
   describe('Atomic Portfolio Transfer', () => {
-    it('reassigns all clients and deals from departing user to destination user in a single transaction', async () => {
+    it('reassigns all clients and open tasks from departing user to destination user in a single transaction', async () => {
       const profiles = await crmStore.getProfiles();
       const adminUser = profiles.find((p) => p.role === 'admin')!;
       const sourceUser = profiles.find((p) => p.email === 'bikash.thapa@digosolution.com')!;
@@ -251,16 +225,13 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(q1.public_link_token).toBeDefined();
     });
 
-    it('executes public quote acceptance: marks deal Won and creates Ops & Accounts handoff tasks', async () => {
+    it('executes public quote acceptance and creates Ops & Accounts follow-ups for the client', async () => {
       const clients = await crmStore.getClients();
-      const deals = await crmStore.getDeals();
-      const targetDeal = deals.find((d) => d.stage !== 'won')!;
-      expect(targetDeal).toBeDefined();
+      const targetClient = clients[0];
+      expect(targetClient).toBeDefined();
 
-      // Create a quotation linked to the deal
       const quotation = await crmStore.createQuotation({
-        client_id: targetDeal.client_id,
-        deal_id: targetDeal.id,
+        client_id: targetClient.id,
         business_line: 'digo_solution',
         auto_send: true,
         items: [
@@ -280,12 +251,10 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(quotation.status).toBe('sent');
       const token = quotation.public_link_token;
 
-      // Customer accesses quote through public token portal
       const publicData = await crmStore.getQuotationByToken(token);
       expect(publicData).not.toBeNull();
       expect(publicData?.quotation.id).toBe(quotation.id);
 
-      // Customer accepts online
       const acceptResult = await crmStore.acceptQuotationByToken(token, {
         acceptedByName: 'Sanjay Thapa',
         signatoryTitle: 'VP of Technology',
@@ -295,13 +264,7 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(acceptResult.quotation.status).toBe('accepted');
       expect(acceptResult.quotation.accepted_by_name).toBe('Sanjay Thapa');
 
-      // Verify linked deal automatically transitioned to Won
-      const updatedDeal = await crmStore.getDealById(targetDeal.id);
-      expect(updatedDeal?.stage).toBe('won');
-      expect(updatedDeal?.value).toBe(quotation.total);
-
-      // Verify Ops and Accounts handoff tasks were created
-      const activities = await crmStore.getActivities({ dealId: targetDeal.id });
+      const activities = await crmStore.getActivities({ clientId: targetClient.id });
       const opsTask = activities.find((a) => a.title?.includes('[Handoff: Ops]'));
       const accountsTask = activities.find((a) => a.title?.includes('[Handoff: Accounts]'));
 
@@ -407,38 +370,31 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(importResult.duplicateDetails[0].reason).toContain('Duplicate');
     });
 
-    it('performs 1-click lead conversion into Client and Pipeline Deal', async () => {
+    it('performs 1-click lead conversion into a Client carrying the agreed value', async () => {
       const leads = await crmStore.getLeads({ status: 'new' });
       const targetLead = leads[0];
       expect(targetLead).toBeDefined();
 
-      const conversion = await crmStore.convertLead(targetLead.id, {
-        dealTitle: `${targetLead.company_name} - AWS Cloud Resale`,
-        dealValueNpr: 450000,
-      });
+      const conversion = await crmStore.convertLead(targetLead.id, { valueNpr: 450000 });
 
       expect(conversion.client.contact_name).toBe(targetLead.name);
       expect(conversion.client.company_name).toBe(targetLead.company_name);
-      expect(conversion.deal?.title).toBe(`${targetLead.company_name} - AWS Cloud Resale`);
-      expect(conversion.deal?.deal_value_npr).toBe(450000);
-      expect(conversion.deal?.stage).toBe('contacted');
+      expect(conversion.client.onboarded_value_npr).toBe(450000);
       expect(conversion.lead.status).toBe('converted');
       expect(conversion.lead.converted_client_id).toBe(conversion.client.id);
-      expect(conversion.lead.converted_deal_id).toBe(conversion.deal?.id);
     });
   });
 
-  describe('4-Role Experience & Ops/Accounts Won Deal Handoff', () => {
-    it('automatically generates Ops and Accounts handoff tasks when deal moves to Won', async () => {
-      const deals = await crmStore.getDeals();
-      const openDeal = deals.find((d) => d.stage !== 'won' && d.stage !== 'lost') || deals[0];
-      expect(openDeal).toBeDefined();
+  describe('4-Role Experience & Ops/Accounts Onboarding Handoff', () => {
+    it('automatically generates Ops and Accounts handoff tasks when a lead is converted', async () => {
+      const leads = await crmStore.getLeads({ status: 'new' });
+      const targetLead = leads[0];
+      expect(targetLead).toBeDefined();
 
-      // Transition to Won
-      await crmStore.updateDealStage(openDeal.id, DealStage.WON);
+      const { client } = await crmStore.convertLead(targetLead.id, { valueNpr: 300000 });
 
-      // Verify Handoff Tasks created for this deal
-      const handoffTasks = await crmStore.getHandoffTasks({ dealId: openDeal.id });
+      // Verify Handoff Tasks created for this client
+      const handoffTasks = await crmStore.getHandoffTasks({ clientId: client.id });
       const opsTask = handoffTasks.find((t) => t.department === 'ops');
       const accountsTask = handoffTasks.find((t) => t.department === 'accounts');
 
@@ -446,8 +402,14 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(opsTask?.status).toBe('pending');
       expect(accountsTask).toBeDefined();
       expect(accountsTask?.department).toBe('accounts');
-      expect(accountsTask?.invoice_amount_npr).toBeGreaterThan(0);
-      expect(accountsTask?.tds_amount_npr).toBeGreaterThan(0);
+      expect(accountsTask?.value_npr).toBe(300000);
+      expect(accountsTask?.invoice_amount_npr).toBe(339000);
+      expect(accountsTask?.tds_amount_npr).toBe(4500);
+
+      // Converting again is a no-op and must not duplicate the tasks.
+      await crmStore.convertLead(targetLead.id, { valueNpr: 300000 });
+      const again = await crmStore.getHandoffTasks({ clientId: client.id });
+      expect(again).toHaveLength(handoffTasks.length);
     });
 
     it('allows Ops and Accounts to update technical and financial fulfillment fields', async () => {
@@ -479,55 +441,6 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(updatedAccounts.invoice_number).toBe('DS-INV-2083-099');
       expect(updatedAccounts.payment_status).toBe('paid');
       expect(updatedAccounts.status).toBe('completed');
-    });
-  });
-
-  describe('6-Stage Pipeline & Mandatory Next Step Invariants', () => {
-    it('supports transitioning deals through Discovery and Quoted stages', async () => {
-      const deals = await crmStore.getDeals();
-      const openDeal = deals.find((d) => d.stage === 'contacted') || deals[0];
-
-      // Move from Contacted to Discovery
-      await crmStore.updateDealStage(openDeal.id, DealStage.DISCOVERY);
-      let updated = await crmStore.getDealById(openDeal.id);
-      expect(updated?.stage).toBe(DealStage.DISCOVERY);
-
-      // Move from Discovery to Quoted
-      await crmStore.updateDealStage(openDeal.id, DealStage.QUOTED);
-      updated = await crmStore.getDealById(openDeal.id);
-      expect(updated?.stage).toBe(DealStage.QUOTED);
-
-      // Verify stage history records both transitions
-      const history = await crmStore.getDealStageHistory(openDeal.id);
-      const stages = history.map((h) => h.to_stage || h.stage);
-      expect(stages).toContain(DealStage.DISCOVERY);
-      expect(stages).toContain(DealStage.QUOTED);
-    });
-
-    it('creates deal with business line, deal type, and mandatory next step action and date', async () => {
-      const clients = await crmStore.getClients();
-      const client = clients[0];
-
-      const newDeal = await crmStore.createDeal({
-        client_id: client.id,
-        title: 'Enterprise AWS Cloud Resale & Managed Services',
-        stage: 'discovery',
-        currency: 'NPR',
-        deal_value: 750000,
-        business_line: 'Digo Solution',
-        deal_type: 'monthly_recurring',
-        monthly_value_npr: 62500,
-        next_step: 'Conduct AWS Well-Architected Review deep dive',
-        next_step_date: '2026-12-05',
-        notes: 'High-margin resale with 15% reserved compute savings.',
-        owner_id: client.owner_id,
-      });
-
-      expect(newDeal.stage).toBe('discovery');
-      expect(newDeal.business_line).toBe('Digo Solution');
-      expect(newDeal.deal_type).toBe('monthly_recurring');
-      expect(newDeal.next_step).toBe('Conduct AWS Well-Architected Review deep dive');
-      expect(newDeal.next_step_date).toBe('2026-12-05');
     });
   });
 
@@ -627,9 +540,7 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(sitaPerf?.earningTargetNpr).toBe(1500000);
       expect(sitaPerf?.onboardedClientsCount).toBeGreaterThan(0);
       expect(sitaPerf?.totalSimulatedEarningNpr).toBe(
-        (sitaPerf?.confirmedEarningNpr || 0) +
-          (sitaPerf?.openClientDealsSimulatedNpr || 0) +
-          (sitaPerf?.leadsSimulatedNpr || 0)
+        (sitaPerf?.confirmedEarningNpr || 0) + (sitaPerf?.leadsSimulatedNpr || 0)
       );
       expect(sitaPerf?.totalSimulatedEarningNpr).toBeGreaterThan(0);
     });
@@ -642,14 +553,14 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
       expect(bs.topBarDateEn).toBe('2083 Mangsir 13 BS, Sunday');
     });
 
-    it('aggregates scheduled tasks, client deals, and follow-ups and enforces required description on edit', async () => {
+    it('aggregates scheduled tasks, lead follow-ups, and follow-ups and enforces required description on edit', async () => {
       const history = await crmStore.getMonthlySalesHistory();
       expect(history.length).toBeGreaterThanOrEqual(5);
       expect(history[history.length - 1].growthPct).toBeGreaterThan(0);
 
       const events = await crmStore.getCalendarEvents();
       expect(events.length).toBeGreaterThan(0);
-      expect(events.some((e) => e.sourceType === 'deal')).toBe(true);
+      expect(events.some((e) => (e.sourceType as string) === 'deal')).toBe(false);
       expect(events.some((e) => e.sourceType === 'followup' || e.sourceType === 'task')).toBe(true);
 
       const targetEvent = events[0];

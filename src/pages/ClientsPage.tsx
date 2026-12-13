@@ -15,11 +15,14 @@ import {
   PERMISSIONS,
   canViewDepartmentRecords,
   hasPermission,
+  resolveDepartmentCode,
   resolvePermissions,
 } from '../lib/rbac';
-import { Client, Deal, Profile, LEAD_SOURCE_LABELS, UserRole } from '../types/crm';
+import { Client, Profile, LEAD_SOURCE_LABELS, UserRole } from '../types/crm';
+import { formatNpr } from '../lib/formatters';
 import { CreateClientModal } from '../components/clients/CreateClientModal';
 import { ClientDrawer } from '../components/clients/ClientDrawer';
+import { logLoadError } from '../lib/logLoadError';
 
 export const ClientsPage: React.FC = () => {
   const { user, profile } = useAuth();
@@ -27,7 +30,6 @@ export const ClientsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [clients, setClients] = useState<Client[]>([]);
-  const [deals, setDeals] = useState<Deal[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -45,6 +47,8 @@ export const ClientsPage: React.FC = () => {
 
   const isAdmin = profile?.role === UserRole.ADMIN;
   const canManageDepartment = canViewDepartmentRecords(profile, 'sales');
+  // Finance can view clients for invoicing but only Sales (or Admin) creates them.
+  const canCreateClient = isAdmin || resolveDepartmentCode(profile) === 'sales';
   const canViewSalesDashboard =
     isAdmin || hasPermission(resolvePermissions(profile), PERMISSIONS.LEAD_MANAGE, 'any');
 
@@ -52,13 +56,11 @@ export const ClientsPage: React.FC = () => {
     try {
       setLoading(true);
       setLoadError(null);
-      const [allClients, allDeals, allProfiles] = await Promise.all([
+      const [allClients, allProfiles] = await Promise.all([
         crmStore.getClients(),
-        crmStore.getDeals(),
         crmStore.getProfiles(),
       ]);
       setClients(allClients);
-      setDeals(allDeals);
       setProfiles(allProfiles);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load clients';
@@ -112,16 +114,17 @@ export const ClientsPage: React.FC = () => {
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
 
-  const dealCountByClient = useMemo(() => {
-    const map = new Map<string, number>();
-    deals.forEach((d) => {
-      const cId = d.clientId ?? d.client_id;
-      if (cId) {
-        map.set(cId, (map.get(cId) || 0) + 1);
-      }
-    });
-    return map;
-  }, [deals]);
+  // Colleagues' clients have their details hidden from a Sales rep; their
+  // values stay hidden too, so the total covers only what the viewer can see.
+  const isClientHidden = (client: Client) => {
+    const ownerId = client.ownerId ?? client.owner_id;
+    return Boolean(
+      client.is_contact_hidden || (!canManageDepartment && ownerId && ownerId !== user?.id)
+    );
+  };
+  const onboardedValueNpr = clients
+    .filter((c) => !isClientHidden(c))
+    .reduce((sum, c) => sum + (Number(c.onboarded_value_npr) || 0), 0);
 
   const myClientsCount = useMemo(
     () => clients.filter((c) => (c.ownerId ?? c.owner_id) === user?.id).length,
@@ -220,9 +223,9 @@ export const ClientsPage: React.FC = () => {
 
         {canViewSalesDashboard ? (
           <Link to="/dashboard" className="crm-kpi-card group">
-            <span className="crm-kpi-label">Linked Deals</span>
+            <span className="crm-kpi-label">Onboarded Value</span>
             <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
-              <span className="crm-kpi-value">{deals.length}</span>
+              <span className="crm-kpi-value">{formatNpr(onboardedValueNpr)}</span>
               <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600">
                 Dashboard <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
               </span>
@@ -230,10 +233,10 @@ export const ClientsPage: React.FC = () => {
           </Link>
         ) : (
           <div className="crm-kpi-card">
-            <span className="crm-kpi-label">Linked Deals</span>
+            <span className="crm-kpi-label">Onboarded Value</span>
             <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
-              <span className="crm-kpi-value">{deals.length}</span>
-              <span className="text-xs text-slate-500">Active pipeline</span>
+              <span className="crm-kpi-value">{formatNpr(onboardedValueNpr)}</span>
+              <span className="text-xs text-slate-500">Your clients</span>
             </div>
           </div>
         )}
@@ -353,14 +356,16 @@ export const ClientsPage: React.FC = () => {
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setIsCreateClientOpen(true)}
-              className="crm-btn-primary"
-            >
-              <Plus aria-hidden="true" weight="bold" size={14} />
-              <span>Add Client</span>
-            </button>
+            {canCreateClient && (
+              <button
+                type="button"
+                onClick={() => setIsCreateClientOpen(true)}
+                className="crm-btn-primary"
+              >
+                <Plus aria-hidden="true" weight="bold" size={14} />
+                <span>Add Client</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -377,13 +382,15 @@ export const ClientsPage: React.FC = () => {
             <p className="mt-1 max-w-xs text-xs text-slate-500">
               {hasActiveFilters
                 ? 'No clients match your current filters.'
-                : 'Add a client or convert an open lead to start tracking deals.'}
+                : canCreateClient
+                  ? 'Add a client or convert an open lead to get started.'
+                  : 'Clients appear here once Sales onboards them.'}
             </p>
             {hasActiveFilters ? (
               <button type="button" onClick={clearFilters} className="crm-btn-secondary mt-3">
                 Clear filters
               </button>
-            ) : (
+            ) : canCreateClient ? (
               <button
                 type="button"
                 onClick={() => setIsCreateClientOpen(true)}
@@ -392,7 +399,7 @@ export const ClientsPage: React.FC = () => {
                 <Plus aria-hidden="true" weight="bold" size={13} />
                 <span>Add Client</span>
               </button>
-            )}
+            ) : null}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -404,7 +411,7 @@ export const ClientsPage: React.FC = () => {
                   <th>City &amp; Services</th>
                   <th>Source / Source Lead</th>
                   <th>Owner</th>
-                  <th className="text-right">Deals</th>
+                  <th className="text-right">Value</th>
                   <th className="text-right">Last Contacted</th>
                 </tr>
               </thead>
@@ -414,11 +421,7 @@ export const ClientsPage: React.FC = () => {
                   const owner = profileMap.get(clientOwnerId);
                   const ownerName = owner?.fullName || owner?.full_name || 'Assigned';
                   const ownerFirstName = ownerName.split(' ')[0];
-                  const dealCount = dealCountByClient.get(client.id) || 0;
-                  const isHiddenContact = Boolean(
-                    client.is_contact_hidden ||
-                      (!canManageDepartment && clientOwnerId && clientOwnerId !== user?.id)
-                  );
+                  const isHiddenContact = isClientHidden(client);
                   const lastContact = client.lastContactedAt || client.last_contacted_at;
 
                   return (
@@ -503,8 +506,8 @@ export const ClientsPage: React.FC = () => {
                         {ownerName}
                       </td>
 
-                      <td className="text-right font-mono font-semibold tabular-nums text-blue-600">
-                        {dealCount}
+                      <td className="text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {isHiddenContact ? '—' : formatNpr(Number(client.onboarded_value_npr) || 0)}
                       </td>
 
                       <td className="text-right tabular-nums text-slate-500 whitespace-nowrap">
@@ -548,7 +551,7 @@ export const ClientsPage: React.FC = () => {
         onClientUpdated={() => {
           loadData();
           if (selectedClientForDrawer) {
-            crmStore.getClientById(selectedClientForDrawer.id).then(setSelectedClientForDrawer);
+            crmStore.getClientById(selectedClientForDrawer.id).then(setSelectedClientForDrawer).catch(logLoadError('client by id'));
           }
         }}
       />

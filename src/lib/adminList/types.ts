@@ -4,7 +4,6 @@ export type AdminModuleId =
   | 'sales-leads'
   | 'sales-clients'
   | 'sales-follow-ups'
-  | 'sales-deals'
   | 'sales-partners'
   | 'sales-inquiries'
   | 'support-tickets'

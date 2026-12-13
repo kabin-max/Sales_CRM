@@ -105,9 +105,6 @@ export const DailyReportHistory: React.FC<DailyReportHistoryProps> = ({
                       <span className="crm-badge crm-badge-neutral">
                         {log.meetingsCount ?? log.meetings_count ?? 0} meetings
                       </span>
-                      <span className="crm-badge crm-badge-neutral">
-                        {log.dealsMovedCount ?? log.deals_updated ?? 0} deals
-                      </span>
                     </div>
                   </div>
 

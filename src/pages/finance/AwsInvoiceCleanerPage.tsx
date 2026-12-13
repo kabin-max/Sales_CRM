@@ -17,6 +17,9 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../context/AuthContext';
+import { BillingClientError, createBillingClient, newIdempotencyKey } from '../../lib/partnerBilling/client';
+import { AwsAccountPartnerPanel } from '../../components/finance/billing/AwsAccountPartnerPanel';
 import {
   cleanAwsInvoiceClientSide,
   type AwsCleanerResult,
@@ -26,6 +29,7 @@ import { crmStore } from '../../lib/crmStore';
 import { formatCurrency } from '../../lib/formatters';
 import { CurrencyCode, type HandoffTask } from '../../types/crm';
 import type { CmsPartnerProfile } from '../../types/cms';
+import { logLoadError } from '../../lib/logLoadError';
 
 type CleanerTab = 'cleaner' | 'crm_accounts';
 
@@ -56,6 +60,9 @@ const AwsInvoiceCleanerPage: React.FC = () => {
   const [partners, setPartners] = useState<CmsPartnerProfile[]>([]);
   const [selectedPartnerId, setSelectedPartnerId] = useState('');
   const [isSyncingPartner, setIsSyncingPartner] = useState(false);
+  const [syncDuplicateOf, setSyncDuplicateOf] = useState<string | null>(null);
+  const syncKey = useRef(newIdempotencyKey());
+  const { profile } = useAuth();
 
   // CRM Handoff AWS Linked Accounts
   const [handoffTasks, setHandoffTasks] = useState<HandoffTask[]>([]);
@@ -65,7 +72,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
     const syncTasks = () => {
       void crmStore.getHandoffTasks().then((list) => {
         if (active) setHandoffTasks(list);
-      });
+      }).catch(logLoadError('handoff tasks'));
     };
     syncTasks();
     window.addEventListener('crm-data-updated', syncTasks);
@@ -82,6 +89,28 @@ const AwsInvoiceCleanerPage: React.FC = () => {
       }
     };
   }, [result?.pdfUrl]);
+
+  // Partners for matching linked AWS accounts (read-only from Digo CMS), loaded once an invoice is open.
+  const billingClient = useMemo(() => createBillingClient(profile ?? null), [profile]);
+  const hasResult = Boolean(result);
+  useEffect(() => {
+    if (!hasResult || partners.length > 0) return;
+    let active = true;
+    cmsService
+      .listPartnerProfiles()
+      .then((list) => {
+        if (active) setPartners(list);
+      })
+      .catch(logLoadError('partners'));
+    return () => {
+      active = false;
+    };
+  }, [hasResult, partners.length]);
+
+  const cleanForAccount = (accountId: string) => {
+    if (!rawPdfBuffer) return Promise.reject(new Error('Upload the AWS invoice again.'));
+    return cleanAwsInvoiceClientSide(rawPdfBuffer.slice(0), accountId);
+  };
 
   const awsCrmItems = useMemo(
     () =>
@@ -205,6 +234,8 @@ const AwsInvoiceCleanerPage: React.FC = () => {
 
   const openSyncModal = async () => {
     setShowSyncModal(true);
+    setSyncDuplicateOf(null);
+    syncKey.current = newIdempotencyKey();
     try {
       const list = await cmsService.listPartnerProfiles();
       setPartners(list);
@@ -216,27 +247,36 @@ const AwsInvoiceCleanerPage: React.FC = () => {
     }
   };
 
-  const handleSaveToPartnerBilling = async () => {
+  // Creates a CRM partner bill (dedicated CRM project), the same record the Digo CMS
+  // cleaner inserted. Nothing is written to Digo CMS and the partner is not emailed.
+  const handleSaveToPartnerBilling = async (confirmDuplicate = false) => {
     if (!result || !selectedPartnerId) return;
+    const partner = partners.find((p) => p.id === selectedPartnerId);
     setIsSyncingPartner(true);
     try {
-      await cmsService.syncCleanedAwsInvoiceToPartner({
-        partnerId: selectedPartnerId,
-        invoiceNum: result.data.metadata.invoiceNum,
-        billingPeriod: result.data.metadata.billingPeriod,
-        subtotal: result.data.summary.subtotal,
-        tax: result.data.summary.tax,
-        grandTotal: result.data.summary.grandTotal,
-        creditsRemoved: result.data.summary.creditsRemoved,
-        discountsRemoved: result.data.summary.discountsRemoved,
-        pdfBlob: result.pdfBlob,
+      const bill = await createBillingClient(profile ?? null).createFromAwsInvoice({
+        partner_id: selectedPartnerId,
+        partner: { company_name: partner?.company_name || '', email: partner?.email || '' },
+        idempotency_key: syncKey.current,
+        confirm_duplicate: confirmDuplicate || undefined,
+        aws: {
+          invoice_number: result.data.metadata.invoiceNum,
+          billing_period: result.data.metadata.billingPeriod,
+          subtotal: result.data.summary.subtotal,
+          tax: result.data.summary.tax,
+          grand_total: result.data.summary.grandTotal,
+          credits_removed: result.data.summary.creditsRemoved,
+          discounts_removed: result.data.summary.discountsRemoved,
+        },
       });
-      const partnerName =
-        partners.find((p) => p.id === selectedPartnerId)?.company_name || 'Partner';
-      showToast(`Cleaned AWS invoice synced to ${partnerName} Billing`, 'success');
+      showToast(`Bill ${bill.bill_number} created for ${partner?.company_name || 'the partner'}`, 'success');
       setShowSyncModal(false);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to sync to partner billing', 'error');
+      if (err instanceof BillingClientError && err.code === 'DUPLICATE_SUSPECTED') {
+        setSyncDuplicateOf(String(err.details?.bill_number ?? 'an existing bill'));
+      } else {
+        showToast(err instanceof Error ? err.message : 'Could not create the bill', 'error');
+      }
     } finally {
       setIsSyncingPartner(false);
     }
@@ -401,7 +441,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                       className="crm-btn-secondary h-8 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
                     >
                       <PaperPlaneTilt aria-hidden="true" weight="bold" size={14} />
-                      <span>Sync to Partner Billing</span>
+                      <span>Create partner bill</span>
                     </button>
                     <button
                       type="button"
@@ -442,6 +482,13 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              <AwsAccountPartnerPanel
+                client={billingClient}
+                invoice={result}
+                cleanForAccount={cleanForAccount}
+                partners={partners}
+              />
 
               {/* 5 Summary KPI Cards */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -649,7 +696,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                     <th>Company</th>
                     <th>AWS Account ID</th>
                     <th>Rep</th>
-                    <th className="text-right">Deal Value</th>
+                    <th className="text-right">Client Value</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -662,7 +709,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                       </td>
                       <td className="text-xs text-slate-600">{item.assigned_name || 'Unassigned'}</td>
                       <td className="text-right font-mono font-semibold tabular-nums text-slate-900">
-                        {formatCurrency(item.deal_value_npr, CurrencyCode.NPR)}
+                        {formatCurrency(item.value_npr, CurrencyCode.NPR)}
                       </td>
                       <td>
                         <span className="crm-badge crm-badge-neutral capitalize">
@@ -719,7 +766,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
           <div className="crm-modal max-w-md" onClick={(e) => e.stopPropagation()}>
             <div className="crm-modal-header">
               <h3 className="text-sm font-bold text-slate-900">
-                Sync Cleaned Invoice to Partner Billing
+                Create a partner bill from this invoice
               </h3>
               <button
                 type="button"
@@ -739,7 +786,11 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                 ) : (
                   <select
                     value={selectedPartnerId}
-                    onChange={(e) => setSelectedPartnerId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedPartnerId(e.target.value);
+                      setSyncDuplicateOf(null);
+                      syncKey.current = newIdempotencyKey();
+                    }}
                     className="crm-select w-full"
                   >
                     {partners.map((p) => (
@@ -768,6 +819,25 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                   <strong>Total Due:</strong> {usd(result.data.summary.grandTotal)}
                 </div>
               </div>
+
+              <p className="text-[11px] text-slate-500">
+                The bill is saved in the CRM with a new bill number, due in 15 days. The cleaned PDF is not
+                uploaded anywhere: download it above if you need it. The partner is not emailed.
+              </p>
+
+              {syncDuplicateOf && (
+                <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  This AWS invoice was already billed to this partner as <strong className="font-mono">{syncDuplicateOf}</strong>.
+                  <button
+                    type="button"
+                    disabled={isSyncingPartner}
+                    onClick={() => void handleSaveToPartnerBilling(true)}
+                    className="crm-btn-secondary mt-2 h-8"
+                  >
+                    Create anyway
+                  </button>
+                </div>
+              )}
             </div>
             <div className="crm-modal-footer">
               <button
@@ -784,7 +854,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                 onClick={() => void handleSaveToPartnerBilling()}
                 className="crm-btn-primary"
               >
-                {isSyncingPartner ? 'Uploading & Saving...' : 'Upload & Save to Partner'}
+                {isSyncingPartner ? 'Creating...' : 'Create bill'}
               </button>
             </div>
           </div>

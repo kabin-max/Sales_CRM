@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { X, Phone, EnvelopeSimple, Plus, LockKey } from '@phosphor-icons/react';
-import { Client, Deal, Activity, Profile, LEAD_SOURCE_LABELS } from '../../types/crm';
+import { X, Phone, EnvelopeSimple, LockKey } from '@phosphor-icons/react';
+import { Client, Activity, Profile, LEAD_SOURCE_LABELS, CurrencyCode } from '../../types/crm';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatKathmanduDateTime } from '../../lib/formatters';
 import { canViewDepartmentRecords } from '../../lib/rbac';
 import { LogActivityModal } from '../activities/LogActivityModal';
-import { CreateDealModal } from '../deals/CreateDealModal';
+import { logLoadError } from '../../lib/logLoadError';
 
 interface ClientDrawerProps {
   client: Client | null;
@@ -21,32 +21,29 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
   onClientUpdated,
 }) => {
   const { user, profile } = useAuth();
-  const [deals, setDeals] = useState<Deal[]>([]);
   const [activities, setActivities] = useState<Activity[]>([]);
   const [owner, setOwner] = useState<Profile | null>(null);
 
   const [isLogActivityOpen, setIsLogActivityOpen] = useState(false);
-  const [isCreateDealOpen, setIsCreateDealOpen] = useState(false);
 
   useEffect(() => {
     if (client) {
-      crmStore.getDeals({ clientId: client.id }).then(setDeals);
-      crmStore.getActivities({ clientId: client.id }).then(setActivities);
+      crmStore.getActivities({ clientId: client.id }).then(setActivities).catch(logLoadError('activities'));
       crmStore.getProfiles().then((profiles) => {
         const found = profiles.find((p) => p.id === (client.ownerId || client.owner_id));
         setOwner(found || null);
-      });
+      }).catch(logLoadError('profiles'));
     }
   }, [client]);
 
   useEffect(() => {
-    if (!client || isLogActivityOpen || isCreateDealOpen) return;
+    if (!client || isLogActivityOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [client, isLogActivityOpen, isCreateDealOpen, onClose]);
+  }, [client, isLogActivityOpen, onClose]);
 
   if (!client) return null;
 
@@ -131,14 +128,6 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
                 >
                   Log Activity
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setIsCreateDealOpen(true)}
-                  className="crm-btn-primary h-8"
-                >
-                  <Plus aria-hidden="true" weight="bold" size={13} />
-                  <span>Add Deal</span>
-                </button>
               </div>
             )}
           </div>
@@ -212,38 +201,14 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
               )}
             </div>
 
-            {/* Linked Deals */}
-            <div className="crm-card overflow-hidden">
-              <div className="crm-section-header">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Deals ({deals.length})
-                </h3>
-              </div>
-
-              {deals.length === 0 ? (
-                <div className="p-5 text-center text-xs text-slate-500">
-                  No deals linked to this client yet.
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {deals.map((deal) => (
-                    <div
-                      key={deal.id}
-                      className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 truncate">{deal.title}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 capitalize">
-                          {deal.stage.replace('_', ' ')}
-                        </div>
-                      </div>
-                      <div className="font-mono font-semibold tabular-nums text-slate-900 shrink-0">
-                        {formatCurrency(deal.value || deal.deal_value || 0, deal.currency)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+            {/* Onboarded value: agreed at conversion; drives sales earnings */}
+            <div className="crm-card flex items-center justify-between gap-3 px-4 py-3 text-xs">
+              <span className="font-semibold uppercase tracking-wider text-slate-500">
+                Onboarded value
+              </span>
+              <span className="font-mono font-semibold tabular-nums text-slate-900">
+                {formatCurrency(Number(client.onboarded_value_npr) || 0, CurrencyCode.NPR)}
+              </span>
             </div>
 
             {/* Activity Timeline */}
@@ -297,21 +262,11 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
             defaultClientId={client.id}
             onLogged={() => {
               setIsLogActivityOpen(false);
-              crmStore.getActivities({ clientId: client.id }).then(setActivities);
+              crmStore.getActivities({ clientId: client.id }).then(setActivities).catch(logLoadError('activities'));
               onClientUpdated();
             }}
           />
 
-          <CreateDealModal
-            isOpen={isCreateDealOpen}
-            onClose={() => setIsCreateDealOpen(false)}
-            defaultClientId={client.id}
-            onCreated={() => {
-              setIsCreateDealOpen(false);
-              crmStore.getDeals({ clientId: client.id }).then(setDeals);
-              onClientUpdated();
-            }}
-          />
         </div>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { CommandPalette } from './CommandPalette';
@@ -8,6 +8,7 @@ import { AiDailyBriefingModal } from '../dashboard/AiDailyBriefingModal';
 const SIDEBAR_COLLAPSED_KEY = 'digo_crm_sidebar_collapsed_v1';
 
 export const AppLayout: React.FC = () => {
+  const navigate = useNavigate();
   const location = useLocation();
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isAiBriefingOpen, setIsAiBriefingOpen] = useState(false);
@@ -88,6 +89,8 @@ export const AppLayout: React.FC = () => {
       <AiDailyBriefingModal
         isOpen={isAiBriefingOpen}
         onClose={() => setIsAiBriefingOpen(false)}
+        onNavigateToLead={(lead) => navigate(`/leads/pipeline/${lead.id}`)}
+        onNavigateToTasks={() => navigate('/follow-ups')}
       />
     </div>
   );

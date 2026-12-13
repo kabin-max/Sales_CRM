@@ -49,6 +49,10 @@ ehthumbs.db
 .local-crm-db.json
 .local-dm-db.json
 .local-dev-session-secret
+.local-crm-custom-fields.json
+.local-crm-custom-fields.json.tmp
+supabase-crm/supabase/.temp/
+supabase-crm/supabase/.branches/
 *.local
 
 # Local documentation, plans & AI working notes (all kept in docs/)
@@ -57,3 +61,5 @@ docs/
 .cursor/
 .windsurf/
 .aider*
+.local-crm-partner-bills.json
+.local-crm-partner-bills.json.tmp

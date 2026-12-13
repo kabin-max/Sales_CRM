@@ -52,7 +52,6 @@ const hrEmployee: Profile = {
 const baseInput: AdminOverviewSummaryInput = {
   profiles: [admin, salesLead, salesEmployee, hrEmployee],
   clients: [],
-  deals: [],
   leads: [],
   handoffs: [],
   dailyLogs: [
@@ -63,7 +62,6 @@ const baseInput: AdminOverviewSummaryInput = {
       calls_count: 3,
       meetings_count: 1,
       followups_completed: 0,
-      deals_updated: 0,
       summary_note: 'Done',
     },
   ],
@@ -151,8 +149,7 @@ describe('Admin / Team Lead / Employee grouped overview visibility', () => {
             calls_count: 0,
             meetings_count: 1,
             followups_completed: 0,
-            deals_updated: 0,
-            summary_note: 'Reviewed applications',
+                  summary_note: 'Reviewed applications',
           },
         ],
       },
@@ -206,12 +203,10 @@ describe('Admin / Team Lead / Employee grouped overview visibility', () => {
       handoffs: [
         {
           id: 'ht-1',
-          deal_id: 'd-1',
-          deal_title: 'Deal 1',
           client_id: 'c-1',
           client_name: 'Client 1',
           company_name: 'Acme Nepal',
-          deal_value_npr: 100000,
+          value_npr: 100000,
           business_line: 'Digo Solution',
           department: 'ops',
           task_type: 'aws_account_setup',
@@ -229,7 +224,7 @@ describe('Admin / Team Lead / Employee grouped overview visibility', () => {
     expect(adminSections.sales.dashboardPath).toBe('/admin/sales/dashboard');
     expect(adminSections.sales.highlights.map((h) => h.to)).toEqual([
       '/admin/sales/leads',
-      '/admin/sales/deals',
+      '/admin/sales/clients',
       '/admin/sales/partners',
     ]);
     expect(adminSections.operations.employees).toHaveLength(1);

@@ -165,14 +165,6 @@ export function SalesLeadDetail({ row }: { row: SalesRow }) {
 
 export function SalesClientDetail({ row }: { row: SalesRow }) {
   const client = row.raw as unknown as Client;
-  const [deals, setDeals] = useState<Awaited<ReturnType<typeof crmStore.getAdminDeals>>>([]);
-
-  useEffect(() => {
-    crmStore
-      .getAdminDeals()
-      .then((rows) => setDeals(rows.filter((deal) => deal.client_id === client.id)))
-      .catch(() => setDeals([]));
-  }, [client.id]);
 
   return (
     <div className="space-y-4">
@@ -193,6 +185,12 @@ export function SalesClientDetail({ row }: { row: SalesRow }) {
         <div>
           <span className="block text-[11px] text-slate-500">Source Lead</span>
           <div>{client.source_lead_id || '—'}</div>
+        </div>
+        <div>
+          <span className="block text-[11px] text-slate-500">Onboarded Value</span>
+          <div className="font-mono font-semibold">
+            NPR {Math.round(Number(client.onboarded_value_npr) || 0).toLocaleString()}
+          </div>
         </div>
       </div>
 
@@ -218,28 +216,6 @@ export function SalesClientDetail({ row }: { row: SalesRow }) {
         }}
       />
 
-      <div className="crm-card overflow-hidden">
-        <div className="crm-section-header">
-          <span className="text-xs font-semibold text-slate-800">Deals ({deals.length})</span>
-        </div>
-        {deals.length === 0 ? (
-          <div className="p-4 text-xs text-slate-500">No deals linked to this client.</div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {deals.map((deal) => (
-              <div key={deal.id} className="flex items-center justify-between px-4 py-2.5 text-xs">
-                <div>
-                  <div className="font-semibold text-slate-900">{deal.title}</div>
-                  <div className="capitalize text-slate-500">{deal.stage}</div>
-                </div>
-                <span className="font-mono font-semibold">
-                  NPR {Math.round(deal.deal_value_npr || deal.deal_value || 0).toLocaleString()}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

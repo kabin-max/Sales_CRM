@@ -10,7 +10,6 @@ import {
   CurrencyCode,
   type Client,
   type DailyProgressLog,
-  type Deal,
   type EmailProvisioningRequest,
   type HandoffTask,
   type Lead,
@@ -51,7 +50,6 @@ export interface AdminOverviewWorkspaceItem {
 export interface AdminOverviewSummaryInput {
   profiles: readonly Profile[];
   clients: readonly Client[];
-  deals: readonly Deal[];
   leads: readonly Lead[];
   handoffs: readonly HandoffTask[];
   dailyLogs: readonly DailyProgressLog[];

@@ -303,3 +303,25 @@ export function hasPermission(
   if (list.length === 0) return true;
   return mode === 'all' ? list.every((p) => set.has(p)) : list.some((p) => set.has(p));
 }
+
+/**
+ * Who may pick the owner of a new Sales lead/client: Admin, or a Sales Team
+ * Lead (within their team). Mirrors resolveSalesRecordOwner in crmStore.
+ */
+export function canAssignSalesRecordOwner(
+  profile: Pick<Profile, 'role' | 'department_code' | 'org_role'> | null | undefined,
+): boolean {
+  const orgRole = resolveOrgRole(profile);
+  return orgRole === 'admin' || (orgRole === 'team_lead' && resolveDepartmentCode(profile) === 'sales');
+}
+
+/** Profiles a new Sales record can be assigned to: active Sales members. */
+export function isAssignableSalesOwner(
+  candidate: Pick<Profile, 'role' | 'department_code' | 'status'>,
+): boolean {
+  return (
+    candidate.status === 'active' &&
+    normalizeDepartmentCode(candidate.department_code ?? candidate.role) === 'sales'
+  );
+}
+

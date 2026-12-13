@@ -58,11 +58,12 @@ function departmentEmployeeMetrics(
 
     if (department === 'sales') {
       const leads = input.leads.filter((lead) => lead.owner_id === member.id).length;
-      const clients = input.clients.filter((client) => client.owner_id === member.id).length;
-      const deals = input.deals.filter((deal) => deal.owner_id === member.id);
-      const won = deals
-        .filter((deal) => deal.stage === 'won')
-        .reduce((sum, deal) => sum + (deal.deal_value_npr || deal.deal_value || 0), 0);
+      const memberClients = input.clients.filter((client) => client.owner_id === member.id);
+      const clients = memberClients.length;
+      const won = memberClients.reduce(
+        (sum, client) => sum + (Number(client.onboarded_value_npr) || 0),
+        0,
+      );
       const inquiries = input.inquiries.filter(
         (inquiry) =>
           inquiry.assigned_to === member.id ||
@@ -70,10 +71,10 @@ function departmentEmployeeMetrics(
       ).length;
       result.set(
         member.id,
-        `${leads} leads · ${clients} clients · ${deals.length} deals (${formatCurrency(
+        `${leads} leads · ${clients} clients (${formatCurrency(
           won,
           CurrencyCode.NPR,
-        )} won) · ${inquiries} inquiries · ${workspace}`,
+        )} onboarded) · ${inquiries} inquiries · ${workspace}`,
       );
     } else if (department === 'marketing') {
       const blogs = input.blogs.filter(
@@ -157,16 +158,17 @@ export function buildSalesSection(
   const { isAdminViewer } = viewerContext(options);
   const employees = employeeRowsFor(input, 'sales');
   const att = attendance(employees);
-  const wonValue = input.deals
-    .filter((deal) => deal.stage === 'won')
-    .reduce((sum, deal) => sum + (deal.deal_value_npr || deal.deal_value || 0), 0);
+  const wonValue = input.clients.reduce(
+    (sum, client) => sum + (Number(client.onboarded_value_npr) || 0),
+    0,
+  );
   const partnerBills = input.partnerProfiles.flatMap((partner) => partner.partner_billing || []);
   const convertedLeads = input.leads.filter((lead) => lead.status === 'converted').length;
   const hasLeads = input.leads.length > 0;
   return {
     id: 'admin-summary-sales',
     title: 'Sales',
-    subtitle: 'Leads, clients, closed deals, partner onboarding, and rep activity.',
+    subtitle: 'Leads, clients, onboarded value, partner onboarding, and rep activity.',
     dashboardPath: isAdminViewer ? '/admin/sales/dashboard' : '/dashboard',
     dashboardLabel: 'Sales Dashboard',
     employeeDrilldownPath: isAdminViewer ? '/admin/team?department=sales' : '/team',
@@ -185,10 +187,10 @@ export function buildSalesSection(
         to: isAdminViewer ? '/admin/sales/leads' : '/leads/pipeline',
       },
       {
-        label: 'Deals',
-        value: input.deals.length,
-        subtext: `${formatCurrency(wonValue, CurrencyCode.NPR)} won`,
-        to: isAdminViewer ? '/admin/sales/deals' : '/dashboard',
+        label: 'Clients',
+        value: input.clients.length,
+        subtext: `${formatCurrency(wonValue, CurrencyCode.NPR)} onboarded`,
+        to: isAdminViewer ? '/admin/sales/clients' : '/clients',
       },
       {
         label: 'Onboarded Partners',
@@ -209,16 +211,19 @@ export function buildSalesSection(
           { label: 'Follow-ups', to: '/follow-ups' },
         ],
     employees,
-    recentActivity: recent(input.deals, (deal) => deal.created_at).map((deal) => ({
-      id: deal.id,
-      title: deal.title,
-      meta: `${departmentDisplayName('sales')} · ${deal.stage}`,
-      status: deal.stage,
-      statusTone: toneForStatus(deal.stage),
-      date: formatDate(deal.created_at),
-      to: isAdminViewer ? '/admin/sales/deals' : '/dashboard',
+    recentActivity: recent(input.clients, (client) => client.created_at).map((client) => ({
+      id: client.id,
+      title: client.company_name || client.contact_name,
+      meta: `${departmentDisplayName('sales')} · ${formatCurrency(
+        Number(client.onboarded_value_npr) || 0,
+        CurrencyCode.NPR,
+      )}`,
+      status: 'onboarded',
+      statusTone: toneForStatus('won'),
+      date: formatDate(client.created_at),
+      to: isAdminViewer ? `/admin/sales/clients?id=${client.id}` : `/clients?clientId=${client.id}`,
     })),
-    emptyActivityText: 'No sales deals recorded yet.',
+    emptyActivityText: 'No clients onboarded yet.',
   };
 }
 

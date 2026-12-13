@@ -23,6 +23,7 @@ import type {
   CmsPartnerAnnouncement,
   CmsPartnerBill,
   CmsPartnerContract,
+  CmsPartnerKyc,
   CmsPartnerLogo,
   CmsPartnerOnboardingApp,
   CmsPartnerOnboardingStatus,
@@ -33,6 +34,7 @@ import type {
   CmsSupportTicket,
   CmsSupportTicketStatus,
 } from '@/types/cms';
+import { getKathmanduDateString } from './formatters';
 
 const CMS_STORAGE_KEY = 'digo_sales_crm_cms_v2';
 const LEGACY_CMS_STORAGE_KEY = 'digo_sales_crm_cms_v1';
@@ -1149,14 +1151,40 @@ export const cmsService = {
 
   async listPartnerProfiles(actor?: Partial<CmsActorLike> | null): Promise<CmsPartnerProfile[]> {
     if (isCmsBridgeEnabled) {
-      return bridgeQuery<CmsPartnerProfile[]>(
-        {
-          table: 'partner_profiles',
-          select: '*, partner_kyc (*), partner_billing (*), partner_contracts (*)',
-          order: { column: 'created_at', ascending: false },
-        },
-        actor
-      );
+      // The bridge rejects PostgREST embeds ("(*)") in select strings, so load
+      // the profiles flat and attach their child rows with separate queries.
+      const profiles =
+        (await bridgeQuery<CmsPartnerProfile[]>(
+          {
+            table: 'partner_profiles',
+            select: '*',
+            order: { column: 'created_at', ascending: false },
+          },
+          actor
+        )) || [];
+      if (profiles.length === 0) return profiles;
+      const partnerIds = profiles.map((p) => p.id);
+      const loadChildren = async <T extends { partner_id?: string }>(table: string): Promise<T[]> => {
+        try {
+          return (await bridgeQuery<T[]>({ table, select: '*', in: { partner_id: partnerIds } }, actor)) || [];
+        } catch {
+          // A child table the actor cannot read must not hide the partner list.
+          return [];
+        }
+      };
+      const [kyc, billing, contracts] = await Promise.all([
+        loadChildren<CmsPartnerKyc>('partner_kyc'),
+        loadChildren<CmsPartnerBill>('partner_billing'),
+        loadChildren<CmsPartnerContract>('partner_contracts'),
+      ]);
+      const byPartner = <T extends { partner_id?: string }>(rows: T[], id: string) =>
+        rows.filter((r) => r.partner_id === id);
+      return profiles.map((p) => ({
+        ...p,
+        partner_kyc: byPartner(kyc, p.id),
+        partner_billing: byPartner(billing, p.id),
+        partner_contracts: byPartner(contracts, p.id),
+      }));
     }
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase
@@ -1489,7 +1517,7 @@ export const cmsService = {
   }): Promise<CmsPartnerContract> {
     const cleanFileName = params.file.name.replace(/[^a-zA-Z0-9.-]/g, '_');
     const title = params.title.trim() || 'Signed Physical Agreement';
-    const startDate = params.startDate || new Date().toISOString().split('T')[0];
+    const startDate = params.startDate || getKathmanduDateString();
 
     if (isCmsBridgeEnabled) {
       const filePath = `signed-agreements/${params.partnerId}/agreement_${Date.now()}_${cleanFileName}`;
@@ -1835,25 +1863,9 @@ export const cmsService = {
   },
 
   async saveUnpaidFollowupDays(days: number): Promise<void> {
-    if (isCmsBridgeEnabled) {
-      await bridgeMutate({
-        op: 'upsert',
-        table: 'admin_settings',
-        payload: { setting_key: 'unpaid_followup_days', setting_value: String(days) },
-        onConflict: 'setting_key',
-      });
-      return;
-    }
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('admin_settings')
-        .upsert({ setting_key: 'unpaid_followup_days', setting_value: String(days) });
-      if (error) throw error;
-      return;
-    }
-    const db = loadCmsDb();
-    db.adminSettings.unpaid_followup_days = String(days);
-    saveCmsDb(db);
+    // Disabled: the CRM never writes Digo CMS billing data or emails partners.
+    // Bills are created through src/lib/partnerBilling (dedicated CRM project).
+    throw new Error('Billing settings belong to Digo CMS and are read-only in the CRM.');
   },
 
   async listPartnerBills(partnerId: string): Promise<CmsPartnerBill[]> {
@@ -1884,56 +1896,9 @@ export const cmsService = {
     partnerId: string,
     bill: Omit<CmsPartnerBill, 'id' | 'partner_id' | 'created_at'> & { id?: string | null }
   ): Promise<{ bill: CmsPartnerBill; emailSent: boolean }> {
-    const { id, ...rest } = bill;
-    if (isCmsBridgeEnabled) {
-      const record = { ...rest, partner_id: partnerId };
-      const saved = await bridgeMutate<CmsPartnerBill>({
-        op: id ? 'update' : 'insert',
-        table: 'partner_billing',
-        payload: record,
-        match: id ? { id } : undefined,
-        single: true,
-      });
-      const emailSent = await this.triggerBillingEmail(
-        partnerId,
-        'invoice_generated',
-        bill.external_bill_url || bill.invoice_pdf_url || ''
-      );
-      return { bill: saved, emailSent };
-    }
-    if (isSupabaseConfigured && supabase) {
-      const record = { ...rest, partner_id: partnerId };
-      const { data, error } = id
-        ? await supabase.from('partner_billing').update(record).eq('id', id).select().single()
-        : await supabase.from('partner_billing').insert([record]).select().single();
-      if (error) throw error;
-      const emailSent = await this.triggerBillingEmail(
-        partnerId,
-        'invoice_generated',
-        bill.external_bill_url || bill.invoice_pdf_url || ''
-      );
-      return { bill: data as CmsPartnerBill, emailSent };
-    }
-
-    const db = loadCmsDb();
-    const now = new Date().toISOString();
-    let saved: CmsPartnerBill | null = null;
-    db.partnerProfiles = db.partnerProfiles.map((p) => {
-      if (p.id !== partnerId) return p;
-      const existing = p.partner_billing || [];
-      if (id) {
-        const next = existing.map((b) => {
-          if (b.id !== id) return b;
-          saved = { ...b, ...rest, id, partner_id: partnerId };
-          return saved;
-        });
-        return { ...p, partner_billing: next };
-      }
-      saved = { ...rest, id: uid('bill'), partner_id: partnerId, created_at: now };
-      return { ...p, partner_billing: [saved, ...existing] };
-    });
-    saveCmsDb(db);
-    return { bill: saved!, emailSent: false };
+    // Disabled: the CRM never writes Digo CMS billing data or emails partners.
+    // Bills are created through src/lib/partnerBilling (dedicated CRM project).
+    throw new Error('Partner bills from Digo CMS are read-only in the CRM, and the CRM does not email partners. Create and manage bills in Invoices & Billing.');
   },
 
   async updatePartnerBillStatus(
@@ -1941,47 +1906,9 @@ export const cmsService = {
     billId: string,
     paymentStatus: CmsPartnerBill['payment_status']
   ): Promise<{ emailSent: boolean }> {
-    if (isCmsBridgeEnabled) {
-      await bridgeMutate({
-        op: 'update',
-        table: 'partner_billing',
-        payload: { payment_status: paymentStatus },
-        match: { id: billId },
-      });
-      const emailSent = await this.triggerBillingEmail(
-        partnerId,
-        `status_changed_${paymentStatus}`,
-        ''
-      );
-      return { emailSent };
-    }
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('partner_billing')
-        .update({ payment_status: paymentStatus })
-        .eq('id', billId);
-      if (error) throw error;
-      const emailSent = await this.triggerBillingEmail(
-        partnerId,
-        `status_changed_${paymentStatus}`,
-        ''
-      );
-      return { emailSent };
-    }
-
-    const db = loadCmsDb();
-    db.partnerProfiles = db.partnerProfiles.map((p) =>
-      p.id === partnerId
-        ? {
-            ...p,
-            partner_billing: (p.partner_billing || []).map((b) =>
-              b.id === billId ? { ...b, payment_status: paymentStatus } : b
-            ),
-          }
-        : p
-    );
-    saveCmsDb(db);
-    return { emailSent: false };
+    // Disabled: the CRM never writes Digo CMS billing data or emails partners.
+    // Bills are created through src/lib/partnerBilling (dedicated CRM project).
+    throw new Error('Partner bills from Digo CMS are read-only in the CRM, and the CRM does not email partners. Create and manage bills in Invoices & Billing.');
   },
 
   async attachPartnerBillFile(params: {
@@ -1991,78 +1918,9 @@ export const cmsService = {
     fileOrBlob: Blob;
     filename: string;
   }): Promise<{ publicUrl: string; emailSent: boolean }> {
-    const targetColumn =
-      params.uploadType === 'aws'
-        ? 'external_bill_url'
-        : params.uploadType === 'final_invoice'
-          ? 'final_invoice_url'
-          : 'invoice_pdf_url';
-
-    if (isCmsBridgeEnabled) {
-      const storagePath = `invoices/${params.partnerId}_${params.uploadType}_${Date.now()}_${params.filename}`;
-      const publicUrl = await bridgeUploadBlob(
-        'partner-documents',
-        storagePath,
-        params.fileOrBlob,
-        params.fileOrBlob.type || 'application/pdf',
-        true
-      );
-      await bridgeMutate({
-        op: 'update',
-        table: 'partner_billing',
-        payload: { [targetColumn]: publicUrl },
-        match: { id: params.billId },
-      });
-      const emailSent = await this.triggerBillingEmail(
-        params.partnerId,
-        params.uploadType === 'aws' ? 'aws_bill_uploaded' : 'invoice_generated',
-        publicUrl
-      );
-      return { publicUrl, emailSent };
-    }
-
-    if (isSupabaseConfigured && supabase) {
-      const storagePath = `invoices/${params.partnerId}_${params.uploadType}_${Date.now()}_${params.filename}`;
-      const { error: upErr } = await supabase.storage
-        .from('partner-documents')
-        .upload(storagePath, params.fileOrBlob, {
-          upsert: true,
-          contentType: params.fileOrBlob.type || 'application/pdf',
-        });
-      if (upErr) throw upErr;
-
-      const {
-        data: { publicUrl },
-      } = supabase.storage.from('partner-documents').getPublicUrl(storagePath);
-
-      const { error: dbErr } = await supabase
-        .from('partner_billing')
-        .update({ [targetColumn]: publicUrl })
-        .eq('id', params.billId);
-      if (dbErr) throw dbErr;
-
-      const emailSent = await this.triggerBillingEmail(
-        params.partnerId,
-        params.uploadType === 'aws' ? 'aws_bill_uploaded' : 'invoice_generated',
-        publicUrl
-      );
-      return { publicUrl, emailSent };
-    }
-
-    const url = URL.createObjectURL(params.fileOrBlob);
-    const db = loadCmsDb();
-    db.partnerProfiles = db.partnerProfiles.map((p) =>
-      p.id === params.partnerId
-        ? {
-            ...p,
-            partner_billing: (p.partner_billing || []).map((b) =>
-              b.id === params.billId ? { ...b, [targetColumn]: url, document_url: url } : b
-            ),
-          }
-        : p
-    );
-    saveCmsDb(db);
-    return { publicUrl: url, emailSent: false };
+    // Disabled: the CRM never writes Digo CMS billing data or emails partners.
+    // Bills are created through src/lib/partnerBilling (dedicated CRM project).
+    throw new Error('Partner bills from Digo CMS are read-only in the CRM, and the CRM does not email partners. Create and manage bills in Invoices & Billing.');
   },
 
   async syncCleanedAwsInvoiceToPartner(params: {
@@ -2076,111 +1934,14 @@ export const cmsService = {
     discountsRemoved: number;
     pdfBlob: Blob;
   }): Promise<CmsPartnerBill> {
-    let publicPdfUrl: string | null = null;
-    const filename = `invoices/aws_cleaned_${params.invoiceNum}_${Date.now()}.pdf`;
-    if (isCmsBridgeEnabled) {
-      try {
-        publicPdfUrl = await bridgeUploadBlob(
-          'partner-documents',
-          filename,
-          params.pdfBlob,
-          'application/pdf',
-          true
-        );
-      } catch {
-        publicPdfUrl = null;
-      }
-    } else if (isSupabaseConfigured && supabase) {
-      const { error: uploadError } = await supabase.storage
-        .from('partner-documents')
-        .upload(filename, params.pdfBlob, { contentType: 'application/pdf', upsert: true });
-      if (!uploadError) {
-        const { data } = supabase.storage.from('partner-documents').getPublicUrl(filename);
-        publicPdfUrl = data.publicUrl;
-      }
-    } else {
-      publicPdfUrl = URL.createObjectURL(params.pdfBlob);
-    }
-
-    const record: Omit<CmsPartnerBill, 'id' | 'partner_id' | 'created_at'> = {
-      billing_type: 'monthly',
-      service_description: `AWS Usage (${params.billingPeriod}) - Inv #${params.invoiceNum} (Cleaned AWS Invoice)`,
-      quantity: 1,
-      unit_price: params.subtotal,
-      subtotal: params.subtotal,
-      vat_amount: params.tax,
-      discount: 0,
-      discount_type: 'flat',
-      discount_rate: 0,
-      total: params.grandTotal,
-      billing_frequency: 'monthly',
-      billing_start_date: new Date().toISOString().split('T')[0],
-      billing_due_date: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
-      payment_status: 'pending',
-      invoice_pdf_url: publicPdfUrl,
-      document_url: publicPdfUrl,
-      notes: `Processed with awsInvoiceCleanerEngine. Credits excluded: -USD ${params.creditsRemoved.toFixed(
-        2
-      )}, Discounts excluded: -USD ${params.discountsRemoved.toFixed(2)}.`,
-    };
-
-    if (isCmsBridgeEnabled) {
-      return bridgeMutate<CmsPartnerBill>({
-        op: 'insert',
-        table: 'partner_billing',
-        payload: { ...record, partner_id: params.partnerId },
-        single: true,
-      });
-    }
-
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('partner_billing')
-        .insert([{ ...record, partner_id: params.partnerId }])
-        .select()
-        .single();
-      if (error) throw error;
-      return data as CmsPartnerBill;
-    }
-
-    const db = loadCmsDb();
-    const created: CmsPartnerBill = {
-      ...record,
-      id: uid('bill'),
-      partner_id: params.partnerId,
-      created_at: new Date().toISOString(),
-    };
-    db.partnerProfiles = db.partnerProfiles.map((p) =>
-      p.id === params.partnerId
-        ? { ...p, partner_billing: [created, ...(p.partner_billing || [])] }
-        : p
-    );
-    saveCmsDb(db);
-    return created;
+    // Disabled: the CRM never writes Digo CMS billing data or emails partners.
+    // Bills are created through src/lib/partnerBilling (dedicated CRM project).
+    throw new Error('Partner bills from Digo CMS are read-only in the CRM, and the CRM does not email partners. Create and manage bills in Invoices & Billing.');
   },
 
   async triggerBillingEmail(partnerId: string, action: string, documentUrl: string): Promise<boolean> {
-    if (isCmsBridgeEnabled) {
-      try {
-        await bridgeInvokeFunction('send-billing-email', {
-          partner_id: partnerId,
-          action,
-          document_url: documentUrl,
-        });
-        return true;
-      } catch {
-        return false;
-      }
-    }
-    if (!isSupabaseConfigured || !supabase) return false;
-    try {
-      const { error } = await supabase.functions.invoke('send-billing-email', {
-        body: { partner_id: partnerId, action, document_url: documentUrl },
-      });
-      return !error;
-    } catch {
-      return false;
-    }
+    // Partner billing emails are never sent from the CRM (see server/cmsBridge.ts BLOCKED_CMS_FUNCTIONS).
+    return false;
   },
 
   // -------------------------------------------------------------------------

@@ -165,9 +165,7 @@ describe('Sales Lead-to-Client workflow (Phases 1-5)', () => {
     expect(getFollowUpDueStatus(overdue)).toBe('overdue');
 
     const result = await crmStore.convertLead(lead.id, {
-      dealTitle: 'Converted Deal',
-      dealValueNpr: 500000,
-      currency: 'NPR',
+      valueNpr: 500000,
     });
     expect(result.alreadyConverted).toBe(false);
     expect(result.client.source_lead_id).toBe(lead.id);
@@ -190,14 +188,14 @@ describe('Sales Lead-to-Client workflow (Phases 1-5)', () => {
     const beforeCount = (await crmStore.getClients()).length;
 
     const [first, second] = await Promise.all([
-      crmStore.convertLead(lead.id, { dealTitle: 'Concurrent Deal' }),
-      crmStore.convertLead(lead.id, { dealTitle: 'Concurrent Deal' }),
+      crmStore.convertLead(lead.id, { valueNpr: 100000 }),
+      crmStore.convertLead(lead.id, { valueNpr: 100000 }),
     ]);
 
     expect(first.client.id).toBe(second.client.id);
     expect((await crmStore.getClients()).length).toBe(beforeCount + 1);
 
-    const third = await crmStore.convertLead(lead.id, { dealTitle: 'Concurrent Deal' });
+    const third = await crmStore.convertLead(lead.id, { valueNpr: 100000 });
     expect(third.client.id).toBe(first.client.id);
     expect(third.alreadyConverted).toBe(true);
     expect((await crmStore.getClients()).length).toBe(beforeCount + 1);
@@ -232,7 +230,7 @@ describe('Sales Lead-to-Client workflow (Phases 1-5)', () => {
       dueAt: buildKathmanduDateTimeIso(futureKey(1), '09:00'),
     });
     setActor(TEST_USERS.SALES_BIKASH);
-    await crmStore.convertLead(leadB.id, { dealTitle: 'Admin B Deal' });
+    await crmStore.convertLead(leadB.id, { valueNpr: 100000 });
 
     setActor(TEST_USERS.ADMIN_AARAV);
     const snapshot = await loadAdminSalesSnapshot();
@@ -276,7 +274,6 @@ describe('Sales Lead-to-Client workflow (Phases 1-5)', () => {
     const input: AdminOverviewSummaryInput = {
       profiles: db.profiles,
       clients: db.clients,
-      deals: db.deals,
       leads: db.leads,
       handoffs: [],
       dailyLogs: [],
@@ -298,7 +295,7 @@ describe('Sales Lead-to-Client workflow (Phases 1-5)', () => {
     expect(section.progressLabel).toBe('Lead Conversion');
     expect(section.dashboardPath).toBe('/admin/sales/dashboard');
     expect(section.highlights.map((item) => item.to)).toContain('/admin/sales/leads');
-    expect(section.highlights.map((item) => item.to)).toContain('/admin/sales/deals');
+    expect(section.highlights.map((item) => item.to)).toContain('/admin/sales/clients');
     expect(section.quickLinks?.map((link) => link.to)).toContain('/admin/sales/follow-ups');
 
     const counts = computeAdminSalesCounts({

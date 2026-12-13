@@ -15,7 +15,7 @@ describe('Admin-wide module pages and access control', () => {
   });
 
   it('registers every admin module route with a matching config', () => {
-    expect(ADMIN_MODULE_ROUTES).toHaveLength(22);
+    expect(ADMIN_MODULE_ROUTES).toHaveLength(21);
     for (const route of ADMIN_MODULE_ROUTES) {
       const config = getAdminModuleConfig(route.id);
       expect(config, route.id).toBeDefined();
@@ -45,7 +45,6 @@ describe('Admin-wide module pages and access control', () => {
     setActor(TEST_USERS.ADMIN_AARAV);
     const leads = await getAdminModuleConfig('sales-leads')!.load({ page: 1, pageSize: 100 });
     const clients = await getAdminModuleConfig('sales-clients')!.load({ page: 1, pageSize: 100 });
-    const deals = await getAdminModuleConfig('sales-deals')!.load({ page: 1, pageSize: 100 });
     const followUps = await getAdminModuleConfig('sales-follow-ups')!.load({
       page: 1,
       pageSize: 100,
@@ -58,9 +57,6 @@ describe('Admin-wide module pages and access control', () => {
       new Set([TEST_USERS.SALES_SITA, TEST_USERS.SALES_BIKASH])
     );
     expect(new Set(clients.rows.map((r) => r.ownerId))).toEqual(
-      new Set([TEST_USERS.SALES_SITA, TEST_USERS.SALES_BIKASH])
-    );
-    expect(new Set(deals.rows.map((r) => r.ownerId))).toEqual(
       new Set([TEST_USERS.SALES_SITA, TEST_USERS.SALES_BIKASH])
     );
     expect(new Set(followUps.rows.map((r) => r.ownerId))).toEqual(

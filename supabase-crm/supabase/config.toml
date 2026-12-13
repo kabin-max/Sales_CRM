@@ -1,0 +1,16 @@
+# Supabase CLI config for the DEDICATED Sales CRM project (partner custom fields and partner billing).
+# This is NOT the shared Digo CMS / Partner Portal project.
+# Always use the npm scripts (crm-db:*, crm-fn:*), which check the linked project first.
+project_id = "sales-crm-custom-fields"
+
+[api]
+# crm_fields and crm_billing are intentionally NOT exposed through the Data API.
+schemas = ["public", "graphql_public"]
+
+[functions.partner-custom-fields]
+# Callers send a Google access token, not a Supabase JWT; the function verifies it itself.
+verify_jwt = false
+
+[functions.partner-billing]
+# Same as partner-custom-fields: a Google access token is verified inside the function.
+verify_jwt = false

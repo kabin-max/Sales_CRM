@@ -15,6 +15,7 @@ import { useToast } from '../../context/ToastContext';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { AgreementPreviewModal } from './AgreementPreviewModal';
 import type { CmsKycDocStatus, CmsPartnerKyc, CmsPartnerProfile } from '../../types/cms';
+import { getKathmanduDateString } from '../../lib/formatters';
 
 function getKycObject(partner: CmsPartnerProfile | null): CmsPartnerKyc | null {
   if (!partner?.partner_kyc) return null;
@@ -57,9 +58,7 @@ export const PartnerPortalManagementTab: React.FC = () => {
   // Physical Agreement Upload
   const [uploadingAgreement, setUploadingAgreement] = useState(false);
   const [agreementTitle, setAgreementTitle] = useState('Signed Physical Agreement');
-  const [agreementStartDate, setAgreementStartDate] = useState(() =>
-    new Date().toISOString().split('T')[0]
-  );
+  const [agreementStartDate, setAgreementStartDate] = useState(() => getKathmanduDateString());
   const [selectedAgreementFile, setSelectedAgreementFile] = useState<File | null>(null);
   const [deletingContractId, setDeletingContractId] = useState<string | null>(null);
   const [contractToDelete, setContractToDelete] = useState<{ id: string; title: string } | null>(
@@ -105,7 +104,7 @@ export const PartnerPortalManagementTab: React.FC = () => {
     setPartnerDiscountRate(partner.partner_discount_rate || 0);
     setSelectedAgreementFile(null);
     setAgreementTitle('Signed Physical Agreement');
-    setAgreementStartDate(new Date().toISOString().split('T')[0]);
+    setAgreementStartDate(getKathmanduDateString());
     if (agreementFileInputRef.current) agreementFileInputRef.current.value = '';
     setActiveTab('kyc');
 

@@ -104,7 +104,6 @@ interface DepartmentRawData {
   profiles: Profile[];
   leads: Awaited<ReturnType<typeof crmStore.getLeads>>;
   clients: Awaited<ReturnType<typeof crmStore.getClients>>;
-  deals: Awaited<ReturnType<typeof crmStore.getDeals>>;
   dailyLogs: Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>;
   handoffs: Awaited<ReturnType<typeof crmStore.getHandoffTasks>>;
   emailRequests: Awaited<ReturnType<typeof crmStore.getEmailProvisioningRequests>>;
@@ -201,10 +200,9 @@ async function loadRawData(
       .catch(() => []),
   ]);
 
-  const [leads, clients, deals, dailyLogs, handoffs, emailRequests] = await Promise.all([
+  const [leads, clients, dailyLogs, handoffs, emailRequests] = await Promise.all([
     needs.sales ? crmStore.getLeads().catch(() => []) : Promise.resolve([]),
     needs.sales ? crmStore.getClients().catch(() => []) : Promise.resolve([]),
-    needs.sales ? crmStore.getDeals().catch(() => []) : Promise.resolve([]),
     needs.workspace || needs.sales
       ? crmStore.getDailyProgressLogs().catch(() => [])
       : Promise.resolve([]),
@@ -239,7 +237,6 @@ async function loadRawData(
     profiles,
     leads,
     clients,
-    deals,
     dailyLogs,
     handoffs,
     emailRequests,
@@ -293,53 +290,48 @@ function computeSales(raw: DepartmentRawData, start: string, end: string): Depar
   const result = emptyComputation();
   const leads = raw.leads.filter((l) => !l.is_deleted);
   const clients = raw.clients.filter((c) => !c.is_deleted);
-  const deals = raw.deals.filter((d) => !d.is_deleted);
-  const wonDeals = deals.filter((d) => d.stage === 'won');
-  const wonRevenue = wonDeals
-    .filter((d) => inPeriod(d.closed_at || d.updated_at, start, end))
-    .reduce((sum, d) => sum + (d.deal_value_npr || d.deal_value || 0), 0);
-  const pipelineValue = deals
-    .filter((d) => d.stage !== 'won' && d.stage !== 'lost')
-    .reduce((sum, d) => sum + (d.deal_value_npr || d.deal_value || 0), 0);
+  // A client counts in the period it was onboarded; its agreed value is the
+  // period's revenue. Open leads' estimates make up the pipeline.
+  const onboardedAt = (c: (typeof clients)[number]) => c.converted_at || c.created_at;
+  const clientValue = (c: (typeof clients)[number]) => Number(c.onboarded_value_npr) || 0;
+  const periodClients = clients.filter((c) => inPeriod(onboardedAt(c), start, end));
+  const onboardedRevenue = periodClients.reduce((sum, c) => sum + clientValue(c), 0);
+  const openLeads = leads.filter((l) => l.status !== 'converted' && l.status !== 'disqualified');
+  const pipelineValue = openLeads.reduce(
+    (sum, l) => sum + (l.estimated_value_npr ?? l.expected_value_npr ?? 0),
+    0,
+  );
   const periodLeads = leads.filter((l) => inPeriod(l.created_at, start, end));
   const convertedLeads = leads.filter((l) => l.status === 'converted' && inPeriod(l.converted_at || l.updated_at, start, end));
 
   result.kpis = [
-    { key: 'won_revenue', label: 'Won Revenue', value: `NPR ${Math.round(wonRevenue).toLocaleString()}`, subtext: `${wonDeals.length} won deals`, to: '/dashboard' },
-    { key: 'pipeline', label: 'Pipeline Value', value: `NPR ${Math.round(pipelineValue).toLocaleString()}`, subtext: `${deals.length - wonDeals.length} active deals`, to: '/dashboard' },
-    { key: 'clients', label: 'Clients Onboarded', value: clients.filter((c) => inPeriod(c.created_at, start, end)).length, subtext: `${clients.length} total clients`, to: '/clients' },
+    { key: 'won_revenue', label: 'Onboarded Revenue', value: `NPR ${Math.round(onboardedRevenue).toLocaleString()}`, subtext: `${periodClients.length} clients onboarded`, to: '/clients' },
+    { key: 'pipeline', label: 'Pipeline Value', value: `NPR ${Math.round(pipelineValue).toLocaleString()}`, subtext: `${openLeads.length} open leads`, to: '/leads/pipeline' },
+    { key: 'clients', label: 'Clients Onboarded', value: periodClients.length, subtext: `${clients.length} total clients`, to: '/clients' },
     { key: 'leads', label: 'Leads', value: periodLeads.length, subtext: `${convertedLeads.length} converted`, to: '/leads/pipeline' },
   ];
 
   result.statusBreakdown = [
-    { label: 'New', count: deals.filter((d) => d.stage === 'new').length, tone: 'neutral' },
-    { label: 'Contacted', count: deals.filter((d) => d.stage === 'contacted').length, tone: 'blue' },
-    { label: 'Quoted', count: deals.filter((d) => d.stage === 'quoted').length, tone: 'blue' },
-    { label: 'Negotiation', count: deals.filter((d) => d.stage === 'negotiation').length, tone: 'amber' },
-    { label: 'Won', count: wonDeals.length, tone: 'emerald' },
-    { label: 'Lost', count: deals.filter((d) => d.stage === 'lost').length, tone: 'rose' },
+    { label: 'New', count: leads.filter((l) => l.status === 'new').length, tone: 'neutral' },
+    { label: 'Contacted', count: leads.filter((l) => l.status === 'contacted').length, tone: 'blue' },
+    { label: 'Qualified', count: leads.filter((l) => l.status === 'qualified').length, tone: 'amber' },
+    { label: 'Converted', count: leads.filter((l) => l.status === 'converted').length, tone: 'emerald' },
+    { label: 'Not Interested', count: leads.filter((l) => l.status === 'disqualified').length, tone: 'rose' },
   ];
 
   result.metricValues = {
-    revenue_npr: wonRevenue,
-    clients_onboarded: clients.filter((c) => inPeriod(c.created_at, start, end)).length,
-    deals_won: wonDeals.filter((d) => inPeriod(d.closed_at || d.updated_at, start, end)).length,
+    revenue_npr: onboardedRevenue,
+    clients_onboarded: periodClients.length,
     daily_calls: raw.dailyLogs.reduce((sum, l) => sum + (l.callsCount ?? l.calls_count ?? 0), 0),
     daily_meetings: raw.dailyLogs.reduce((sum, l) => sum + (l.meetingsCount ?? l.meetings_count ?? 0), 0),
   };
 
   for (const member of raw.profiles) {
-    const memberDeals = deals.filter((d) => d.owner_id === member.id);
-    const memberWon = memberDeals.filter((d) => d.stage === 'won');
+    const memberClients = periodClients.filter((c) => c.owner_id === member.id);
     const memberLogs = raw.dailyLogs.filter((l) => (l.userId || l.user_id) === member.id);
     result.employeeMetricValues.set(member.id, {
-      revenue_npr: memberWon
-        .filter((d) => inPeriod(d.closed_at || d.updated_at, start, end))
-        .reduce((sum, d) => sum + (d.deal_value_npr || d.deal_value || 0), 0),
-      clients_onboarded: clients.filter(
-        (c) => c.owner_id === member.id && inPeriod(c.created_at, start, end),
-      ).length,
-      deals_won: memberWon.filter((d) => inPeriod(d.closed_at || d.updated_at, start, end)).length,
+      revenue_npr: memberClients.reduce((sum, c) => sum + clientValue(c), 0),
+      clients_onboarded: memberClients.length,
       daily_calls: memberLogs.reduce((sum, l) => sum + (l.callsCount ?? l.calls_count ?? 0), 0),
       daily_meetings: memberLogs.reduce(
         (sum, l) => sum + (l.meetingsCount ?? l.meetings_count ?? 0),
@@ -350,19 +342,16 @@ function computeSales(raw: DepartmentRawData, start: string, end: string): Depar
 
   result.unassignedCounts = {
     leads: leads.filter((l) => !l.owner_id).length,
-    deals: deals.filter((d) => !d.owner_id).length,
+    clients: clients.filter((c) => !c.owner_id).length,
   };
 
-  result.recentActivity = recentItems(
-    deals,
-    (d) => d.created_at,
-  ).map((deal) => ({
-    id: deal.id,
-    title: deal.title,
-    meta: `${deal.stage} · NPR ${Math.round(deal.deal_value_npr || deal.deal_value || 0).toLocaleString()}`,
-    status: deal.stage,
-    date: safeDate(deal.created_at),
-    to: '/clients',
+  result.recentActivity = recentItems(clients, onboardedAt).map((client) => ({
+    id: client.id,
+    title: client.company_name || client.contact_name,
+    meta: `Onboarded · NPR ${Math.round(clientValue(client)).toLocaleString()}`,
+    status: 'onboarded',
+    date: safeDate(onboardedAt(client)),
+    to: `/admin/sales/clients?id=${client.id}`,
   }));
   return result;
 }
@@ -828,8 +817,7 @@ function buildEmployeeRows(
       if (legacy) {
         targetValues.revenue_npr = targetValues.revenue_npr ?? legacy.revenue_target_npr ?? 0;
         targetValues.clients_onboarded =
-          targetValues.clients_onboarded ?? legacy.clients_target ?? legacy.deals_won_target ?? 0;
-        targetValues.deals_won = targetValues.deals_won ?? legacy.deals_won_target ?? 0;
+          targetValues.clients_onboarded ?? legacy.clients_target ?? 0;
       }
     }
 
