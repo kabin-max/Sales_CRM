@@ -45,6 +45,7 @@ import {
 import { marketingApiPlugin, resolveDmDbPath } from './server/marketingApi';
 import { customFieldsDevPlugin } from './server/customFieldsDevPlugin';
 import { partnerBillingDevPlugin } from './server/partnerBillingDevPlugin';
+import { hrmsDevPlugin } from './server/hrmsDevPlugin';
 import {
   createPortalPublisher,
   portalPublisherEnabled,
@@ -58,6 +59,9 @@ const DB_PATH = path.resolve(__dirname, '.local-crm-db.json');
 /** Dev store for partner custom fields (production uses the dedicated CRM Supabase project). */
 const CUSTOM_FIELDS_STORE_PATH = path.resolve(__dirname, '.local-crm-custom-fields.json');
 const PARTNER_BILLS_STORE_PATH = path.resolve(__dirname, '.local-crm-partner-bills.json');
+/** Dev HRMS store and private files (production: the shared project via the `hrms` Edge Function). */
+const HRMS_STORE_PATH = path.resolve(__dirname, '.local-crm-hrms.json');
+const HRMS_FILES_DIR = path.resolve(__dirname, '.local-crm-hrms-files');
 
 function readDevDb(): DevDbRecord {
   if (!fs.existsSync(DB_PATH)) return {};
@@ -1451,6 +1455,19 @@ export default defineConfig(({ mode, command }) => {
         rejectCrossOrigin,
         readJsonBody,
         sendJson,
+      }),
+      hrmsDevPlugin({
+        storePath: HRMS_STORE_PATH,
+        filesDir: HRMS_FILES_DIR,
+        devPort,
+        resolveActor: (authHeader, devTokenHeader) =>
+          resolveActor(authHeader, devTokenHeader, allowedDomains, devQuickLoginEnabled, googleClientId, readDevDb),
+        readDevDb,
+        rejectCrossOrigin,
+        readJsonBody,
+        sendJson,
+        resendApiKey: localEnv.RESEND_API_KEY || undefined,
+        emailFrom: localEnv.HR_EMAIL_FROM || undefined,
       }),
     ],
     define: {

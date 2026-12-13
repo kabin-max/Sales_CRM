@@ -63,3 +63,8 @@ docs/
 .aider*
 .local-crm-partner-bills.json
 .local-crm-partner-bills.json.tmp
+
+# Dev HRMS store and private uploads (CVs, offers, onboarding documents)
+.local-crm-hrms.json
+.local-crm-hrms.json.tmp
+.local-crm-hrms-files/
