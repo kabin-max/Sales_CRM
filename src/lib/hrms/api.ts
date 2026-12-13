@@ -15,6 +15,12 @@ import type {
   Notification,
   Offer,
   OfferDetails,
+  Onboarding,
+  OnboardingDocument,
+  OnboardingPersonal,
+  OnboardingStatus,
+  DocumentRequirement,
+  SensitiveField,
   OrgDepartment,
   PipelineStatus,
   RoleGrant,
@@ -31,6 +37,66 @@ export type { ApplicationDetail, ApplicationSummary, RecruitmentDashboard, Inter
 export { HrClientError, HRMS_UPDATED_EVENT, fileToUpload, base64ToBlobUrl, hrTransport } from './client';
 export { TRANSITIONS, CLOSED_STATUSES } from '../../../supabase/functions/_shared/hrms/pipeline.ts';
 export { TEMPLATE_VARIABLES } from '../../../supabase/functions/_shared/hrms/templates.ts';
+
+export interface OnboardingSummary {
+  id: string;
+  onboarding_code: string;
+  application_id: string;
+  full_name: string;
+  job_title: string | null;
+  joining_date: string | null;
+  status: OnboardingStatus;
+  documents_pending: number;
+  documents_verified: number;
+  tasks_done: number;
+  tasks_total: number;
+  profile_id: string | null;
+  created_at: string;
+}
+
+export interface OnboardingDetail {
+  onboarding: Omit<Onboarding, 'token_hash'>;
+  application: { id: string; application_code: string | null; pipeline_status: PipelineStatus };
+  requirements: DocumentRequirement[];
+  documents: Array<Omit<OnboardingDocument, 'file_path'> & { sensitive: boolean }>;
+  sensitive: Record<SensitiveField, string | null>;
+  sensitive_provided: boolean;
+  missing_for_verification: string[];
+  email_request: { id: string; status: string; provisioned_email: string | null } | null;
+  can: { reveal_sensitive: boolean; view_sensitive_documents: boolean; cancel: boolean };
+  people: Record<string, string>;
+}
+
+export interface OnboardingDefaults {
+  joining_date: string | null;
+  job_title: string | null;
+  employment_type: string | null;
+  org_department_id: string | null;
+  designation_id: string | null;
+  workspace_department_code: string | null;
+  manager_id: string | null;
+  requested_company_email: string | null;
+}
+
+export interface PublicOnboarding {
+  company_name: string;
+  full_name: string;
+  job_title: string | null;
+  joining_date: string | null;
+  status: OnboardingStatus;
+  editable: boolean;
+  changes_note: string | null;
+  personal: OnboardingPersonal | null;
+  sensitive_on_file: Record<SensitiveField, boolean>;
+  requirements: Array<{
+    doc_type: string;
+    label: string;
+    description: string | null;
+    required: boolean;
+    uploaded: { file_name: string; status: 'pending' | 'verified' | 'rejected'; review_note: string | null; uploaded_at: string } | null;
+  }>;
+  missing: string[];
+}
 
 export interface HrMe {
   profile_id: string | null;
@@ -125,12 +191,34 @@ export const hrApi = {
   notifications: () => hrRequest<Notification[]>('GET', '/notifications'),
   readNotification: (id: string) => hrRequest<{ ok: true }>('POST', `/notifications/${id}/read`, {}),
 
+  // onboarding
+  onboardingDefaults: (appId: string) => hrRequest<OnboardingDefaults>('GET', `/applications/${appId}/onboarding-defaults`),
+  startOnboarding: (appId: string, body: object) => hrRequest<Omit<Onboarding, 'token_hash'>>('POST', `/applications/${appId}/onboarding`, body),
+  onboardingList: (q: { application_id?: string; status?: string } = {}) => hrRequest<OnboardingSummary[]>('GET', '/onboarding', undefined, q),
+  onboarding: (id: string) => hrRequest<OnboardingDetail>('GET', `/onboarding/${id}`),
+  updateOnboarding: (id: string, body: Record<string, unknown>) => hrRequest<Omit<Onboarding, 'token_hash'>>('PATCH', `/onboarding/${id}`, body),
+  onboardingAction: (id: string, action: 'resend' | 'verify' | 'complete' | 'request-changes' | 'cancel' | 'tasks', body: Record<string, unknown> = {}) =>
+    hrRequest<Omit<Onboarding, 'token_hash'>>('POST', `/onboarding/${id}/${action}`, body),
+  revealSensitive: (id: string, purpose: string) => hrRequest<Record<SensitiveField, string | null>>('POST', `/onboarding/${id}/sensitive`, { purpose }),
+  sensitiveAccessLog: (id: string) =>
+    hrRequest<Array<{ id: string; subject: string; accessed_by_email: string; purpose: string; created_at: string }>>('GET', `/onboarding/${id}/access-log`),
+  onboardingDocumentLink: (docId: string) => hrRequest<{ url: string; file_name: string }>('GET', `/onboarding-documents/${docId}/link`),
+  reviewOnboardingDocument: (docId: string, body: { decision: 'verified' | 'rejected'; note?: string }) => hrRequest<unknown>('POST', `/onboarding-documents/${docId}/review`, body),
+  documentRequirements: () => hrRequest<DocumentRequirement[]>('GET', '/document-requirements'),
+  saveDocumentRequirement: (id: string | null, body: Partial<DocumentRequirement>) =>
+    id ? hrRequest<DocumentRequirement>('PATCH', `/document-requirements/${id}`, body) : hrRequest<DocumentRequirement>('POST', '/document-requirements', body),
+
   // public (careers page, candidate links)
   publicJobs: () => hrRequest<PublicJob[]>('GET', '/public/jobs'),
   apply: (body: Record<string, unknown>) => hrRequest<ApplyResult>('POST', '/public/apply', body),
   publicOffer: (token: string) => hrRequest<CandidateOfferView & { pdf: string }>('GET', `/public/offers/${token}`),
   respondOffer: (token: string, body: { response: 'accepted' | 'declined'; full_name: string; note?: string }) =>
     hrRequest<{ status: string }>('POST', `/public/offers/${token}/respond`, body),
+  publicOnboarding: (token: string) => hrRequest<PublicOnboarding>('GET', `/public/onboarding/${token}`),
+  savePublicOnboarding: (token: string, body: Record<string, unknown>) => hrRequest<PublicOnboarding>('POST', `/public/onboarding/${token}`, body),
+  uploadOnboardingDocument: (token: string, docType: string, file: Upload) =>
+    hrRequest<PublicOnboarding>('POST', `/public/onboarding/${token}/documents`, { doc_type: docType, file }),
+  submitOnboarding: (token: string) => hrRequest<PublicOnboarding>('POST', `/public/onboarding/${token}/submit`, {}),
 };
 
 export type { Candidate };

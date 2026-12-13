@@ -54,6 +54,20 @@ function writeHrStore(storePath: string, state: HrState): void {
   fs.renameSync(tmp, storePath);
 }
 
+/**
+ * The dev CRM DB has no departments table (it uses codes), so give the HR store
+ * the six workspaces with stable ids. Company-account requests filed by
+ * onboarding stay in the HR store in dev: create the employee in the CRM dev
+ * Team page with the requested company email and the scheduled run links it.
+ */
+async function seedDevWorkspaces(repo: MemoryHrRepo): Promise<void> {
+  const have = await repo.list<{ code: string }>('departments');
+  const names: Record<string, string> = { admin: 'Administration', marketing: 'Marketing', hr: 'Human Resources', sales: 'Sales', finance: 'Finance', support: 'Support' };
+  for (const [code, name] of Object.entries(names)) {
+    if (!have.some((d) => d.code === code)) await repo.insert('departments', { id: `dev-dept-${code}`, code, name });
+  }
+}
+
 /** The CRM dev DB profiles as the HR directory (department code + org role resolved like the app). */
 export function directoryFromDevDb(db: DevDbRecord): DirectoryProfile[] {
   const depts = new Map((db.departments ?? []).map((d) => [String(d.id), String(d.code ?? '')]));
@@ -189,6 +203,7 @@ export async function handleHrmsDevRequest(
     try {
       const repo = new MemoryHrRepo(readHrStore(cfg.storePath), (s) => writeHrStore(cfg.storePath, s));
       repo.setDirectory(directory);
+      await seedDevWorkspaces(repo);
       const make = (r: typeof repo) =>
         new HrContext({ actor, repo: r, files: createLocalFileStore(cfg.filesDir, cfg.devPort), mailer: devMailer(cfg) });
       const route = { method: req.method || 'GET', path: p, query: url.searchParams, body };

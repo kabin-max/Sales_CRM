@@ -176,4 +176,15 @@ export class PostgresHrRepo implements HrRepo {
     );
     return rows;
   }
+
+  async completeProfile(profileId: string, patch: { manager_id: string | null; joined_on: string | null; job_title: string | null }): Promise<void> {
+    await this.run(
+      `UPDATE public.profiles
+          SET manager_id = coalesce(manager_id, $2::uuid),
+              joined_on  = coalesce(joined_on, $3::date),
+              job_title  = coalesce(nullif(job_title, ''), $4)
+        WHERE id = $1::uuid`,
+      [profileId, patch.manager_id, patch.joined_on, patch.job_title],
+    );
+  }
 }

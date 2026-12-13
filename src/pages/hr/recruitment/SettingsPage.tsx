@@ -6,6 +6,7 @@ import {
   hrApi,
   REPORTING_LEVELS,
   type Designation,
+  type DocumentRequirement,
   type HrSettings,
   type OrgDepartment,
 } from '@/lib/hrms/api';
@@ -27,8 +28,127 @@ export const SettingsPage: React.FC = () => (
     <Grants />
     <Departments />
     <Designations />
+    <DocumentRequirements />
   </>
 );
+
+const DocumentRequirements: React.FC = () => {
+  const { data, error, loading, reload } = useHrLoad(() => hrApi.documentRequirements(), []);
+  const [editing, setEditing] = useState<Partial<DocumentRequirement> | null>(null);
+  return (
+    <Section
+      title="Onboarding documents"
+      actions={
+        <button className="crm-btn-secondary h-7 px-2.5 text-[11px]" onClick={() => setEditing({ required: true, sensitive: false, is_active: true, sort_order: 100 })}>
+          <Plus size={12} weight="bold" /> Add document
+        </button>
+      }
+    >
+      <p className="mb-3 text-xs text-slate-500">
+        What every new hire uploads. Mark identity documents (citizenship, PAN, passport…) as sensitive: only HR administrators can open them, and each opening is logged.
+      </p>
+      {error ? (
+        <ErrorState message={error} onRetry={reload} />
+      ) : loading && !data ? (
+        <Loading rows={2} />
+      ) : (
+        <table className="crm-table">
+          <thead>
+            <tr>
+              <th>Document</th>
+              <th>Required</th>
+              <th>Sensitive</th>
+              <th>Status</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {(data ?? []).map((r) => (
+              <tr key={r.id}>
+                <td>
+                  <div className="font-medium text-slate-900">{r.label}</div>
+                  {r.description && <div className="text-[11px] text-slate-500">{r.description}</div>}
+                </td>
+                <td>{r.required ? 'Yes' : 'Optional'}</td>
+                <td>{r.sensitive ? <Badge tone="amber">Sensitive</Badge> : '—'}</td>
+                <td>
+                  <Badge tone={r.is_active ? 'emerald' : 'neutral'}>{r.is_active ? 'active' : 'inactive'}</Badge>
+                </td>
+                <td className="text-right">
+                  <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(r)}>
+                    Edit
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {editing && <RequirementDialog req={editing} onClose={() => setEditing(null)} />}
+    </Section>
+  );
+};
+
+const RequirementDialog: React.FC<{ req: Partial<DocumentRequirement>; onClose: () => void }> = ({ req, onClose }) => {
+  const [form, setForm] = useState({
+    label: req.label ?? '',
+    description: req.description ?? '',
+    required: req.required ?? true,
+    sensitive: req.sensitive ?? false,
+    is_active: req.is_active ?? true,
+    sort_order: req.sort_order ?? 100,
+  });
+  const { busy, error, fields, submit } = useSubmit();
+  return (
+    <Modal
+      open
+      title={req.id ? 'Edit document' : 'Add document'}
+      onClose={onClose}
+      busy={busy}
+      footer={
+        <>
+          <button className="crm-btn-secondary" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" form="req-form" className="crm-btn-primary" disabled={busy}>
+            Save
+          </button>
+        </>
+      }
+    >
+      <form
+        id="req-form"
+        className="space-y-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (await submit(() => hrApi.saveDocumentRequirement(req.id ?? null, { ...form, description: form.description || null }))) onClose();
+        }}
+      >
+        <FormError message={error} />
+        <Field label="Document name" required error={fields.label}>
+          <input className="crm-input w-full" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} autoFocus />
+        </Field>
+        <Field label="Instructions for the new hire" error={fields.description}>
+          <input className="crm-input w-full" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+        </Field>
+        <Field label="Order" error={fields.sort_order}>
+          <input type="number" min={0} className="crm-input w-32" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: Number(e.target.value) })} />
+        </Field>
+        {(
+          [
+            ['required', 'Required before submitting'],
+            ['sensitive', 'Identity document (HR administrators only)'],
+            ['is_active', 'Active'],
+          ] as const
+        ).map(([k, label]) => (
+          <label key={k} className="flex items-center gap-2 text-xs text-slate-700">
+            <input type="checkbox" checked={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.checked })} /> {label}
+          </label>
+        ))}
+      </form>
+    </Modal>
+  );
+};
 
 const GeneralSettings: React.FC = () => {
   const { data, error, loading, reload } = useHrLoad(() => hrApi.settings(), []);

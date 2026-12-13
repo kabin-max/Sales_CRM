@@ -66,7 +66,8 @@ const ROUTES = [
   '/hr/recruitment', '/hr/recruitment/applications', '/hr/recruitment/applications?view=board',
   '/hr/recruitment/applications/missing', '/hr/recruitment/jobs', '/hr/recruitment/jobs/new',
   '/hr/recruitment/jobs/missing', '/hr/recruitment/interviews', '/hr/recruitment/approvals',
-  '/hr/recruitment/templates', '/hr/recruitment/settings',
+  '/hr/recruitment/templates', '/hr/recruitment/settings', '/hr/recruitment/onboarding',
+  '/hr/recruitment/onboarding/missing', `/onboarding/${'c'.repeat(64)}`,
   '/apply', '/apply/missing', `/offer/${'a'.repeat(64)}`,
   '/totally/unknown',
 ];

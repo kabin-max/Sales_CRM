@@ -44,6 +44,8 @@ import { TemplatesPage } from './pages/hr/recruitment/TemplatesPage';
 import { SettingsPage } from './pages/hr/recruitment/SettingsPage';
 import { CareersApplyPage, CareersListPage } from './pages/public/CareersApplyPage';
 import { OfferResponsePage } from './pages/public/OfferResponsePage';
+import { OnboardingPortalPage } from './pages/public/OnboardingPortalPage';
+import { OnboardingDetailPage, OnboardingListPage } from './pages/hr/recruitment/OnboardingPages';
 import { BillingPage } from './pages/finance/BillingPage';
 import AwsInvoiceCleanerPage from './pages/finance/AwsInvoiceCleanerPage';
 import { PartnerFieldsPage } from './pages/finance/PartnerFieldsPage';
@@ -113,6 +115,7 @@ export const App: React.FC = () => {
       <Route path="/apply" element={<CareersListPage />} />
       <Route path="/apply/:jobId" element={<CareersApplyPage />} />
       <Route path="/offer/:token" element={<OfferResponsePage />} />
+      <Route path="/onboarding/:token" element={<OnboardingPortalPage />} />
 
       {/* Authenticated Workspace */}
       <Route
@@ -435,6 +438,8 @@ export const App: React.FC = () => {
           <Route path="applications/:id" element={<ApplicationDetailPage />} />
           <Route path="jobs" element={<JobsPage />} />
           <Route path="jobs/:id" element={<JobEditorPage />} />
+          <Route path="onboarding" element={<OnboardingListPage />} />
+          <Route path="onboarding/:id" element={<OnboardingDetailPage />} />
           <Route path="interviews" element={<InterviewsPage />} />
           <Route path="approvals" element={<ApprovalsPage />} />
           <Route path="templates" element={<TemplatesPage />} />

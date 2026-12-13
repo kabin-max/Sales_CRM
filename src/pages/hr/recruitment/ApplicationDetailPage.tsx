@@ -44,6 +44,7 @@ import {
   type OfferAction,
   type ReasonAction,
 } from './dialogs';
+import { ApplicationOnboardingSection } from './OnboardingPages';
 import { Badge, Empty, ErrorState, errorText, fmtDate, fmtDateTime, fmtMoney, fmtTime, KeyValue, Loading, nepalToday, Section, StatusBadge, useHrLoad, useRecruitment } from './ui';
 
 type OfferView = Omit<Offer, 'response_token_hash'>;
@@ -548,9 +549,13 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
                 </button>
               )}
               {app.pipeline_status === 'offer_accepted' && (
-                <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800">Offer accepted. The next step is onboarding: the candidate becomes an employee once onboarding is completed.</p>
+                <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-xs text-emerald-800">Offer accepted. Next: onboarding (below) — the candidate becomes an employee when onboarding is completed.</p>
               )}
             </Section>
+          )}
+
+          {me.can.manage_recruitment && (app.pipeline_status === 'offer_accepted' || app.pipeline_status === 'hired') && (
+            <ApplicationOnboardingSection appId={appId} canStart={app.pipeline_status === 'offer_accepted'} />
           )}
 
           {/* Emails */}

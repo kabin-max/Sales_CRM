@@ -7,6 +7,10 @@
  *   POST /public/apply                     submit an application (+ CV, base64)
  *   GET  /public/offers/:token             offer for the candidate
  *   POST /public/offers/:token/respond     accept / decline
+ *   GET  /public/onboarding/:token         the new hire's onboarding form
+ *   POST /public/onboarding/:token         save personal / identity / bank details
+ *   POST /public/onboarding/:token/documents   upload a document (base64)
+ *   POST /public/onboarding/:token/submit  submit for HR review
  * Scheduled (x-cron-secret):
  *   POST /internal/run-scheduled           close expired jobs, finish intake, reminders, expire offers
  * Everything else requires a signed-in employee; permissions are checked in the modules.
@@ -18,6 +22,7 @@ import * as intake from './intake.ts';
 import * as interviews from './interviews.ts';
 import * as jobs from './jobs.ts';
 import * as offers from './offers.ts';
+import * as onboarding from './onboarding.ts';
 import * as recruitment from './recruitment.ts';
 import { HrError } from './types.ts';
 
@@ -59,6 +64,14 @@ export async function routePublic(ctx: HrContext, req: RouteRequest): Promise<Ro
       ? ok({ error: 'This offer has expired. Please contact our HR team.', code: 'OFFER_EXPIRED' }, 410)
       : ok(out);
   }
+  if ((m = /^\/public\/onboarding\/([a-f0-9]{64})$/.exec(path))) {
+    if (method === 'GET') return ok(await onboarding.publicGetOnboarding(ctx, m[1]));
+    if (method === 'POST') return ok(await onboarding.publicSaveOnboarding(ctx, m[1], req.body));
+  }
+  if ((m = /^\/public\/onboarding\/([a-f0-9]{64})\/documents$/.exec(path)) && method === 'POST') {
+    return ok(await onboarding.publicUploadDocument(ctx, m[1], req.body));
+  }
+  if ((m = /^\/public\/onboarding\/([a-f0-9]{64})\/submit$/.exec(path)) && method === 'POST') return ok(await onboarding.publicSubmit(ctx, m[1]));
   throw new HrError(404, 'NO_ROUTE', 'Unknown endpoint.');
 }
 
@@ -68,6 +81,7 @@ export async function runScheduled(ctx: HrContext): Promise<Record<string, numbe
     intake_processed: await intake.processPendingIntake(ctx),
     reminders_sent: await interviews.sendDueReminders(ctx),
     offers_expired: await offers.expireOffers(ctx),
+    accounts_linked: await onboarding.syncProvisionedAccounts(ctx),
   };
 }
 
@@ -169,6 +183,30 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
   if (method === 'GET' && match(`/offers/${ID}/preview`)) return ok(await offers.previewOfferPdf(ctx, m![1]));
   if (method === 'GET' && match(`/offers/${ID}/document`)) return ok(await offers.getOfferDocument(ctx, m![1], q('which') === 'signed' ? 'signed' : 'offer'));
   if (method === 'POST' && match(`/offers/${ID}/signed`)) return ok(await offers.uploadSignedOffer(ctx, m![1], b));
+
+  // ---- onboarding ----------------------------------------------------------
+  if (method === 'GET' && match(`/applications/${ID}/onboarding-defaults`)) return ok(await onboarding.onboardingDefaults(ctx, m![1]));
+  if (method === 'POST' && match(`/applications/${ID}/onboarding`)) return ok(await onboarding.startOnboarding(ctx, m![1], b), 201);
+  if (method === 'GET' && path === '/onboarding') return ok(await onboarding.listOnboarding(ctx, { application_id: q('application_id'), status: q('status') }));
+  if (match(`/onboarding/${ID}`)) {
+    if (method === 'GET') return ok(await onboarding.getOnboarding(ctx, m![1]));
+    if (method === 'PATCH') return ok(await onboarding.updateOnboarding(ctx, m![1], b));
+  }
+  if (method === 'POST' && match(`/onboarding/${ID}/resend`)) return ok(await onboarding.resendInvitation(ctx, m![1]));
+  if (method === 'POST' && match(`/onboarding/${ID}/tasks`)) return ok(await onboarding.setTask(ctx, m![1], b));
+  if (method === 'POST' && match(`/onboarding/${ID}/request-changes`)) return ok(await onboarding.requestChanges(ctx, m![1], b));
+  if (method === 'POST' && match(`/onboarding/${ID}/verify`)) return ok(await onboarding.verifyOnboarding(ctx, m![1]));
+  if (method === 'POST' && match(`/onboarding/${ID}/complete`)) return ok(await onboarding.completeOnboarding(ctx, m![1]));
+  if (method === 'POST' && match(`/onboarding/${ID}/cancel`)) return ok(await onboarding.cancelOnboarding(ctx, m![1], b));
+  if (method === 'POST' && match(`/onboarding/${ID}/sensitive`)) return ok(await onboarding.revealSensitive(ctx, m![1], b));
+  if (method === 'GET' && match(`/onboarding/${ID}/access-log`)) return ok(await onboarding.accessLog(ctx, m![1]));
+  if (method === 'GET' && match(`/onboarding-documents/${ID}/link`)) return ok(await onboarding.documentLink(ctx, m![1]));
+  if (method === 'POST' && match(`/onboarding-documents/${ID}/review`)) return ok(await onboarding.reviewDocument(ctx, m![1], b));
+  if (path === '/document-requirements') {
+    if (method === 'GET') return ok(await onboarding.listRequirements(ctx));
+    if (method === 'POST') return ok(await onboarding.saveRequirement(ctx, null, b), 201);
+  }
+  if (method === 'PATCH' && match(`/document-requirements/${ID}`)) return ok(await onboarding.saveRequirement(ctx, m![1], b));
 
   // ---- templates / settings / grants / notifications -----------------------
   if (path === '/templates') {

@@ -320,6 +320,7 @@ export type EventKind =
   | 'decision'
   | 'offer'
   | 'email'
+  | 'onboarding'
   | 'system';
 
 export interface ApplicationEvent {
@@ -634,3 +635,196 @@ export const DEFAULT_SETTINGS: HrSettings = {
   retention_days: 730,
   hr_notification_email: null,
 };
+
+// ---------------------------------------------------------------------------
+// Onboarding (phase 5)
+// ---------------------------------------------------------------------------
+
+/**
+ * invited → submitted ⇄ changes_requested → verified → account_requested → completed.
+ * `account_requested`: an email-provisioning request was filed (the existing
+ * new-hire path); `completed`: the admin provisioned the account and the new
+ * profile is linked. `cancelled` from any state before completion.
+ */
+export const ONBOARDING_STATUSES = ['invited', 'submitted', 'changes_requested', 'verified', 'account_requested', 'completed', 'cancelled'] as const;
+export type OnboardingStatus = (typeof ONBOARDING_STATUSES)[number];
+
+export const ONBOARDING_STATUS_LABELS: Record<OnboardingStatus, string> = {
+  invited: 'Invited',
+  submitted: 'Submitted — review',
+  changes_requested: 'Changes requested',
+  verified: 'Verified',
+  account_requested: 'Account requested',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
+
+/** Non-sensitive personal details the new hire provides. */
+export interface OnboardingPersonal {
+  date_of_birth: string | null;
+  gender: string | null;
+  marital_status: string | null;
+  permanent_address: string | null;
+  current_address: string | null;
+  personal_phone: string | null;
+  emergency_contact_name: string | null;
+  emergency_contact_relation: string | null;
+  emergency_contact_phone: string | null;
+}
+
+export interface OnboardingTask {
+  id: string;
+  label: string;
+  done: boolean;
+  done_by: string | null;
+  done_at: string | null;
+}
+
+export interface Onboarding {
+  id: string;
+  onboarding_code: string;
+  application_id: string;
+  candidate_id: string | null;
+  offer_id: string | null;
+  full_name: string;
+  personal_email: string;
+  status: OnboardingStatus;
+  joining_date: string | null;
+  /** CRM workspace department (public.departments.code) the account goes into. */
+  workspace_department_code: string | null;
+  org_department_id: string | null;
+  designation_id: string | null;
+  job_title: string | null;
+  manager_id: string | null;
+  employment_type: EmploymentType | null;
+  requested_company_email: string | null;
+  personal: OnboardingPersonal | null;
+  tasks: OnboardingTask[];
+  /** sha256 of the candidate's link token (the token itself is only emailed). */
+  token_hash: string | null;
+  token_expires_at: string | null;
+  invited_at: string | null;
+  submitted_at: string | null;
+  verified_at: string | null;
+  verified_by: string | null;
+  changes_note: string | null;
+  email_request_id: string | null;
+  profile_id: string | null;
+  completed_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface DocumentRequirement {
+  id: string;
+  doc_type: string;
+  label: string;
+  description: string | null;
+  required: boolean;
+  /** Identity documents (citizenship, PAN…): only HR administrators can open them. */
+  sensitive: boolean;
+  is_active: boolean;
+  sort_order: number;
+  updated_at: string;
+}
+
+export const DEFAULT_DOCUMENT_REQUIREMENTS: ReadonlyArray<Pick<DocumentRequirement, 'doc_type' | 'label' | 'description' | 'required' | 'sensitive' | 'sort_order'>> = [
+  { doc_type: 'citizenship', label: 'Citizenship certificate (both sides)', description: null, required: true, sensitive: true, sort_order: 10 },
+  { doc_type: 'pan_card', label: 'PAN card', description: 'If you have one.', required: false, sensitive: true, sort_order: 20 },
+  { doc_type: 'photo', label: 'Passport-size photo', description: null, required: true, sensitive: false, sort_order: 30 },
+  { doc_type: 'academic', label: 'Highest academic certificate / transcript', description: null, required: true, sensitive: false, sort_order: 40 },
+  { doc_type: 'experience_letter', label: 'Experience / relieving letter', description: 'From your last employer, if any.', required: false, sensitive: false, sort_order: 50 },
+  { doc_type: 'signed_offer', label: 'Signed offer letter', description: null, required: false, sensitive: false, sort_order: 60 },
+];
+
+export const DEFAULT_ONBOARDING_TASKS = ['Company email account', 'Laptop / equipment issued', 'Policies acknowledged', 'Added to payroll', 'Orientation completed'];
+
+export type DocumentStatus = 'pending' | 'verified' | 'rejected';
+
+export interface OnboardingDocument {
+  id: string;
+  onboarding_id: string;
+  doc_type: string;
+  file_path: string;
+  file_name: string;
+  mime: string;
+  size_bytes: number;
+  status: DocumentStatus;
+  review_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  uploaded_at: string;
+  /** Superseded uploads stay for audit but are not current. */
+  is_current: boolean;
+}
+
+/**
+ * Sensitive identity and bank details. Stored apart from everything else, never
+ * returned in lists, masked by default, and every reveal is logged.
+ */
+export interface SensitiveInfo {
+  id: string;
+  onboarding_id: string;
+  profile_id: string | null;
+  citizenship_no: string | null;
+  citizenship_issue_district: string | null;
+  citizenship_issue_date: string | null;
+  pan_no: string | null;
+  bank_name: string | null;
+  bank_branch: string | null;
+  bank_account_name: string | null;
+  bank_account_no: string | null;
+  updated_at: string;
+  updated_by: string | null;
+}
+
+export const SENSITIVE_FIELDS = [
+  'citizenship_no',
+  'citizenship_issue_district',
+  'citizenship_issue_date',
+  'pan_no',
+  'bank_name',
+  'bank_branch',
+  'bank_account_name',
+  'bank_account_no',
+] as const;
+export type SensitiveField = (typeof SENSITIVE_FIELDS)[number];
+
+export interface SensitiveAccessLog {
+  id: string;
+  onboarding_id: string | null;
+  profile_id: string | null;
+  subject: string;
+  accessed_by: string | null;
+  accessed_by_email: string;
+  purpose: string;
+  fields: string[];
+  created_at: string;
+}
+
+/** Subset of public.email_provisioning_requests the HRMS files (existing new-hire path). */
+export interface EmailProvisioningRequest {
+  id: string;
+  full_name: string;
+  requested_company_email: string | null;
+  personal_email: string;
+  phone: string | null;
+  job_title: string | null;
+  department_id: string;
+  department_code: string;
+  requested_by: string;
+  notes: string | null;
+  status: 'pending' | 'provisioned' | 'rejected' | 'cancelled';
+  provisioned_email: string | null;
+  provisioned_user_id: string | null;
+  created_at: string;
+}
+
+/** public.departments (CRM workspaces), read-only. */
+export interface WorkspaceDepartment {
+  id: string;
+  code: string;
+  name: string;
+}

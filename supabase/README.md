@@ -114,8 +114,30 @@ which the trigger maps to the opening's status; its applicant list still reads
 `career_applications` (the legacy `status` column is kept in step). Deleting an
 application that already has interviews is refused (records are retained for audit).
 
+## Onboarding (migration 028)
+
+Accepted offer → HR starts onboarding → the new hire gets a personal link
+(`/onboarding/<token>`, 30 days, stored hashed) to enter personal, identity and bank
+details and upload the configured documents → HR reviews each document (rejecting with
+a note emails a fresh link) → HR verifies → **Complete** marks the application *Hired*
+and files **one** row in `email_provisioning_requests` (the existing new-hire path,
+Admin → Email Requests). When the administrator provisions the account, the scheduled
+run links the new `profiles` row back (manager, joining date, job title — only where
+empty) and emails the new hire. An existing account with the requested company email is
+linked instead of requesting a second one.
+
+Citizenship/PAN/bank details are in `hr_sensitive_info` (masked in every response; an HR
+administrator can reveal them with a stated reason, recorded in the append-only
+`hr_sensitive_access_log`). Identity documents are marked *sensitive* in Settings →
+Onboarding documents and only HR administrators can open them (each opening is logged).
+Deploy 028 with 027 (`supabase db push`); no new secrets.
+
+In local dev the company-account request stays in the dev HR store: create the employee
+in the dev Team page with the requested company email and run
+`POST /__crm_hrms/internal/run-scheduled` to link it.
+
 ## Verifying
 
 ```bash
-npx vitest run src/lib/__tests__/hrmsRecruitment.test.ts   # full flow + permissions + no-leak
+npx vitest run src/lib/__tests__/hrmsRecruitment.test.ts src/lib/__tests__/hrmsOnboarding.test.ts
 ```

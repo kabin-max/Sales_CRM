@@ -14,6 +14,7 @@ const TABS: Tab[] = [
   { to: '/hr/recruitment/applications', label: 'Candidates', show: (s) => s.me.can.manage_recruitment },
   { to: '/hr/recruitment/jobs', label: 'Job Openings', show: (s) => s.me.can.manage_recruitment },
   { to: '/hr/recruitment/interviews', label: 'Interviews', show: () => true },
+  { to: '/hr/recruitment/onboarding', label: 'Onboarding', show: (s) => s.me.can.manage_recruitment },
   { to: '/hr/recruitment/approvals', label: 'Approvals', show: () => true },
   { to: '/hr/recruitment/templates', label: 'Email Templates', show: (s) => s.me.can.manage_recruitment },
   { to: '/hr/recruitment/settings', label: 'Settings', show: (s) => s.me.can.administer_hr },

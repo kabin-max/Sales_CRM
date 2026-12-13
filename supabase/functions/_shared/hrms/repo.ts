@@ -125,6 +125,50 @@ export const TABLES = {
   notifications: {
     columns: ['id', 'user_id', 'type', 'title', 'body', 'link', 'read_at', 'created_at'],
   },
+  // ---- onboarding (migration 028) ----
+  hr_onboarding: {
+    columns: [
+      'id', 'onboarding_code', 'application_id', 'candidate_id', 'offer_id', 'full_name', 'personal_email', 'status',
+      'joining_date', 'workspace_department_code', 'org_department_id', 'designation_id', 'job_title', 'manager_id',
+      'employment_type', 'requested_company_email', 'personal', 'tasks', 'token_hash', 'token_expires_at', 'invited_at',
+      'submitted_at', 'verified_at', 'verified_by', 'changes_note', 'email_request_id', 'profile_id', 'completed_at',
+      'created_by', 'created_at', 'updated_at', 'version',
+    ],
+    json: ['personal', 'tasks'],
+    dates: ['joining_date'],
+    versioned: true,
+  },
+  hr_document_requirements: {
+    columns: ['id', 'doc_type', 'label', 'description', 'required', 'sensitive', 'is_active', 'sort_order', 'updated_at'],
+  },
+  hr_onboarding_documents: {
+    columns: [
+      'id', 'onboarding_id', 'doc_type', 'file_path', 'file_name', 'mime', 'size_bytes', 'status', 'review_note',
+      'reviewed_by', 'reviewed_at', 'uploaded_at', 'is_current',
+    ],
+  },
+  hr_sensitive_info: {
+    columns: [
+      'id', 'onboarding_id', 'profile_id', 'citizenship_no', 'citizenship_issue_district', 'citizenship_issue_date', 'pan_no',
+      'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_no', 'updated_at', 'updated_by',
+    ],
+    dates: ['citizenship_issue_date'],
+  },
+  hr_sensitive_access_log: {
+    columns: ['id', 'onboarding_id', 'profile_id', 'subject', 'accessed_by', 'accessed_by_email', 'purpose', 'fields', 'created_at'],
+    arrays: ['fields'],
+  },
+  /** Existing new-hire path (migration 010); the HRMS only files and reads requests. */
+  email_provisioning_requests: {
+    columns: [
+      'id', 'full_name', 'requested_company_email', 'personal_email', 'phone', 'job_title', 'department_id', 'department_code',
+      'requested_by', 'notes', 'status', 'provisioned_email', 'provisioned_user_id', 'created_at',
+    ],
+  },
+  /** CRM workspaces (migration 005), read-only. */
+  departments: {
+    columns: ['id', 'code', 'name'],
+  },
 } as const satisfies Record<string, TableSpec>;
 
 export type TableName = keyof typeof TABLES;
@@ -148,6 +192,12 @@ export interface HrRepo {
   transaction<T>(fn: (repo: HrRepo) => Promise<T>): Promise<T>;
   /** Read-only employee directory (public.profiles). */
   profiles(): Promise<DirectoryProfile[]>;
+  /**
+   * Fill the HR fields of a newly provisioned employee's profile (manager,
+   * joining date, job title) where they are still empty. Never creates a
+   * profile and never overwrites values someone already set.
+   */
+  completeProfile(profileId: string, patch: { manager_id: string | null; joined_on: string | null; job_title: string | null }): Promise<void>;
 }
 
 /** Private file storage (bucket `hr-private`). Never returns public URLs. */
