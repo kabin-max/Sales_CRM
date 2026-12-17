@@ -187,13 +187,19 @@ export async function getSettings(ctx: HrContext): Promise<HrSettings> {
 export async function saveSettings(ctx: HrContext, body: unknown): Promise<HrSettings> {
   const roles = await ctx.roles();
   ensure(roles.isHrAdmin, 'Only an HR administrator can change HR settings.');
+  const cur = await ctx.settings();
   const f = fields(body);
   const patch = {
     company_name: f.requiredText('company_name', 'Company name', 150),
     portal_url: f.url('portal_url', { required: true, label: 'Portal URL' })!.replace(/\/+$/, ''),
-    offers_require_approval: f.bool('offers_require_approval', true),
+    offers_require_approval: f.bool('offers_require_approval', cur.offers_require_approval),
     retention_days: f.number('retention_days', { required: true, min: 30, max: 3650, int: true, label: 'Retention period' })!,
     hr_notification_email: f.email('hr_notification_email', { label: 'HR notification email' }),
+    ats_enabled: f.bool('ats_enabled', cur.ats_enabled),
+    ats_pass_threshold:
+      f.number('ats_pass_threshold', { min: 1, max: 100, int: true, label: 'CV screening pass threshold (%)' }) ?? cur.ats_pass_threshold,
+    ats_auto_shortlist_email: f.bool('ats_auto_shortlist_email', cur.ats_auto_shortlist_email),
+    ats_auto_reject_email: f.bool('ats_auto_reject_email', cur.ats_auto_reject_email),
   };
   f.done();
   const rows = await ctx.repo.list<HrSettings & { id: string }>('hr_settings');

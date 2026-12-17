@@ -17,6 +17,10 @@ interface ImportMetaEnv {
   readonly VITE_FEATURE_PARTNER_CUSTOM_FIELDS?: string;
   /** "true" once the hrms Edge Function and migration 027 are deployed to the shared project. */
   readonly VITE_FEATURE_HRMS?: string;
+  /** Optional in dev: "true" syncs live Supabase careers/applications into /__crm_hrms for dummy/local testing. */
+  readonly VITE_HRMS_USE_LIVE?: string;
+  /** Optional in dev: "true" bypasses /__crm_hrms and calls the deployed Edge Function directly (requires Google Sign-In). */
+  readonly VITE_HRMS_FORCE_EDGE?: string;
 }
 
 interface ImportMeta {

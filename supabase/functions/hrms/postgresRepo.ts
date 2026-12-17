@@ -169,7 +169,8 @@ export class PostgresHrRepo implements HrRepo {
       `SELECT p.id::text AS id, lower(p.email) AS email, coalesce(p.full_name, p.email) AS full_name,
               coalesce(p.department_code, d.code, p.role, '') AS department_code,
               coalesce(p.org_role, 'employee') AS org_role, coalesce(p.status, 'active') AS status,
-              p.job_title, p.manager_id::text AS manager_id
+              p.job_title, p.manager_id::text AS manager_id, p.phone,
+              CASE WHEN p.joined_on IS NOT NULL THEN to_char(p.joined_on, 'YYYY-MM-DD') ELSE NULL END AS joined_on
          FROM public.profiles p
          LEFT JOIN public.departments d ON d.id = p.department_id`,
       [],
@@ -186,5 +187,28 @@ export class PostgresHrRepo implements HrRepo {
         WHERE id = $1::uuid`,
       [profileId, patch.manager_id, patch.joined_on, patch.job_title],
     );
+  }
+
+  async updateProfileHr(profileId: string, patch: { manager_id?: string | null; joined_on?: string | null; job_title?: string | null; phone?: string | null }): Promise<void> {
+    const sets: string[] = [];
+    const params: unknown[] = [profileId];
+    if ('manager_id' in patch) {
+      params.push(patch.manager_id ?? null);
+      sets.push(`manager_id = $${params.length}::uuid`);
+    }
+    if ('joined_on' in patch) {
+      params.push(patch.joined_on ?? null);
+      sets.push(`joined_on = $${params.length}::date`);
+    }
+    if ('job_title' in patch) {
+      params.push(patch.job_title ?? null);
+      sets.push(`job_title = $${params.length}`);
+    }
+    if ('phone' in patch) {
+      params.push(patch.phone ?? null);
+      sets.push(`phone = $${params.length}`);
+    }
+    if (!sets.length) return;
+    await this.run(`UPDATE public.profiles SET ${sets.join(', ')}, updated_at = now() WHERE id = $1::uuid`, params);
   }
 }

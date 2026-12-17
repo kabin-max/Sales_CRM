@@ -83,7 +83,12 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/marketing/careers': 'Careers',
   '/marketing/partners': 'Partner Listings & Reviews',
   '/hr': 'HR Dashboard',
-  '/hr/employees': 'HR Employees',
+  '/hr/employees': 'People Directory',
+  '/hr/directory': 'People Directory',
+  '/hr/attendance': 'Attendance Management',
+  '/hr/payroll': 'Payroll & Salaries',
+  '/hr/performance': 'Performance & Goals',
+  '/hr/analytics': 'HR Analytics',
   '/hr/applications': 'Job Applications',
   '/hr/recruitment': 'Recruitment',
   '/hr/leave': 'Leave Approvals',
@@ -95,7 +100,10 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/support/inquiries': 'Inquiries',
   '/support/consultations': 'Consultations',
   '/support/product-queries': 'Product Queries',
+  '/me/attendance': 'My Attendance',
   '/me/leave': 'My Leave',
+  '/me/payslips': 'My Payslips',
+  '/me/performance': 'My Performance',
   '/me/requests': 'My Requests',
   '/profile': 'My Profile',
   '/team': 'Team & Targets',
@@ -122,6 +130,7 @@ function resolvePageHeading(pathname: string): string {
   if (pathname.startsWith('/marketing/careers/') || pathname.startsWith('/career-editor/')) return 'Edit Career Opening';
   if (pathname.startsWith('/marketing/projects/')) return 'Project Workspace';
   if (pathname.startsWith('/hr/recruitment/')) return 'Recruitment';
+  if (pathname.startsWith('/hr/directory/')) return 'Employee Profile';
   if (pathname.startsWith('/hr/applications/') || pathname.startsWith('/career-applications/')) return 'Role Applications';
   if (
     pathname.startsWith('/support/tickets/') ||

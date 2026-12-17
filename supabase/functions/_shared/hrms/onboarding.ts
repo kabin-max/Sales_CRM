@@ -188,7 +188,8 @@ export async function onboardingDefaults(ctx: HrContext, appId: string) {
     org_department_id: job?.department_id ?? null,
     designation_id: job?.designation_id ?? null,
     workspace_department_code: dept?.workspace_department_code ?? null,
-    manager_id: priv?.hiring_manager_id ?? null,
+    // The candidate's own hiring manager (usually the job opening's) becomes the reporting manager.
+    manager_id: app.hiring_manager_id ?? priv?.hiring_manager_id ?? null,
     requested_company_email: null as string | null,
   };
 }
@@ -569,6 +570,58 @@ async function linkProfile(ctx: HrContext, o: Onboarding, p: DirectoryProfile): 
   for (const info of await ctx.repo.list<SensitiveInfo>('hr_sensitive_info', { onboarding_id: o.id })) {
     await ctx.repo.update('hr_sensitive_info', info.id, { profile_id: p.id, updated_at: ctx.iso() });
   }
+  // Ensure a centralized hr_employee_records row exists (1:1 with profiles; never duplicates profiles).
+  const existingRec = (await ctx.repo.list<{ id: string; version: number; employment_status: string; probation_status: string }>('hr_employee_records', { profile_id: p.id }))[0];
+  const marital = o.personal?.marital_status?.toLowerCase() === 'married' ? 'married' : 'single';
+  if (existingRec) {
+    await ctx.repo.update(
+      'hr_employee_records',
+      existingRec.id,
+      {
+        org_department_id: o.org_department_id,
+        designation_id: o.designation_id,
+        employment_type: o.employment_type ?? 'full_time',
+        marital_status: marital,
+        personal: o.personal,
+        onboarding_id: o.id,
+        updated_by: ctx.actor.profile_id,
+        updated_at: ctx.iso(),
+      },
+      existingRec.version,
+    );
+  } else {
+    await ctx.repo.insert('hr_employee_records', {
+      profile_id: p.id,
+      employee_code: await ctx.code('EMP', 'employee', 4, false),
+      org_department_id: o.org_department_id,
+      designation_id: o.designation_id,
+      employment_type: o.employment_type ?? 'full_time',
+      employment_status: 'probation',
+      probation_status: 'in_progress',
+      probation_end_date: null,
+      work_location: null,
+      work_arrangement: null,
+      marital_status: marital,
+      ssf_enrolled: true,
+      ssf_number: null,
+      personal: o.personal,
+      onboarding_id: o.id,
+      updated_by: ctx.actor.profile_id,
+      created_at: ctx.iso(),
+      updated_at: ctx.iso(),
+    });
+  }
+  await ctx.repo.insert('hr_employee_history', {
+    profile_id: p.id,
+    kind: 'onboarding',
+    summary: `Onboarding ${o.onboarding_code} completed and linked to employee profile`,
+    reason: null,
+    data: { onboarding_id: o.id },
+    actor_id: ctx.actor.profile_id,
+    actor_email: ctx.actor.email,
+    actor_name: await ctx.actorName(),
+    created_at: ctx.iso(),
+  });
   const s = await ctx.settings();
   await ctx.sendEmail({
     key: 'onboarding_complete',

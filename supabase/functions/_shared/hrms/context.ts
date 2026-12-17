@@ -4,8 +4,8 @@
  * consistent (timeline events, notifications, recorded emails, status changes).
  */
 import { assertTransition, legacyStageFor } from './pipeline.ts';
-import { resolveRoles, type ResolvedRoles } from './policy.ts';
-import type { FileStore, HrRepo, Mailer } from './repo.ts';
+import { isHiringPanelEligible, resolveRoles, type ResolvedRoles } from './policy.ts';
+import type { AtsProvider, FileStore, HrRepo, Mailer } from './repo.ts';
 import { renderTemplate, type TemplateContext } from './templates.ts';
 import { DEFAULT_TEMPLATES } from './templates.ts';
 import {
@@ -32,6 +32,7 @@ export interface HrDeps {
   repo: HrRepo;
   files: FileStore;
   mailer: Mailer;
+  ats?: AtsProvider | null;
   now?: () => Date;
   /** Random bytes as hex (tokens). Injected so tests are deterministic. */
   randomHex?: (bytes: number) => string;
@@ -55,6 +56,7 @@ export class HrContext {
   readonly repo: HrRepo;
   readonly files: FileStore;
   readonly mailer: Mailer;
+  readonly ats: AtsProvider | null;
   readonly now: () => Date;
   readonly randomHex: (bytes: number) => string;
   readonly sha256Hex: (text: string) => Promise<string>;
@@ -67,6 +69,7 @@ export class HrContext {
     this.repo = deps.repo;
     this.files = deps.files;
     this.mailer = deps.mailer;
+    this.ats = deps.ats ?? null;
     this.now = deps.now ?? (() => new Date());
     this.randomHex = deps.randomHex ?? defaultRandomHex;
     this.sha256Hex = deps.sha256Hex ?? defaultSha256Hex;
@@ -110,6 +113,16 @@ export class HrContext {
   async activeProfile(id: string, label: string): Promise<DirectoryProfile> {
     const p = await this.profile(id);
     if (!p || p.status !== 'active') throw new HrError(422, 'VALIDATION', `${label} must be an active employee.`, { fields: {} });
+    return p;
+  }
+
+  /** An active team lead, HR member or admin (interviewers and hiring managers). */
+  async hiringPanelProfile(id: string, label: string, field?: string): Promise<DirectoryProfile> {
+    const p = await this.activeProfile(id, label);
+    if (!isHiringPanelEligible(p)) {
+      const message = `${label} must be a department team lead, an HR member or an admin.`;
+      throw new HrError(422, 'VALIDATION', message, { fields: field ? { [field]: message } : {} });
+    }
     return p;
   }
 

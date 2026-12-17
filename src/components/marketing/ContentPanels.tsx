@@ -10,9 +10,11 @@ import {
   X,
 } from '@phosphor-icons/react';
 import {
+  AUTOMATED_SOCIAL_PLATFORMS,
   SOCIAL_CONTENT_STATUS_LABELS,
   SOCIAL_PLATFORMS,
   SOCIAL_PLATFORM_LABELS,
+  SUPPORTED_SOCIAL_BRANDS,
   type DmActor,
   type DmSnapshot,
   type SocialContent,
@@ -42,6 +44,15 @@ import {
   toLocalInput,
   type UseDmWorkspace,
 } from './dmUi';
+import { PostPreview, PublishingPanel, usePublishIntegration } from './SocialPublishing';
+
+/** Smallest caption limit among the selected platforms. */
+export function captionLimitFor(platforms: readonly SocialPlatform[]): number {
+  return Math.min(...(platforms.length ? platforms : (['other'] as SocialPlatform[])).map((p) => CAPTION_LIMITS[p]));
+}
+
+const SUPPORTED_BRAND_LIST: readonly string[] = SUPPORTED_SOCIAL_BRANDS;
+const isAutomatedPlatform = (p: SocialPlatform) => (AUTOMATED_SOCIAL_PLATFORMS as readonly string[]).includes(p);
 
 /** Soft caption limits per platform (shown as guidance only). */
 export const CAPTION_LIMITS: Record<SocialPlatform, number> = {
@@ -101,13 +112,17 @@ export const ContentFormModal: React.FC<{
   const lead = isDmLead(actor);
   const editing = Boolean(content);
   const defaultReviewer = data.members.find((m) => m.org_role === 'team_lead')?.id ?? '';
-  const brands = useMemo(() => Array.from(new Set(data.contents.map((c) => c.brand))).sort(), [data.contents]);
+  const brands = useMemo(
+    () => Array.from(new Set(data.contents.flatMap((c) => c.brands ?? [c.brand]))).filter((b) => !SUPPORTED_BRAND_LIST.includes(b)).sort(),
+    [data.contents]
+  );
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [form, setForm] = useState({
     title: '',
-    brand: '',
-    platform: 'instagram' as SocialPlatform,
+    brands: [] as string[],
+    otherBrand: '',
+    platforms: ['facebook'] as SocialPlatform[],
     caption: '',
     hashtags: '',
     asset_url: '' as string,
@@ -125,10 +140,12 @@ export const ContentFormModal: React.FC<{
   useEffect(() => {
     if (!open) return;
     setError(null);
+    const existingBrands = content ? content.brands?.length ? content.brands : [content.brand] : [];
     setForm({
       title: content?.title ?? '',
-      brand: content?.brand ?? '',
-      platform: content?.platform ?? 'instagram',
+      brands: existingBrands.filter((b) => SUPPORTED_BRAND_LIST.includes(b)),
+      otherBrand: existingBrands.filter((b) => !SUPPORTED_BRAND_LIST.includes(b)).join(', '),
+      platforms: content ? (content.platforms?.length ? content.platforms : [content.platform]) : ['facebook'],
       caption: content?.caption ?? '',
       hashtags: (content?.hashtags ?? []).join(' '),
       asset_url: content?.asset_url ?? '',
@@ -161,18 +178,28 @@ export const ContentFormModal: React.FC<{
     }
   };
 
-  const limit = CAPTION_LIMITS[form.platform];
+  const limit = captionLimitFor(form.platforms);
   const tagPreview = normalizeHashtagsSafe(form.hashtags);
+  const selectedBrands = [
+    ...form.brands,
+    ...form.otherBrand.split(',').map((b) => b.trim()).filter(Boolean),
+  ].filter((b, i, a) => a.findIndex((x) => x.toLowerCase() === b.toLowerCase()) === i);
+  const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const automated = selectedBrands.some((b) => SUPPORTED_BRAND_LIST.includes(b)) && form.platforms.some(isAutomatedPlatform);
+  const previewPlatforms = form.platforms.filter(isAutomatedPlatform).length ? form.platforms.filter(isAutomatedPlatform) : form.platforms.slice(0, 1);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.title.trim()) return setError('Title / topic is required.');
-    if (!form.brand.trim()) return setError('Brand is required.');
+    if (!selectedBrands.length) return setError('Select at least one brand.');
+    if (!form.platforms.length) return setError('Select at least one platform.');
     setBusy(true);
     const input: ContentInput = {
       title: form.title,
-      brand: form.brand,
-      platform: form.platform,
+      brand: selectedBrands[0],
+      brands: selectedBrands,
+      platform: form.platforms[0],
+      platforms: form.platforms,
       caption: form.caption,
       hashtags: form.hashtags,
       asset_url: form.asset_url || null,
@@ -201,33 +228,59 @@ export const ContentFormModal: React.FC<{
         <>
           <button type="button" className="crm-btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
           <button type="submit" form="dm-content-form" className="crm-btn-primary" disabled={busy || uploading}>
-            {busy ? 'Saving...' : editing ? 'Save Changes' : 'Create Content'}
+            {busy ? 'Saving...' : editing ? 'Save Changes' : 'Save Draft'}
           </button>
         </>
       }
     >
-      <form id="dm-content-form" onSubmit={submit} className="grid grid-cols-1 md:grid-cols-[1fr_220px] gap-4">
+      <form id="dm-content-form" onSubmit={submit} className="grid grid-cols-1 md:grid-cols-[1fr_260px] gap-4">
         <div className="space-y-3">
           {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
           <div>
             <label className="crm-label" htmlFor="sc-title">Title / topic *</label>
             <input id="sc-title" className="crm-input w-full" maxLength={200} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. AWS cost optimisation tips — carousel" autoFocus />
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="crm-label" htmlFor="sc-brand">Brand / company *</label>
-              <input id="sc-brand" list="sc-brand-list" className="crm-input w-full" maxLength={120} value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} placeholder="e.g. Digo Solution" />
-              <datalist id="sc-brand-list">
-                {['Digo Solution', 'Digo Academy', ...brands].filter((b, i, a) => a.indexOf(b) === i).map((b) => <option key={b} value={b} />)}
-              </datalist>
+          <fieldset>
+            <legend className="crm-label">Brands *</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {SUPPORTED_BRAND_LIST.map((b) => (
+                <label key={b} className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${form.brands.includes(b) ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
+                  <input type="checkbox" className="sr-only" checked={form.brands.includes(b)} onChange={() => setForm({ ...form, brands: toggle(form.brands, b) })} />
+                  {b}
+                </label>
+              ))}
             </div>
-            <div>
-              <label className="crm-label" htmlFor="sc-platform">Platform *</label>
-              <select id="sc-platform" className="crm-select w-full" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value as SocialPlatform })}>
-                {SOCIAL_PLATFORMS.map((p) => <option key={p} value={p}>{SOCIAL_PLATFORM_LABELS[p]}</option>)}
-              </select>
+            <input
+              id="sc-brand"
+              list="sc-brand-list"
+              aria-label="Other brands"
+              className="crm-input mt-1.5 w-full"
+              maxLength={250}
+              value={form.otherBrand}
+              onChange={(e) => setForm({ ...form, otherBrand: e.target.value })}
+              placeholder="Other brand(s), comma separated — planned and published by hand"
+            />
+            <datalist id="sc-brand-list">
+              {brands.map((b) => <option key={b} value={b} />)}
+            </datalist>
+          </fieldset>
+          <fieldset>
+            <legend className="crm-label">Platforms *</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {SOCIAL_PLATFORMS.map((p) => (
+                <label key={p} className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${form.platforms.includes(p) ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}>
+                  <input type="checkbox" className="sr-only" checked={form.platforms.includes(p)} onChange={() => setForm({ ...form, platforms: toggle(form.platforms, p) })} />
+                  {SOCIAL_PLATFORM_LABELS[p]}
+                  {isAutomatedPlatform(p) && <span className="rounded bg-emerald-100 px-1 text-[9px] font-semibold text-emerald-700">AUTO</span>}
+                </label>
+              ))}
             </div>
-          </div>
+            <p className="mt-1 text-[10px] text-slate-500">
+              {automated
+                ? 'HulakZen, Digo Solution and Digo Academy posts on Facebook and LinkedIn can be published automatically after approval.'
+                : 'Choose a Digo brand with Facebook or LinkedIn to enable automatic publishing; other combinations are planned and published by hand.'}
+            </p>
+          </fieldset>
           <div>
             <div className="flex items-center justify-between">
               <label className="crm-label" htmlFor="sc-caption">Caption / post copy</label>
@@ -299,7 +352,23 @@ export const ContentFormModal: React.FC<{
               </button>
             )}
           </div>
-          <p className="text-[10px] text-slate-400">Images, video or PDF up to 10 MB. Stored with the CRM's existing media storage.</p>
+          <p className="text-[10px] text-slate-400">Images, video or PDF up to 10 MB. Stored with the CRM's existing media storage. Automatic publishing uses image posters.</p>
+          {selectedBrands.length > 0 && (
+            <div className="space-y-2 pt-2">
+              <span className="crm-label">Preview</span>
+              {previewPlatforms.map((p) => (
+                <PostPreview
+                  key={p}
+                  brand={selectedBrands.find((b) => SUPPORTED_BRAND_LIST.includes(b)) ?? selectedBrands[0]}
+                  platform={p}
+                  caption={form.caption}
+                  hashtags={tagPreview}
+                  assetUrl={form.asset_url || null}
+                  assetName={form.asset_name}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </form>
     </DmModal>
@@ -321,7 +390,9 @@ function normalizeHashtagsSafe(raw: string): string[] {
 function contentActionLabel(from: SocialContentStatus, to: SocialContentStatus): string {
   if (to === 'internal_review') return 'Submit for review';
   if (to === 'scheduled') return 'Schedule';
-  if (to === 'published') return 'Mark as published';
+  if (to === 'published') return 'Record manual publication';
+  if (to === 'rejected') return 'Reject';
+  if (to === 'approved' && from === 'failed') return 'Back to Approved';
   if (to === 'content_creation') return from === 'changes_requested' ? 'Rework content' : 'Start creating';
   if (to === 'approved' && from === 'scheduled') return 'Unschedule';
   return `Move to ${SOCIAL_CONTENT_STATUS_LABELS[to]}`;
@@ -335,6 +406,8 @@ export const ContentDetailDrawer: React.FC<{
   onClose: () => void;
 }> = ({ contentId, data, actor, ws, onClose }) => {
   const content = data.contents.find((c) => c.id === contentId) ?? null;
+  const integration = usePublishIntegration();
+  const targets = useMemo(() => (data.publish_targets ?? []).filter((t) => t.content_id === contentId), [data.publish_targets, contentId]);
   const [reviewNote, setReviewNote] = useState('');
   const [comment, setComment] = useState('');
   const [publishUrl, setPublishUrl] = useState('');
@@ -379,7 +452,11 @@ export const ContentDetailDrawer: React.FC<{
     // review decisions from internal_review are handled by the review panel
     (s) => !(content.status === 'internal_review' && reviewer && (s === 'approved' || s === 'changes_requested'))
   );
-  const canDelete = lead || (content.created_by === actor.id && (content.status === 'idea' || content.status === 'planned'));
+  const inFlight = content.status === 'queued' || content.status === 'publishing';
+  const canDelete = !inFlight && (lead || (content.created_by === actor.id && (content.status === 'idea' || content.status === 'planned')));
+  const contentPlatforms = content.platforms?.length ? content.platforms : [content.platform];
+  const contentBrands = content.brands?.length ? content.brands : [content.brand];
+  const verifiedPublished = targets.some((t) => t.status === 'published');
   const project = content.project_id ? data.projects.find((p) => p.id === content.project_id) : null;
 
   const move = (to: SocialContentStatus) => {
@@ -387,31 +464,34 @@ export const ContentDetailDrawer: React.FC<{
       setConfirmPublish(true);
       return;
     }
-    if (to === 'changes_requested' && !reviewNote.trim()) {
-      showToast('Add feedback explaining the requested changes.', 'error');
+    if ((to === 'changes_requested' || to === 'rejected') && !reviewNote.trim()) {
+      showToast('Add feedback explaining the decision.', 'error');
       return;
     }
     void wrap(() =>
       ws.run(
-        { type: 'content.move', id: content.id, status: to, note: to === 'changes_requested' ? reviewNote : undefined },
+        { type: 'content.move', id: content.id, status: to, note: to === 'changes_requested' || to === 'rejected' ? reviewNote : undefined },
         `Moved to ${SOCIAL_CONTENT_STATUS_LABELS[to]}`
       )
     );
   };
 
-  const review = (decision: 'approve' | 'request_changes') => {
-    if (decision === 'request_changes' && !reviewNote.trim()) {
-      showToast('Add feedback explaining the requested changes.', 'error');
+  const review = (decision: 'approve' | 'request_changes' | 'reject') => {
+    if (decision !== 'approve' && !reviewNote.trim()) {
+      showToast(decision === 'reject' ? 'Add the reason for rejecting this post.' : 'Add feedback explaining the requested changes.', 'error');
       return;
     }
     void wrap(() =>
-      ws.run({ type: 'content.review', id: content.id, decision, note: reviewNote }, decision === 'approve' ? 'Content approved' : 'Changes requested').then((r) => {
+      ws.run(
+        { type: 'content.review', id: content.id, decision, note: reviewNote },
+        decision === 'approve' ? 'Content approved' : decision === 'reject' ? 'Content rejected' : 'Changes requested'
+      ).then((r) => {
         if (r) setReviewNote('');
       })
     );
   };
 
-  const limit = CAPTION_LIMITS[content.platform];
+  const limit = captionLimitFor(contentPlatforms);
 
   return (
     <Shell
@@ -435,16 +515,16 @@ export const ContentDetailDrawer: React.FC<{
         <div>
           <div className="flex flex-wrap items-center gap-1.5">
             <ContentStatusBadge status={content.status} />
-            <PlatformBadge platform={content.platform} />
-            <span className="crm-badge crm-badge-neutral">{content.brand}</span>
+            {contentPlatforms.map((p) => <PlatformBadge key={p} platform={p} />)}
+            {contentBrands.map((b) => <span key={b} className="crm-badge crm-badge-neutral">{b}</span>)}
           </div>
           <h2 className="mt-2 text-base font-semibold text-slate-900 break-words">{content.title}</h2>
           {project && <p className="text-xs text-slate-500">Campaign: {project.key} · {project.name}</p>}
         </div>
 
-        {content.status === 'changes_requested' && content.review_note && (
+        {(content.status === 'changes_requested' || content.status === 'rejected') && content.review_note && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-            <p className="font-semibold">Changes requested</p>
+            <p className="font-semibold">{content.status === 'rejected' ? 'Rejected' : 'Changes requested'}</p>
             <p className="mt-1 whitespace-pre-wrap">{content.review_note}</p>
           </div>
         )}
@@ -453,7 +533,7 @@ export const ContentDetailDrawer: React.FC<{
             <CheckCircle size={14} weight="fill" /> Approved by {ws.membersById.get(content.approved_by || '')?.full_name || 'reviewer'} · {formatDateTime(content.approved_at)}
           </p>
         )}
-        {content.status === 'published' && (
+        {content.status === 'published' && !verifiedPublished && (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
             <p className="font-semibold">Marked as published {formatDateTime(content.published_at)}</p>
             {content.published_url ? (
@@ -461,7 +541,7 @@ export const ContentDetailDrawer: React.FC<{
             ) : (
               <p className="text-emerald-700/80">No live post link recorded.</p>
             )}
-            <p className="mt-1 text-[11px] text-emerald-700/80">Recorded manually — the CRM has no platform publishing integration configured.</p>
+            <p className="mt-1 text-[11px] text-emerald-700/80">Recorded manually — not posted or verified by the publishing automation.</p>
           </div>
         )}
 
@@ -469,13 +549,16 @@ export const ContentDetailDrawer: React.FC<{
         {reviewer && content.status === 'internal_review' && (
           <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 space-y-2">
             <p className="text-xs font-semibold text-amber-900">Awaiting your review</p>
-            <textarea className="crm-textarea" rows={2} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Feedback (required when requesting changes)" />
+            <textarea className="crm-textarea" rows={2} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Feedback (required when requesting changes or rejecting)" />
             <div className="flex flex-wrap gap-2">
               <button type="button" className="crm-btn-primary h-8" disabled={busy} onClick={() => review('approve')}>
                 <CheckCircle size={14} weight="bold" /> Approve
               </button>
               <button type="button" className="crm-btn-secondary h-8 border-rose-200 text-rose-700 hover:bg-rose-50" disabled={busy} onClick={() => review('request_changes')}>
                 <ArrowCounterClockwise size={14} weight="bold" /> Request changes
+              </button>
+              <button type="button" className="crm-btn-ghost h-8 text-rose-700 hover:bg-rose-50" disabled={busy} onClick={() => review('reject')}>
+                <X size={14} weight="bold" /> Reject
               </button>
             </div>
           </div>
@@ -506,6 +589,10 @@ export const ContentDetailDrawer: React.FC<{
           </div>
         )}
 
+        {(['approved', 'scheduled', 'queued', 'publishing', 'published', 'partially_published', 'failed'].includes(content.status) || targets.length > 0) && (
+          <PublishingPanel content={content} targets={targets} actor={actor} integration={integration.status} />
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-[180px_1fr] gap-4">
           <CreativePreview url={content.asset_url} name={content.asset_name} />
           <div className="space-y-2 text-xs">
@@ -517,7 +604,7 @@ export const ContentDetailDrawer: React.FC<{
                 <p className="text-slate-400">No caption yet.</p>
               )}
               <p className={`mt-1 text-[10px] font-mono ${content.caption.length > limit ? 'text-rose-600' : 'text-slate-400'}`}>
-                {content.caption.length}/{limit} characters for {SOCIAL_PLATFORM_LABELS[content.platform]}
+                {content.caption.length}/{limit} characters ({contentPlatforms.map((p) => SOCIAL_PLATFORM_LABELS[p]).join(', ')})
               </p>
             </div>
             {content.hashtags.length > 0 && <p className="text-blue-600 break-words">{content.hashtags.join(' ')}</p>}
@@ -608,8 +695,9 @@ export const ContentDetailDrawer: React.FC<{
       >
         <div className="space-y-3 text-xs">
           <p className="rounded-lg bg-amber-50 p-2.5 text-amber-800">
-            No social platform publishing integration is configured. This only records that the post was published
-            manually on {SOCIAL_PLATFORM_LABELS[content.platform]} — nothing is posted automatically.
+            This only records that the post was published by hand on{' '}
+            {contentPlatforms.map((p) => SOCIAL_PLATFORM_LABELS[p]).join(', ')} — nothing is posted, and it is not a verified
+            platform result. Use <strong>Publish now</strong> to publish through the automation.
           </p>
           <div>
             <label className="crm-label" htmlFor="sc-live-url">Live post URL (optional)</label>

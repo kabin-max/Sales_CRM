@@ -22,7 +22,7 @@ const people: DirectoryProfile[] = [
   { id: 'admin-1', email: 'admin@digosolution.com', full_name: 'Admin Approver', department_code: 'admin', org_role: 'admin', status: 'active', job_title: 'CEO', manager_id: null },
   { id: 'hr-lead', email: 'g@digosolution.com', full_name: 'Gita HR Lead', department_code: 'hr', org_role: 'team_lead', status: 'active', job_title: 'HR Manager', manager_id: null },
   { id: 'hr-emp', email: 'h@digosolution.com', full_name: 'Hari Recruiter', department_code: 'hr', org_role: 'employee', status: 'active', job_title: 'Recruiter', manager_id: 'hr-lead' },
-  { id: 'eng-1', email: 'n@digosolution.com', full_name: 'Nabin Engineer', department_code: 'support', org_role: 'employee', status: 'active', job_title: 'Senior Engineer', manager_id: null },
+  { id: 'eng-1', email: 'n@digosolution.com', full_name: 'Nabin Engineer', department_code: 'support', org_role: 'team_lead', status: 'active', job_title: 'Senior Engineer', manager_id: null },
   { id: 'mgr-1', email: 'm@digosolution.com', full_name: 'Maya Eng Manager', department_code: 'support', org_role: 'team_lead', status: 'active', job_title: 'Engineering Manager', manager_id: null },
   { id: 'sales-1', email: 'b@digosolution.com', full_name: 'Bina Sales', department_code: 'sales', org_role: 'employee', status: 'active', job_title: 'Sales Executive', manager_id: null },
 ];
@@ -187,27 +187,15 @@ describe('HRMS recruitment — full workflow', () => {
     expect(d.application.pipeline_status).toBe('pending_evaluation');
     expect(d.evaluations[0].overall_score).toBeCloseTo(4.33, 2);
 
-    // 8. Hiring manager reviews and recommends selection
+    // 8–9. Hiring manager reviews and selects — final, no separate approval
     as('mgr-1');
     const q = await hrApi.approvals();
     expect(q.hiring_manager.map((x) => x.id)).toEqual([appId]);
     d = await hrApi.hmDecision(appId, { decision: 'recommend_select', justification: 'Best candidate this round.', proposed_compensation: { currency: 'NPR', basic_salary: 95000, allowances: [], notes: null } });
-    expect(d.application.pipeline_status).toBe('recommended');
-
-    // HR sends it for final approval with the proposed compensation
-    as('hr-emp');
-    await expect(hrApi.finalDecision(appId, { decision: 'approve', comments: 'self-approve' })).rejects.toMatchObject({ status: 403 });
-    d = await hrApi.submitForApproval(appId, {
-      justification: 'Fills the open backend seat.',
-      proposed_compensation: { currency: 'NPR', basic_salary: 95000, allowances: [{ name: 'Transport', amount: 5000 }], notes: null },
-    });
-    expect(d.application.pipeline_status).toBe('pending_final_approval');
-
-    // 9. Authorized management approves → Selected
-    as('admin-1');
-    expect((await hrApi.approvals()).final_approval[0].proposed?.basic_salary).toBe(95000);
-    d = await hrApi.finalDecision(appId, { decision: 'approve', comments: 'Approved within budget.' });
     expect(d.application.pipeline_status).toBe('selected');
+    expect(d.decisions.map((x) => x.stage)).toEqual(expect.arrayContaining(['hiring_manager', 'final_approval']));
+    as('admin-1');
+    expect((await hrApi.approvals()).final_approval).toEqual([]);
 
     // 10. HR prepares the offer (pre-filled), it is approved, then sent with a PDF
     as('hr-emp');
@@ -389,5 +377,40 @@ describe('HRMS schema and status machine stay in step with the database', () => 
         expect(all, `${table}.${col}`).toMatch(new RegExp(`\\b${col}\\b\\s+(uuid|text|integer|bigint|boolean|jsonb|date|timestamptz|numeric)`));
       }
     }
+  });
+});
+
+describe('HRMS Amazon SES mailer', () => {
+  it('signs SES v2 requests with AWS4-HMAC-SHA256 and encodes MIME + PDF attachments', async () => {
+    const { createMailer } = await import('../../../supabase/functions/_shared/hrms/mailer');
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
+    const mailerImpl = createMailer({
+      from: 'Digo Solution Careers <careers@digosolution.com>',
+      ses: { accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'secret-example', region: 'ap-southeast-1', configurationSet: 'digo-ses' },
+      now: () => new Date('2026-12-14T06:00:00Z'),
+      fetch: async (url, init) => {
+        capturedUrl = url;
+        capturedInit = init;
+        return new Response(JSON.stringify({ MessageId: 'ses-1' }), { status: 200 });
+      },
+    });
+    const res = await mailerImpl.send({
+      to: 'candidate@example.com',
+      subject: 'Offer of employment',
+      text: 'Hello candidate',
+      html: '<p>Hello candidate</p>',
+      attachments: [{ filename: 'offer.pdf', content: new TextEncoder().encode('%PDF-1.4') }],
+    });
+    expect(res).toEqual({ status: 'sent', provider: 'ses' });
+    expect(capturedUrl).toBe('https://email.ap-southeast-1.amazonaws.com/v2/email/outbound-emails');
+    const hdrs = capturedInit?.headers as Record<string, string>;
+    expect(hdrs.Authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE\/20261214\/ap-southeast-1\/ses\/aws4_request/);
+    expect(hdrs['X-Amz-Date']).toBe('20261214T060000Z');
+    const body = JSON.parse(String(capturedInit?.body));
+    expect(body.ConfigurationSetName).toBe('digo-ses');
+    const mime = atob(body.Content.Raw.Data);
+    expect(mime).toContain('Subject: Offer of employment');
+    expect(mime).toContain('filename="offer.pdf"');
   });
 });

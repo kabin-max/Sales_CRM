@@ -91,6 +91,9 @@ export const ADMIN_DEPARTMENT_CONFIGS: Record<AdminDepartmentSlug, AdminDepartme
     employeeHomePath: '/hr',
     adminDashboardPath: '/admin/hr/dashboard',
     recordLinks: [
+      { label: 'Recruitment Hub', path: '/hr/recruitment' },
+      { label: 'Job Openings', path: '/hr/recruitment/jobs' },
+      { label: 'Applicants & Pipeline', path: '/hr/recruitment/applications' },
       { label: 'Job Applications', path: '/admin/hr/applications' },
       { label: 'Leave Requests', path: '/admin/hr/leave-requests' },
       { label: 'Email Requests', path: '/admin/hr/email-requests' },

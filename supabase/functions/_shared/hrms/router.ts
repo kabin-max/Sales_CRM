@@ -16,13 +16,21 @@
  * Everything else requires a signed-in employee; permissions are checked in the modules.
  */
 import type { HrContext } from './context.ts';
+import { isHiringPanelEligible } from './policy.ts';
+import * as analytics from './analytics.ts';
+import * as attendance from './attendance.ts';
 import * as comms from './communications.ts';
+import * as cvScreening from './cvScreening.ts';
 import * as decisions from './decisions.ts';
+import * as employees from './employees.ts';
 import * as intake from './intake.ts';
 import * as interviews from './interviews.ts';
 import * as jobs from './jobs.ts';
+import * as leave from './leave.ts';
 import * as offers from './offers.ts';
 import * as onboarding from './onboarding.ts';
+import * as payroll from './payroll.ts';
+import * as performance from './performance.ts';
 import * as recruitment from './recruitment.ts';
 import { HrError } from './types.ts';
 
@@ -79,9 +87,11 @@ export async function runScheduled(ctx: HrContext): Promise<Record<string, numbe
   return {
     jobs_closed: await jobs.closeExpiredJobs(ctx),
     intake_processed: await intake.processPendingIntake(ctx),
+    ats_screened: await cvScreening.processPendingCvScreening(ctx),
     reminders_sent: await interviews.sendDueReminders(ctx),
     offers_expired: await offers.expireOffers(ctx),
     accounts_linked: await onboarding.syncProvisionedAccounts(ctx),
+    review_reminders_sent: await performance.sendPerformanceReminders(ctx),
   };
 }
 
@@ -111,13 +121,25 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
     });
   }
   if (method === 'GET' && path === '/people') {
-    // Pickers (interviewers, hiring managers, department heads): active staff, contact basics only.
+    // Pickers (interviewers, hiring managers, department heads, payroll/performance): active staff, contact basics only.
     const roles = await ctx.roles();
-    if (!roles.isRecruiter) throw new HrError(403, 'FORBIDDEN', 'You do not have permission to do this.');
+    const myReports = ctx.actor.profile_id ? await employees.directReportIds(ctx, ctx.actor.profile_id) : [];
+    const allowed = roles.isRecruiter || roles.isHrAdmin || roles.isFinance || roles.isFinalApprover || roles.isAdmin || myReports.length > 0;
+    if (!allowed) throw new HrError(403, 'FORBIDDEN', 'You do not have permission to do this.');
     return ok(
       (await ctx.directory())
         .filter((p) => p.status === 'active')
-        .map((p) => ({ id: p.id, full_name: p.full_name, email: p.email, department_code: p.department_code, job_title: p.job_title }))
+        .filter((p) => roles.isRecruiter || roles.isHrAdmin || roles.isFinance || roles.isFinalApprover || roles.isAdmin || p.id === ctx.actor.profile_id || myReports.includes(p.id))
+        .map((p) => ({
+          id: p.id,
+          full_name: p.full_name,
+          email: p.email,
+          department_code: p.department_code,
+          job_title: p.job_title,
+          org_role: p.org_role,
+          // Team leads, HR and admins can interview and be hiring managers.
+          hiring_panel: isHiringPanelEligible(p),
+        }))
         .sort((a, b2) => a.full_name.localeCompare(b2.full_name)),
     );
   }
@@ -153,6 +175,10 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
   }
   if (method === 'GET' && match(`/applications/${ID}`)) return ok(await recruitment.getApplicationDetail(ctx, m![1]));
   if (method === 'GET' && match(`/applications/${ID}/cv`)) return ok(await recruitment.getCvLink(ctx, m![1]));
+  if (method === 'POST' && match(`/applications/${ID}/ats-scan`)) {
+    await cvScreening.manualScanCv(ctx, m![1]);
+    return ok(await recruitment.getApplicationDetail(ctx, m![1]));
+  }
   if (method === 'POST' && match(`/applications/${ID}/actions`)) return ok(await recruitment.runAction(ctx, m![1], b));
   if (method === 'POST' && match(`/applications/${ID}/hm-decision`)) return ok(await decisions.hiringManagerDecision(ctx, m![1], b));
   if (method === 'POST' && match(`/applications/${ID}/submit-approval`)) return ok(await decisions.submitForApproval(ctx, m![1], b));
@@ -231,6 +257,127 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
     await comms.markNotificationRead(ctx, m![1]);
     return ok({ ok: true });
   }
+
+  // ---- Phase 6: centralized employee directory & 11-tab profile ------------
+  if (method === 'GET' && path === '/employees') {
+    return ok(await employees.listEmployees(ctx, {
+      q: q('q'),
+      department_id: q('department_id'),
+      status: q('status'),
+      employment_type: q('employment_type'),
+      sort: q('sort'),
+      dir: q('dir'),
+      page: q('page') ? Number(q('page')) : undefined,
+      page_size: q('page_size') ? Number(q('page_size')) : undefined,
+    }));
+  }
+  if (method === 'GET' && path === '/org-hierarchy') return ok(await employees.getOrgHierarchy(ctx));
+  if (match(`/employees/${ID}`)) {
+    if (method === 'GET') return ok(await employees.getEmployeeProfile(ctx, m![1]));
+    if (method === 'PATCH') return ok(await employees.updateEmployeeRecord(ctx, m![1], b));
+  }
+  if (method === 'POST' && match(`/employees/${ID}/sensitive/reveal`)) return ok(await employees.revealEmployeeSensitive(ctx, m![1], b));
+  if (method === 'PUT' && match(`/employees/${ID}/sensitive`)) return ok(await employees.updateEmployeeSensitive(ctx, m![1], b));
+  if (method === 'POST' && match(`/employees/${ID}/documents`)) return ok(await employees.uploadEmployeeDocument(ctx, m![1], b), 201);
+  if (method === 'GET' && match(`/employee-documents/${ID}/link`)) return ok(await employees.getEmployeeDocumentLink(ctx, m![1]));
+  if (method === 'POST' && match(`/employees/${ID}/trainings`)) return ok(await employees.saveEmployeeTraining(ctx, m![1], null, b), 201);
+  if (method === 'PATCH' && match(`/employees/${ID}/trainings/${ID}`)) return ok(await employees.saveEmployeeTraining(ctx, m![1], m![2], b));
+  if (method === 'DELETE' && match(`/employees/${ID}/trainings/${ID}`)) {
+    await employees.deleteEmployeeTraining(ctx, m![1], m![2]);
+    return ok({ ok: true });
+  }
+
+  // ---- Phase 7a: portal attendance, corrections, holidays & settings -------
+  if (path === '/attendance/settings') {
+    if (method === 'GET') return ok(await attendance.getAttendanceSettings(ctx));
+    if (method === 'PUT') return ok(await attendance.saveAttendanceSettings(ctx, b));
+  }
+  if (path === '/holidays') {
+    if (method === 'GET') return ok(await attendance.listHolidays(ctx, q('year') ? Number(q('year')) : undefined));
+    if (method === 'POST') return ok(await attendance.saveHoliday(ctx, b), 201);
+  }
+  if (method === 'DELETE' && match(`/holidays/${ID}`)) {
+    await attendance.deleteHoliday(ctx, m![1]);
+    return ok({ ok: true });
+  }
+  if (method === 'POST' && path === '/attendance/check-in') return ok(await attendance.checkIn(ctx, b), 201);
+  if (method === 'POST' && path === '/attendance/check-out') return ok(await attendance.checkOut(ctx, b));
+  if (method === 'GET' && path === '/attendance/dashboard') return ok(await attendance.attendanceDashboard(ctx, q('date')));
+  if (method === 'GET' && path === '/attendance/records') {
+    return ok(await attendance.listAttendanceRecords(ctx, { profile_id: q('profile_id'), from: q('from'), to: q('to'), mine: q('mine') === '1' }));
+  }
+  if (method === 'GET' && path === '/attendance/summary') {
+    const today = ctx.today();
+    const yr = q('year') ? Number(q('year')) : Number(today.slice(0, 4));
+    const mo = q('month') ? Number(q('month')) : Number(today.slice(5, 7));
+    return ok(await attendance.monthlyAttendanceSummary(ctx, yr, mo, q('profile_id')));
+  }
+  if (method === 'POST' && path === '/attendance/manual') return ok(await attendance.manualAttendanceEntry(ctx, b), 201);
+  if (path === '/attendance/corrections') {
+    if (method === 'GET') return ok(await attendance.listCorrections(ctx, { status: q('status'), mine: q('mine') === '1' }));
+    if (method === 'POST') return ok(await attendance.submitCorrection(ctx, b), 201);
+  }
+  if (method === 'POST' && match(`/attendance/corrections/${ID}/decide`)) return ok(await attendance.decideCorrection(ctx, m![1], b));
+  if (method === 'GET' && path === '/attendance/audit') return ok(await attendance.listAttendanceAudit(ctx, q('profile_id')));
+
+  // ---- Phase 7b: leave management (on existing leave_* tables) -------------
+  if (path === '/leave/types') {
+    if (method === 'GET') return ok(await leave.ensureLeaveTypes(ctx));
+    if (method === 'POST') return ok(await leave.saveLeaveType(ctx, null, b), 201);
+  }
+  if (method === 'PATCH' && match(`/leave/types/${ID}`)) return ok(await leave.saveLeaveType(ctx, m![1], b));
+  if (path === '/leave/balances') {
+    if (method === 'GET') return ok(await leave.listLeaveBalances(ctx, { year: q('year') ? Number(q('year')) : undefined, profile_id: q('profile_id'), mine: q('mine') === '1' }));
+    if (method === 'PUT') return ok(await leave.updateLeaveBalance(ctx, b));
+  }
+  if (path === '/leave/requests') {
+    if (method === 'GET') return ok(await leave.listLeaveRequests(ctx, { status: q('status'), mine: q('mine') === '1', profile_id: q('profile_id'), year: q('year') ? Number(q('year')) : undefined }));
+    if (method === 'POST') return ok(await leave.applyLeave(ctx, b), 201);
+  }
+  if (method === 'POST' && match(`/leave/requests/${ID}/decide`)) return ok(await leave.decideLeave(ctx, m![1], b));
+  if (method === 'POST' && match(`/leave/requests/${ID}/cancel`)) return ok(await leave.cancelLeave(ctx, m![1]));
+  if (method === 'GET' && match(`/leave/requests/${ID}/document`)) return ok(await leave.getLeaveDocumentLink(ctx, m![1]));
+
+  // ---- Phase 8: salary structures & monthly Nepal SSF payroll --------------
+  if (path === '/payroll/config') {
+    if (method === 'GET') return ok(await payroll.getPayrollConfig(ctx));
+    if (method === 'PUT') return ok(await payroll.savePayrollConfig(ctx, b));
+  }
+  if (method === 'GET' && path === '/payroll/salaries') return ok(await payroll.listSalaryStructures(ctx, q('profile_id')));
+  if (method === 'POST' && match(`/payroll/salaries/${ID}`)) return ok(await payroll.saveSalaryStructure(ctx, m![1], b), 201);
+  if (path === '/payroll/runs') {
+    if (method === 'GET') return ok(await payroll.listPayrollRuns(ctx));
+    if (method === 'POST') return ok(await payroll.generatePayrollRun(ctx, b), 201);
+  }
+  if (method === 'GET' && match(`/payroll/runs/${ID}`)) return ok(await payroll.getPayrollRun(ctx, m![1]));
+  if (method === 'POST' && match(`/payroll/runs/${ID}/workflow`)) return ok(await payroll.advancePayrollRun(ctx, m![1], b));
+  if (method === 'PATCH' && match(`/payroll/payslips/${ID}`)) return ok(await payroll.adjustPayslip(ctx, m![1], b));
+  if (method === 'GET' && path === '/payroll/my-payslips') return ok(await payroll.listMyPayslips(ctx));
+  if (method === 'GET' && match(`/payroll/payslips/${ID}/pdf`)) return ok(await payroll.getPayslipPdf(ctx, m![1]));
+
+  // ---- Phase 9: performance management (goals, cycles, reviews, PIPs) ------
+  if (path === '/performance/goals') {
+    if (method === 'GET') return ok(await performance.listGoals(ctx, { profile_id: q('profile_id'), org_department_id: q('org_department_id'), mine: q('mine') === '1', status: q('status') }));
+    if (method === 'POST') return ok(await performance.createGoal(ctx, b), 201);
+  }
+  if (method === 'PATCH' && match(`/performance/goals/${ID}`)) return ok(await performance.updateGoal(ctx, m![1], b));
+  if (path === '/performance/cycles') {
+    if (method === 'GET') return ok(await performance.listReviewCycles(ctx));
+    if (method === 'POST') return ok(await performance.createReviewCycle(ctx, b), 201);
+  }
+  if (method === 'POST' && match(`/performance/cycles/${ID}/status`)) return ok(await performance.setReviewCycleStatus(ctx, m![1], b));
+  if (method === 'GET' && path === '/performance/reviews') {
+    return ok(await performance.listPerformanceReviews(ctx, { cycle_id: q('cycle_id'), mine: q('mine') === '1', status: q('status'), profile_id: q('profile_id') }));
+  }
+  if (method === 'POST' && match(`/performance/reviews/${ID}/act`)) return ok(await performance.actOnReview(ctx, m![1], b));
+  if (path === '/performance/pips') {
+    if (method === 'GET') return ok(await performance.listPips(ctx, { profile_id: q('profile_id'), mine: q('mine') === '1' }));
+    if (method === 'POST') return ok(await performance.createPip(ctx, b), 201);
+  }
+  if (method === 'PATCH' && match(`/performance/pips/${ID}`)) return ok(await performance.updatePip(ctx, m![1], b));
+
+  // ---- Phase 10: enterprise HR analytics -----------------------------------
+  if (method === 'GET' && path === '/analytics') return ok(await analytics.getHrAnalytics(ctx));
 
   throw new HrError(404, 'NO_ROUTE', 'Unknown endpoint.');
 }

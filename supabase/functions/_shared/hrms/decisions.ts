@@ -1,9 +1,14 @@
 /**
- * HRMS — hiring manager recommendation and final hiring approval.
+ * HRMS — hiring decision.
  *
- *   Pending Evaluation ──HM──▶ Recommended ──HR submits──▶ Pending Final Approval ──Approver──▶ Selected
+ *   Pending Evaluation ──HM selects──▶ Selected ──▶ offer
  *
- * Only an authorized approver's "approve" moves a candidate to Selected.
+ * The hiring manager's (or an admin's) decision is final: selecting a candidate
+ * moves them straight to Selected, with no separate management approval. The
+ * application still passes through Recommended and Pending Final Approval in
+ * one step, because the database's status graph only allows Selected from
+ * there; both are recorded as decided by the hiring manager. finalDecision /
+ * submitForApproval remain for candidates already waiting on the old route.
  */
 import type { HrContext } from './context.ts';
 import { ensure, isHiringManagerOf } from './policy.ts';
@@ -60,7 +65,10 @@ export async function hiringManagerDecision(ctx: HrContext, appId: string, body:
 
   switch (decision) {
     case 'recommend_select':
-      app = await ctx.transition(app, 'recommended', 'Hiring manager recommended selection', { reason: justification });
+      app = await ctx.transition(app, 'recommended', 'Hiring manager selected the candidate', { reason: justification });
+      app = await ctx.transition(app, 'pending_final_approval', 'No separate final approval required', { reason: justification });
+      await record(ctx, { application_id: app.id, stage: 'final_approval', decision: 'approve', justification, proposed_compensation: null });
+      app = await ctx.transition(app, 'selected', 'Candidate selected — ready for the offer', { reason: justification });
       break;
     case 'recommend_reject':
       app = await ctx.transition(app, 'rejected', 'Hiring manager recommended rejection', { reason: justification, patch: { rejection_reason: justification } });
@@ -74,7 +82,14 @@ export async function hiringManagerDecision(ctx: HrContext, appId: string, body:
   }
   const hr = new Set(await ctx.hrTeamIds());
   if (app.recruiter_id) hr.add(app.recruiter_id);
-  await ctx.notify(hr, 'hr.application.hm_decision', `Hiring manager decision: ${app.full_name}`, decision!.replace(/_/g, ' '), `/hr/recruitment/applications/${app.id}`);
+  const selected = decision === 'recommend_select';
+  await ctx.notify(
+    hr,
+    selected ? 'hr.approval.decided' : 'hr.application.hm_decision',
+    selected ? `Selected — prepare the offer: ${app.full_name}` : `Hiring manager decision: ${app.full_name}`,
+    selected ? app.application_code : decision!.replace(/_/g, ' '),
+    `/hr/recruitment/applications/${app.id}`,
+  );
   return getApplicationDetail(ctx, app.id);
 }
 

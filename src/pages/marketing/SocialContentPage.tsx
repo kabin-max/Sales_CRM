@@ -1,16 +1,21 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CalendarBlank, GridFour, ListBullets, MagnifyingGlass, MegaphoneSimple, Plus } from '@phosphor-icons/react';
+import { CalendarBlank, ClockCounterClockwise, GridFour, ListBullets, MagnifyingGlass, MegaphoneSimple, Plus } from '@phosphor-icons/react';
 import { useAuth } from '@/context/AuthContext';
 import {
   SOCIAL_CONTENT_STATUSES,
   SOCIAL_CONTENT_STATUS_LABELS,
+  SOCIAL_LIFECYCLE_LABELS,
   SOCIAL_PLATFORMS,
   SOCIAL_PLATFORM_LABELS,
+  SUPPORTED_SOCIAL_BRANDS,
+  socialLifecycleStage,
   type SocialContent,
+  type SocialLifecycleStage,
 } from '@/types/marketing';
 import { toDmActor } from '@/lib/marketing/dmService';
 import { ContentDetailDrawer, ContentFormModal, CreativePreview } from '@/components/marketing/ContentPanels';
+import { IntegrationBanner, PublishTargetsTable, usePublishIntegration } from '@/components/marketing/SocialPublishing';
 import {
   ContentStatusBadge,
   ErrorBlock,
@@ -29,7 +34,8 @@ export const SocialContentPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const openId = params.get('content');
 
-  const [view, setView] = useState<'grid' | 'table'>('grid');
+  const [view, setView] = useState<'grid' | 'table' | 'history'>('grid');
+  const integration = usePublishIntegration();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [platform, setPlatform] = useState('all');
@@ -48,7 +54,12 @@ export const SocialContentPage: React.FC = () => {
     [params, setParams]
   );
 
-  const brands = useMemo(() => Array.from(new Set((data?.contents ?? []).map((c) => c.brand))).sort(), [data]);
+  const brandsOf = (c: SocialContent) => (c.brands?.length ? c.brands : [c.brand]);
+  const platformsOf = (c: SocialContent) => (c.platforms?.length ? c.platforms : [c.platform]);
+  const brands = useMemo(
+    () => Array.from(new Set([...SUPPORTED_SOCIAL_BRANDS, ...(data?.contents ?? []).flatMap((c) => (c.brands?.length ? c.brands : [c.brand]))])).sort(),
+    [data]
+  );
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -57,12 +68,14 @@ export const SocialContentPage: React.FC = () => {
       .filter((c) => {
         if (status === 'needs_review' && c.status !== 'internal_review') return false;
         if (status === 'mine' && c.creator_id !== actor?.id) return false;
-        if (!['all', 'needs_review', 'mine'].includes(status) && c.status !== status) return false;
-        if (platform !== 'all' && c.platform !== platform) return false;
-        if (brand !== 'all' && c.brand !== brand) return false;
+        if (status === 'stage:publishing' && c.status !== 'queued' && c.status !== 'publishing') return false;
+        if (status.startsWith('stage:') && status !== 'stage:publishing' && socialLifecycleStage(c.status) !== status.slice(6)) return false;
+        if (!['all', 'needs_review', 'mine'].includes(status) && !status.startsWith('stage:') && c.status !== status) return false;
+        if (platform !== 'all' && !platformsOf(c).includes(platform as SocialContent['platform'])) return false;
+        if (brand !== 'all' && !brandsOf(c).includes(brand)) return false;
         if (creator !== 'all' && c.creator_id !== creator) return false;
         if (projectId !== 'all' && (projectId === 'none' ? Boolean(c.project_id) : c.project_id !== projectId)) return false;
-        if (q && !`${c.title} ${c.caption} ${c.hashtags.join(' ')} ${c.brand}`.toLowerCase().includes(q)) return false;
+        if (q && !`${c.title} ${c.caption} ${c.hashtags.join(' ')} ${brandsOf(c).join(' ')}`.toLowerCase().includes(q)) return false;
         return true;
       })
       .sort((a, b) => (a.planned_publish_at || '9999').localeCompare(b.planned_publish_at || '9999'));
@@ -71,15 +84,26 @@ export const SocialContentPage: React.FC = () => {
   if (ws.loading) return <LoadingBlock />;
   if (ws.error || !data || !actor) return <ErrorBlock message={ws.error || 'Unavailable'} onRetry={ws.reload} />;
 
-  const count = (s: SocialContent['status']) => data.contents.filter((c) => c.status === s).length;
-  const kpis = [
+  const stageCount = (s: SocialLifecycleStage) => data.contents.filter((c) => socialLifecycleStage(c.status) === s).length;
+  const stageKpi = (s: SocialLifecycleStage, tone?: string) => ({ key: `stage:${s}`, label: SOCIAL_LIFECYCLE_LABELS[s], value: stageCount(s), tone });
+  const kpis: Array<{ key: string; label: string; value: number; tone?: string }> = [
     { key: 'all', label: 'All Content', value: data.contents.length },
-    { key: 'internal_review', label: 'Awaiting Review', value: count('internal_review'), tone: 'text-amber-700' },
-    { key: 'approved', label: 'Approved', value: count('approved'), tone: 'text-emerald-700' },
-    { key: 'scheduled', label: 'Scheduled', value: count('scheduled'), tone: 'text-blue-700' },
-    { key: 'published', label: 'Published', value: count('published'), tone: 'text-emerald-700' },
+    stageKpi('draft'),
+    stageKpi('pending_approval', 'text-amber-700'),
+    stageKpi('approved', 'text-emerald-700'),
+    stageKpi('scheduled', 'text-blue-700'),
+    { key: 'stage:publishing', label: 'Queued / Publishing', value: stageCount('queued') + stageCount('publishing'), tone: 'text-blue-700' },
+    stageKpi('published', 'text-emerald-700'),
+    stageKpi('partially_published', 'text-amber-700'),
+    stageKpi('failed', 'text-rose-700'),
+    stageKpi('rejected', 'text-rose-700'),
   ];
-  const byPlatform = SOCIAL_PLATFORMS.map((p) => ({ p, n: data.contents.filter((c) => c.platform === p).length })).filter((x) => x.n > 0);
+  const byPlatform = SOCIAL_PLATFORMS.map((p) => ({ p, n: data.contents.filter((c) => platformsOf(c).includes(p)).length })).filter((x) => x.n > 0);
+  const contentById = new Map(data.contents.map((c) => [c.id, c]));
+  const visibleIds = new Set(rows.map((c) => c.id));
+  const history = (data.publish_targets ?? [])
+    .filter((t) => visibleIds.has(t.content_id))
+    .sort((a, b) => String(b.last_attempt_at ?? b.updated_at).localeCompare(String(a.last_attempt_at ?? a.updated_at)));
 
   return (
     <div className="crm-page">
@@ -87,7 +111,7 @@ export const SocialContentPage: React.FC = () => {
         <div>
           <h2 className="font-display text-lg font-bold text-slate-900">Social Media Content</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Plan, create, review and schedule posts across brands and platforms. Publishing is recorded manually.
+            Plan, create, approve, schedule and publish posts for HulakZen, Digo Solution and Digo Academy on Facebook and LinkedIn.
           </p>
         </div>
         <button type="button" className="crm-btn-primary self-start sm:self-auto" onClick={() => setFormOpen(true)}>
@@ -95,9 +119,11 @@ export const SocialContentPage: React.FC = () => {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+      <IntegrationBanner status={integration.status} loading={integration.loading} />
+
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5">
         {kpis.map((k) => (
-          <button key={k.key} type="button" onClick={() => setStatus(k.key)} className={`crm-kpi-card text-left ${status === k.key ? 'crm-kpi-card-active' : ''}`}>
+          <button key={k.key} type="button" onClick={() => setStatus(status === k.key ? 'all' : k.key)} className={`crm-kpi-card text-left ${status === k.key ? 'crm-kpi-card-active' : ''}`}>
             <span className="crm-kpi-label">{k.label}</span>
             <div className={`mt-2 crm-kpi-value ${k.tone ?? ''}`}>{k.value}</div>
           </button>
@@ -129,6 +155,9 @@ export const SocialContentPage: React.FC = () => {
             <select className="crm-select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status">
               <option value="all">All statuses</option>
               <option value="mine">Created by me</option>
+              {(Object.keys(SOCIAL_LIFECYCLE_LABELS) as SocialLifecycleStage[]).map((s) => (
+                <option key={`stage:${s}`} value={`stage:${s}`}>Stage: {SOCIAL_LIFECYCLE_LABELS[s]}</option>
+              ))}
               {SOCIAL_CONTENT_STATUSES.map((s) => <option key={s} value={s}>{SOCIAL_CONTENT_STATUS_LABELS[s]}</option>)}
             </select>
             <select className="crm-select" value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Filter by platform">
@@ -158,11 +187,31 @@ export const SocialContentPage: React.FC = () => {
               <button type="button" aria-label="Table view" onClick={() => setView('table')} className={`rounded-md px-2 py-1.5 ${view === 'table' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500'}`}>
                 <ListBullets size={15} weight="bold" />
               </button>
+              <button type="button" aria-label="Publishing history" title="Publishing history" onClick={() => setView('history')} className={`rounded-md px-2 py-1.5 ${view === 'history' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500'}`}>
+                <ClockCounterClockwise size={15} weight="bold" />
+              </button>
             </div>
           </div>
         </div>
 
-        {rows.length === 0 ? (
+        {view === 'history' ? (
+          history.length === 0 ? (
+            <div className="crm-empty">
+              <ClockCounterClockwise weight="duotone" size={36} className="text-slate-300 mb-2" />
+              <p className="text-xs font-semibold text-slate-700">No publishing history yet</p>
+              <p className="text-[11px] text-slate-500 mt-1">Results appear here once approved posts are published or scheduled through the automation.</p>
+            </div>
+          ) : (
+            <PublishTargetsTable
+              targets={history}
+              showContent={(id) => (
+                <button type="button" className="text-left text-xs font-semibold text-slate-900 hover:text-blue-700" onClick={() => setOpen(id)}>
+                  {contentById.get(id)?.title ?? 'Deleted content'}
+                </button>
+              )}
+            />
+          )
+        ) : rows.length === 0 ? (
           <div className="crm-empty">
             <MegaphoneSimple weight="duotone" size={36} className="text-slate-300 mb-2" />
             <p className="text-xs font-semibold text-slate-700">{data.contents.length === 0 ? 'No social content yet' : 'No content matches your filters'}</p>
@@ -177,10 +226,10 @@ export const SocialContentPage: React.FC = () => {
                 <CreativePreview url={c.asset_url} name={c.asset_name} className="aspect-[4/3]" />
                 <div className="mt-2 flex flex-wrap items-center gap-1">
                   <ContentStatusBadge status={c.status} />
-                  <PlatformBadge platform={c.platform} />
+                  {platformsOf(c).map((p) => <PlatformBadge key={p} platform={p} />)}
                 </div>
                 <p className="mt-1.5 text-xs font-semibold text-slate-900 line-clamp-2">{c.title}</p>
-                <p className="text-[11px] text-slate-500 truncate">{c.brand}</p>
+                <p className="text-[11px] text-slate-500 truncate">{brandsOf(c).join(' · ')}</p>
                 {c.caption && <p className="mt-1 text-[11px] text-slate-600 line-clamp-2">{c.caption}</p>}
                 <div className="mt-2 flex items-center justify-between gap-2">
                   <MemberChip member={c.creator_id ? ws.membersById.get(c.creator_id) : null} />
@@ -219,8 +268,8 @@ export const SocialContentPage: React.FC = () => {
                       </div>
                     </td>
                     <td>
-                      <div className="text-xs text-slate-800">{c.brand}</div>
-                      <PlatformBadge platform={c.platform} />
+                      <div className="text-xs text-slate-800">{brandsOf(c).join(' · ')}</div>
+                      <div className="flex flex-wrap gap-1">{platformsOf(c).map((p) => <PlatformBadge key={p} platform={p} />)}</div>
                     </td>
                     <td><MemberChip member={c.creator_id ? ws.membersById.get(c.creator_id) : null} /></td>
                     <td><MemberChip member={c.reviewer_id ? ws.membersById.get(c.reviewer_id) : null} fallback="Lead Marketer" /></td>

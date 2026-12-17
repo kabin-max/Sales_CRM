@@ -2,6 +2,8 @@ import type { AdminRecord } from './types';
 import { dateColumn, ownerColumn, personColumn, statusColumn } from './columnBuilders';
 import { createModuleConfig, ownerOptionsFor, buildOwnerMap } from './moduleFactory';
 import { ownerFields } from './records';
+import { hrmsAvailable } from '../hrms/availability';
+import { STATUS_LABELS, type PipelineStatus } from '../hrms/api';
 
 export const hrApplicationsConfig = createModuleConfig({
   id: 'hr-applications',
@@ -13,8 +15,8 @@ export const hrApplicationsConfig = createModuleConfig({
     personColumn('candidate', 'Candidate',
       (row) => (row.raw as { full_name?: string }).full_name || '—',
       (row) => {
-        const app = row.raw as { careers?: { title?: string }; email?: string };
-        return app.careers?.title || app.email;
+        const app = row.raw as { careers?: { title?: string }; job_title?: string; email?: string; application_code?: string };
+        return [app.application_code, app.job_title || app.careers?.title || app.email].filter(Boolean).join(' · ');
       }),
     ownerColumn(),
     statusColumn('Stage'),
@@ -22,19 +24,35 @@ export const hrApplicationsConfig = createModuleConfig({
   ],
   statusOptions: [
     { value: 'all', label: 'All stages' },
-    { value: 'New', label: 'New' },
-    { value: 'Shortlisted', label: 'Shortlisted' },
-    { value: 'Interview', label: 'Interview' },
-    { value: 'Offered', label: 'Offered' },
-    { value: 'Rejected', label: 'Rejected' },
+    ...(Object.entries(STATUS_LABELS) as Array<[PipelineStatus, string]>).map(([value, label]) => ({ value, label })),
+    { value: 'New', label: 'New (legacy)' },
+    { value: 'Shortlisted', label: 'Shortlisted (legacy)' },
+    { value: 'Interview', label: 'Interview (legacy)' },
+    { value: 'Offered', label: 'Offered (legacy)' },
+    { value: 'Rejected', label: 'Rejected (legacy)' },
   ],
   searchPlaceholder: 'Search candidate, email, role…',
   loadOwnerOptions: ownerOptionsFor('hr'),
   loadRows: async () => {
-    const [{ cmsService }, map] = await Promise.all([
-      import('@/lib/cmsService'),
-      buildOwnerMap(),
-    ]);
+    const map = await buildOwnerMap();
+    if (hrmsAvailable()) {
+      try {
+        const { hrApi } = await import('@/lib/hrms/api');
+        const apps = await hrApi.applications();
+        return apps.map((app) => ({
+          id: app.id,
+          raw: app,
+          ...ownerFields(map.get(app.recruiter_id || '')),
+          status: app.pipeline_status,
+          source: 'career',
+          date: app.created_at,
+          searchText: [app.application_code, app.full_name, app.email, app.job_title].filter(Boolean).join(' '),
+        }));
+      } catch {
+        // Fall back to CMS table read when Edge Function auth isn't present (e.g. unit tests)
+      }
+    }
+    const { cmsService } = await import('@/lib/cmsService');
     const applications = await cmsService.listCareerApplications();
     return applications.map((app) => ({
       id: app.id,

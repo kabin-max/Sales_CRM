@@ -36,7 +36,16 @@ const ADMIN_MODULE_NAV_ITEMS: readonly NavItem[] = [
   { id: 'admin-marketing-careers', label: 'All Careers', path: '/admin/marketing/careers', section: 'marketing', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-marketing-partner-listings', label: 'Partner Listings', path: '/admin/marketing/partner-listings', section: 'marketing', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   ...(hrmsAvailable()
-    ? [{ id: 'admin-hr-recruitment', label: 'Recruitment', path: '/hr/recruitment', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true }]
+    ? [
+        { id: 'admin-hr-recruitment', label: 'Recruitment', path: '/hr/recruitment', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true },
+        { id: 'admin-hr-jobs', label: 'Job Openings', path: '/hr/recruitment/jobs', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true },
+        { id: 'admin-hr-applicants', label: 'Applicants', path: '/hr/recruitment/applications', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true },
+        { id: 'admin-hr-directory', label: 'People Directory', path: '/hr/directory', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true },
+        { id: 'admin-hr-attendance', label: 'Attendance', path: '/hr/attendance', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true },
+        { id: 'admin-hr-payroll', label: 'Payroll', path: '/hr/payroll', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true },
+        { id: 'admin-hr-performance', label: 'Performance', path: '/hr/performance', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true },
+        { id: 'admin-hr-analytics', label: 'HR Analytics', path: '/hr/analytics', section: 'hr' as const, anyOf: [], showInAdminSidebar: true, adminOnly: true },
+      ]
     : []),
   { id: 'admin-hr-applications', label: 'All Applications', path: '/admin/hr/applications', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
   { id: 'admin-hr-leave-requests', label: 'All Leave Requests', path: '/admin/hr/leave-requests', section: 'hr', anyOf: [], showInAdminSidebar: true, adminOnly: true },
@@ -71,6 +80,8 @@ export interface NavItem {
   adminOnly?: boolean;
   /** Employee portal home route (hidden from the Admin sidebar). */
   hideFromAdmin?: boolean;
+  /** Only department team leads see it (not regular employees). */
+  teamLeadOnly?: boolean;
 }
 
 export const NAV_ITEMS: readonly NavItem[] = [
@@ -242,6 +253,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
     section: 'hr',
     anyOf: [PERMISSIONS.LEAVE_APPROVE],
   },
+  ...(hrmsAvailable()
+    ? [
+        { id: 'hr-directory', label: 'People & Org', path: '/hr/directory', section: 'hr' as const, anyOf: [PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY] },
+        { id: 'hr-attendance', label: 'Attendance', path: '/hr/attendance', section: 'hr' as const, anyOf: [PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY] },
+        { id: 'hr-payroll', label: 'Payroll', path: '/hr/payroll', section: 'hr' as const, anyOf: [PERMISSIONS.PAYROLL_RUN, PERMISSIONS.SALARY_MANAGE, PERMISSIONS.PAYROLL_APPROVE] },
+        { id: 'hr-performance', label: 'Performance', path: '/hr/performance', section: 'hr' as const, anyOf: [PERMISSIONS.EVALUATION_WRITE_HR, PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY] },
+        { id: 'hr-analytics', label: 'HR Analytics', path: '/hr/analytics', section: 'hr' as const, anyOf: [PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY] },
+      ]
+    : []),
 
   // Finance
   {
@@ -273,6 +293,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
     section: 'finance',
     anyOf: [PERMISSIONS.INVOICE_MANAGE],
   },
+  ...(hrmsAvailable()
+    ? [{ id: 'fin-payroll', label: 'Payroll', path: '/hr/payroll', section: 'finance' as const, anyOf: [PERMISSIONS.PAYROLL_RUN, PERMISSIONS.PAYROLL_APPROVE] }]
+    : []),
 
   // Support
   {
@@ -341,9 +364,17 @@ export const NAV_ITEMS: readonly NavItem[] = [
     section: 'common',
     anyOf: [PERMISSIONS.LEAVE_APPLY],
   },
-  // Any employee can be an interviewer, hiring manager or approver.
   ...(hrmsAvailable()
-    ? [{ id: 'common-hiring', label: 'Interviews & Hiring', path: '/hr/recruitment/interviews', section: 'common' as const, anyOf: [] }]
+    ? [
+        { id: 'common-attendance', label: 'My Attendance', path: '/me/attendance', section: 'common' as const, anyOf: [] },
+        { id: 'common-payslips', label: 'My Payslips', path: '/me/payslips', section: 'common' as const, anyOf: [PERMISSIONS.SALARY_VIEW_OWN] },
+        { id: 'common-performance', label: 'My Performance', path: '/me/performance', section: 'common' as const, anyOf: [] },
+      ]
+    : []),
+  // Interviews and hiring decisions belong to each department's team lead,
+  // not to regular employees (HR reaches recruitment from the HR section).
+  ...(hrmsAvailable()
+    ? [{ id: 'common-hiring', label: 'Interviews & Hiring', path: '/hr/recruitment/interviews', section: 'common' as const, anyOf: [], teamLeadOnly: true }]
     : []),
   {
     id: 'common-requests',
@@ -382,6 +413,7 @@ export function getVisibleNavItems(
     if (item.id === 'team-lead-workspace' && options?.orgRole !== 'team_lead') {
       return false;
     }
+    if (item.teamLeadOnly && options?.orgRole !== 'team_lead') return false;
     if (!hasPermission(grantedPermissions, item.anyOf, 'any')) return false;
     if (seenPaths.has(item.path)) return false;
     seenPaths.add(item.path);

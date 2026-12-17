@@ -16,7 +16,7 @@ const people: DirectoryProfile[] = [
   { id: 'admin-1', email: 'admin@digosolution.com', full_name: 'Admin Approver', department_code: 'admin', org_role: 'admin', status: 'active', job_title: 'CEO', manager_id: null },
   { id: 'hr-lead', email: 'g@digosolution.com', full_name: 'Gita HR Lead', department_code: 'hr', org_role: 'team_lead', status: 'active', job_title: 'HR Manager', manager_id: null },
   { id: 'hr-emp', email: 'h@digosolution.com', full_name: 'Hari Recruiter', department_code: 'hr', org_role: 'employee', status: 'active', job_title: 'Recruiter', manager_id: 'hr-lead' },
-  { id: 'eng-1', email: 'n@digosolution.com', full_name: 'Nabin Engineer', department_code: 'support', org_role: 'employee', status: 'active', job_title: 'Senior Engineer', manager_id: null },
+  { id: 'eng-1', email: 'n@digosolution.com', full_name: 'Nabin Engineer', department_code: 'support', org_role: 'team_lead', status: 'active', job_title: 'Senior Engineer', manager_id: null },
   { id: 'mgr-1', email: 'm@digosolution.com', full_name: 'Maya Eng Manager', department_code: 'support', org_role: 'team_lead', status: 'active', job_title: 'Engineering Manager', manager_id: null },
 ];
 const as = (id: string) => {
@@ -63,11 +63,7 @@ async function acceptedCandidate(): Promise<string> {
   as('eng-1');
   await hrApi.evaluate(iv.id, { scores: { technical_knowledge: 4, problem_solving: 4, practical_skills: 4, relevant_experience: 4, communication: 4, overall_suitability: 4 }, feedback: 'f', strengths: 's', weaknesses: 'w', recommendation: 'select' });
   as('mgr-1');
-  await hrApi.hmDecision(appId, { decision: 'recommend_select', justification: 'yes' });
-  as('hr-emp');
-  await hrApi.submitForApproval(appId, { justification: 'ok', proposed_compensation: { currency: 'NPR', basic_salary: 90000, allowances: [], notes: null } });
-  as('admin-1');
-  await hrApi.finalDecision(appId, { decision: 'approve', comments: 'ok' });
+  await hrApi.hmDecision(appId, { decision: 'recommend_select', justification: 'yes', proposed_compensation: { currency: 'NPR', basic_salary: 90000, allowances: [], notes: null } });
   as('hr-emp');
   const defaults = await hrApi.offerDefaults(appId);
   const offer = await hrApi.createOffer(appId, { ...defaults, joining_date: '2027-01-05', expiry_date: LATER, signatory_name: 'Gita' });

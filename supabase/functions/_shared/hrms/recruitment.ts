@@ -8,7 +8,7 @@
  * manager and the approver.
  */
 import type { HrContext } from './context.ts';
-import { loadJob, normalizeJob } from './jobs.ts';
+import { loadJob, loadJobs, normalizeJob } from './jobs.ts';
 import { HOLDABLE_STATUSES, isActiveStatus } from './pipeline.ts';
 import { applicationAccess, ensure, isHiringManagerOf, type ApplicationAccess, type ResolvedRoles } from './policy.ts';
 import { fields } from './validate.ts';
@@ -19,6 +19,7 @@ import {
   SCREENING_CRITERIA,
   STATUS_LABELS,
   type Application,
+  type ApplicationAts,
   type ApplicationEvent,
   type Candidate,
   type CriterionRating,
@@ -92,9 +93,16 @@ export interface ApplicationSummary {
   recruiter_id: string | null;
   recruiter_name: string | null;
   hiring_manager_id: string | null;
+  hiring_manager_name: string | null;
+  /** True while the candidate's owner is the same person as on the job opening. */
+  recruiter_from_job: boolean;
+  hiring_manager_from_job: boolean;
   source: string;
   next_interview: { date: string; start_time: string; round_name: string } | null;
   screening_decision: Screening['decision'] | null;
+  ats_score: number | null;
+  ats_status: ApplicationAts['ats_status'] | null;
+  ats_decision: ApplicationAts['decision'] | null;
   created_at: string;
   access: ApplicationAccess;
 }
@@ -104,8 +112,9 @@ function summary(
   job: JobOpening | undefined,
   interviews: Interview[],
   access: ApplicationAccess,
-  recruiterName: string | null,
+  names: ReadonlyMap<string, string>,
   today: string,
+  ats: ApplicationAts | undefined,
 ): ApplicationSummary {
   const next = interviews
     .filter((i) => i.status === 'scheduled' && i.date >= today)
@@ -125,11 +134,17 @@ function summary(
     pipeline_status: app.pipeline_status,
     status_changed_at: app.status_changed_at,
     recruiter_id: app.recruiter_id,
-    recruiter_name: recruiterName,
+    recruiter_name: app.recruiter_id ? names.get(app.recruiter_id) ?? null : null,
     hiring_manager_id: app.hiring_manager_id,
+    hiring_manager_name: app.hiring_manager_id ? names.get(app.hiring_manager_id) ?? null : null,
+    recruiter_from_job: Boolean(app.recruiter_id) && app.recruiter_id === job?.recruiter_id,
+    hiring_manager_from_job: Boolean(app.hiring_manager_id) && app.hiring_manager_id === job?.hiring_manager_id,
     source: app.source,
     next_interview: next ? { date: next.date, start_time: next.start_time, round_name: next.round_name } : null,
     screening_decision: access === 'interviewer' ? null : app.screening?.decision ?? null,
+    ats_score: access === 'interviewer' ? null : ats?.score ?? null,
+    ats_status: access === 'interviewer' ? null : ats?.ats_status ?? null,
+    ats_decision: access === 'interviewer' ? null : ats?.decision ?? null,
     created_at: app.created_at,
     access,
   };
@@ -140,15 +155,17 @@ export async function listApplications(
   query: { career_id?: string; status?: string; q?: string },
 ): Promise<ApplicationSummary[]> {
   const roles = await ctx.roles();
-  const [apps, jobs, interviews, dir] = await Promise.all([
+  const [apps, jobs, interviews, atsRows, dir] = await Promise.all([
     ctx.repo.list<Application>('career_applications', query.career_id ? { career_id: query.career_id } : undefined),
-    ctx.repo.list<JobOpening>('careers'),
+    loadJobs(ctx),
     ctx.repo.list<Interview>('hr_interviews'),
+    ctx.repo.list<ApplicationAts>('hr_application_ats'),
     ctx.directory(),
   ]);
-  const jobsById = new Map(jobs.map((j) => [j.id, normalizeJob(j)]));
+  const jobsById = new Map(jobs.map((j) => [j.id, j]));
   const ivByApp = new Map<string, Interview[]>();
   for (const iv of interviews) ivByApp.set(iv.application_id, [...(ivByApp.get(iv.application_id) ?? []), iv]);
+  const atsByApp = new Map(atsRows.map((r) => [r.application_id, r]));
   const names = new Map(dir.map((p) => [p.id, p.full_name]));
   const q = (query.q ?? '').trim().toLowerCase();
   const today = ctx.today();
@@ -163,7 +180,7 @@ export async function listApplications(
     if (q && ![app.full_name, app.email, app.application_code ?? '', job?.title ?? '', app.skills.join(' ')].some((s) => s.toLowerCase().includes(q))) {
       continue;
     }
-    out.push(summary(app, job, ivs, access, app.recruiter_id ? names.get(app.recruiter_id) ?? null : null, today));
+    out.push(summary(app, job, ivs, access, names, today, atsByApp.get(app.id)));
   }
   return out.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
@@ -173,6 +190,7 @@ export type ApplicationAction =
   | 'screen'
   | 'shortlist'
   | 'assign_recruiter'
+  | 'assign_hiring_manager'
   | 'note'
   | 'hold'
   | 'resume'
@@ -198,6 +216,7 @@ export function allowedActions(
   const recruiter = roles.isRecruiter;
   if (recruiter) {
     out.push('note', 'assign_recruiter');
+    if (isActiveStatus(s) && s !== 'hired') out.push('assign_hiring_manager');
     if (s === 'applied') out.push('start_screening');
     if (s === 'under_screening') out.push('screen');
     if (s === 'under_screening' && app.screening?.decision === 'suitable') out.push('shortlist');
@@ -223,6 +242,7 @@ export interface ApplicationDetail {
   application: Partial<Application>;
   candidate: Candidate | null;
   job: JobOpening | null;
+  ats: ApplicationAts | null;
   interviews: Interview[];
   evaluations: Evaluation[];
   decisions: HiringDecision[];
@@ -233,6 +253,8 @@ export interface ApplicationDetail {
   access: ApplicationAccess;
   actions: ApplicationAction[];
   people: Record<string, string>;
+  /** Whether offers need management approval before sending (HR settings). */
+  offer_approval_required?: boolean;
 }
 
 export async function getApplicationDetail(ctx: HrContext, id: string): Promise<ApplicationDetail> {
@@ -242,9 +264,10 @@ export async function getApplicationDetail(ctx: HrContext, id: string): Promise<
   const access = applicationAccess(ctx.actor, roles, app, interviews);
   if (access === 'none') throw notFound('The application');
 
-  const [job, candidate, evaluations, decisions, offers, events, emails, dir] = await Promise.all([
+  const [job, candidate, atsRows, evaluations, decisions, offers, events, emails, dir] = await Promise.all([
     loadJob(ctx, app.career_id),
     app.candidate_id ? ctx.repo.get<Candidate>('hr_candidates', app.candidate_id) : Promise.resolve(null),
+    ctx.repo.list<ApplicationAts>('hr_application_ats', { application_id: id }),
     ctx.repo.list<Evaluation>('hr_interview_evaluations', { application_id: id }),
     ctx.repo.list<HiringDecision>('hr_hiring_decisions', { application_id: id }),
     ctx.repo.list<Offer>('hr_offers', { application_id: id }),
@@ -275,6 +298,7 @@ export async function getApplicationDetail(ctx: HrContext, id: string): Promise<
       application: visible,
       candidate,
       job: job ? { ...job, salary_min: null, salary_max: null, hiring_manager_id: null, recruiter_id: null, created_by: null } : null,
+      ats: null,
       interviews: mine,
       evaluations: evaluations.filter((e) => e.interviewer_id === ctx.actor.profile_id),
       decisions: [],
@@ -292,6 +316,7 @@ export async function getApplicationDetail(ctx: HrContext, id: string): Promise<
     application: app,
     candidate,
     job,
+    ats: atsRows[0] ?? null,
     interviews: interviews.sort((a, b) => a.round_no - b.round_no),
     evaluations: evaluations.sort((a, b) => a.submitted_at.localeCompare(b.submitted_at)),
     decisions: byTime(decisions),
@@ -302,6 +327,7 @@ export async function getApplicationDetail(ctx: HrContext, id: string): Promise<
     access,
     actions: allowedActions(app, access, roles, { actorId: ctx.actor.profile_id }, liveOffer),
     people,
+    offer_approval_required: (await ctx.settings()).offers_require_approval,
   };
 }
 
@@ -324,7 +350,7 @@ export async function runAction(ctx: HrContext, id: string, body: unknown): Prom
   const f = fields(body);
   const action = f.oneOf(
     'action',
-    ['start_screening', 'screen', 'shortlist', 'assign_recruiter', 'note', 'hold', 'resume', 'reject', 'withdraw', 'reopen'] as const,
+    ['start_screening', 'screen', 'shortlist', 'assign_recruiter', 'assign_hiring_manager', 'note', 'hold', 'resume', 'reject', 'withdraw', 'reopen'] as const,
     { required: true, label: 'Action' },
   );
   const expectVersion = f.number('version', { int: true, min: 1 });
@@ -394,6 +420,25 @@ export async function runAction(ctx: HrContext, id: string, body: unknown): Prom
       break;
     }
 
+    case 'assign_hiring_manager': {
+      const g = fields(body);
+      const managerId = g.text('hiring_manager_id', { required: true, label: 'Hiring manager', max: 64 });
+      g.done();
+      ensure(isActiveStatus(app.pipeline_status) && app.pipeline_status !== 'hired', 'The hiring manager can only be changed while the application is open.');
+      const p = await ctx.hiringPanelProfile(managerId!, 'Hiring manager', 'hiring_manager_id');
+      app = await ctx.repo.update<Application>('career_applications', app.id, { hiring_manager_id: p.id, updated_at: ctx.iso() }, app.version);
+      await ctx.event(app, 'assignment', `Hiring manager assigned: ${p.full_name}`);
+      const waiting = app.pipeline_status === 'pending_evaluation';
+      await ctx.notify(
+        [p.id],
+        'hr.application.hiring_manager',
+        waiting ? `Hiring decision needed: ${app.full_name}` : `You are hiring manager for ${app.full_name}`,
+        app.application_code,
+        `/hr/recruitment/applications/${app.id}`,
+      );
+      break;
+    }
+
     case 'note': {
       const text = requireReason('Note');
       await ctx.event(app, 'note', 'Internal note', { reason: text });
@@ -423,6 +468,23 @@ export async function runAction(ctx: HrContext, id: string, body: unknown): Prom
       }
       app = await ctx.transition(app, 'rejected', 'Rejected', { reason, patch: { rejection_reason: reason, on_hold_from: null } });
       await cancelOpenInterviews(ctx, app, 'Candidate rejected');
+      if (body && typeof body === 'object' && (body as Record<string, unknown>).send_email === true) {
+        const settings = await ctx.settings();
+        const job = await loadJob(ctx, app.career_id);
+        const msg = await ctx.sendEmail({
+          key: 'rejection',
+          to: app.email,
+          applicationId: app.id,
+          ctx: {
+            company_name: settings.company_name,
+            candidate_name: app.full_name,
+            job_title: job?.title ?? '',
+            position: job?.title ?? '',
+            application_code: app.application_code ?? '',
+          },
+        });
+        await ctx.event(app, 'email', `Email sent: ${msg.subject}`, { data: { message_id: msg.id, status: msg.status } });
+      }
       break;
     }
 

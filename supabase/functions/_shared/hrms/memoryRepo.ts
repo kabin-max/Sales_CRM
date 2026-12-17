@@ -133,11 +133,21 @@ export class MemoryHrRepo implements HrRepo {
   }
 
   async completeProfile(profileId: string, patch: { manager_id: string | null; joined_on: string | null; job_title: string | null }): Promise<void> {
-    const p = this.state.directory.find((x) => x.id === profileId) as (DirectoryProfile & { joined_on?: string | null }) | undefined;
+    const p = this.state.directory.find((x) => x.id === profileId);
     if (!p) return;
     p.manager_id ??= patch.manager_id;
     p.joined_on ??= patch.joined_on;
     if (!p.job_title) p.job_title = patch.job_title;
+    this.save();
+  }
+
+  async updateProfileHr(profileId: string, patch: { manager_id?: string | null; joined_on?: string | null; job_title?: string | null; phone?: string | null }): Promise<void> {
+    const p = this.state.directory.find((x) => x.id === profileId);
+    if (!p) return;
+    if ('manager_id' in patch) p.manager_id = patch.manager_id ?? null;
+    if ('joined_on' in patch) p.joined_on = patch.joined_on ?? null;
+    if ('job_title' in patch) p.job_title = patch.job_title ?? null;
+    if ('phone' in patch) p.phone = patch.phone ?? null;
     this.save();
   }
 

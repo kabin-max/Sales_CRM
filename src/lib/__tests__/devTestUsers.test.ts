@@ -12,6 +12,7 @@ import {
 } from '../rbac';
 
 const EXPECTED_HOME: Record<string, string> = {
+  admin: '/admin',
   sales: '/dashboard',
   marketing: '/marketing',
   hr: '/hr',
@@ -26,6 +27,8 @@ const DEPARTMENT_PERMISSIONS = {
   finance: PERMISSIONS.INVOICE_MANAGE,
   support: PERMISSIONS.TICKET_MANAGE,
 } as const;
+
+const DEPARTMENT_USERS = DEV_TEST_USERS.filter((user) => user.orgRole !== 'admin');
 
 describe('Seeded dev test users', () => {
   beforeEach(async () => {
@@ -60,9 +63,13 @@ describe('Seeded dev test users', () => {
     crmStore.saveLocalDb(db);
   });
 
-  it('has 15 users: one Team Lead and two Employees per department', () => {
-    expect(DEV_TEST_USERS).toHaveLength(15);
-    for (const dept of Object.keys(EXPECTED_HOME)) {
+  it('has 15 department users (one Team Lead and two Employees each) plus one local admin', () => {
+    expect(DEV_TEST_USERS).toHaveLength(16);
+    expect(DEPARTMENT_USERS).toHaveLength(15);
+    const admins = DEV_TEST_USERS.filter((user) => user.orgRole === 'admin');
+    expect(admins.map((user) => user.email)).toEqual(['p@digosolution.com']);
+    expect(admins[0].departmentCode).toBe('admin');
+    for (const dept of Object.keys(EXPECTED_HOME).filter((code) => code !== 'admin')) {
       const users = DEV_TEST_USERS.filter((user) => user.departmentCode === dept);
       expect(users).toHaveLength(3);
       expect(users.filter((user) => user.orgRole === 'team_lead')).toHaveLength(1);
@@ -85,10 +92,10 @@ describe('Seeded dev test users', () => {
   });
 
   it('grants department-appropriate permissions and keeps Team Lead capabilities distinct', async () => {
-    for (const user of DEV_TEST_USERS) {
+    for (const user of DEPARTMENT_USERS) {
       const profile = await crmService.authenticateGoogleUser(user.email);
       const permissions = resolvePermissions(profile);
-      const deptPermission = DEPARTMENT_PERMISSIONS[user.departmentCode];
+      const deptPermission = DEPARTMENT_PERMISSIONS[user.departmentCode as keyof typeof DEPARTMENT_PERMISSIONS];
 
       expect(hasPermission(permissions, deptPermission)).toBe(true);
       expect(hasPermission(permissions, PERMISSIONS.EMPLOYEE_MANAGE)).toBe(false);
@@ -105,6 +112,15 @@ describe('Seeded dev test users', () => {
         expect(hasPermission(permissions, PERMISSIONS.LEAVE_APPLY)).toBe(true);
       }
     }
+  });
+
+  it('signs the local admin test user into the admin portal with admin permissions', async () => {
+    const profile = await crmService.authenticateGoogleUser('p@digosolution.com');
+    expect(resolveDepartmentCode(profile)).toBe('admin');
+    expect(resolveOrgRole(profile)).toBe('admin');
+    expect(departmentHomePath(resolveDepartmentCode(profile))).toBe('/admin');
+    expect(hasPermission(resolvePermissions(profile), PERMISSIONS.EMPLOYEE_MANAGE)).toBe(true);
+    expect(findDevProfile('p@digosolution.com').email).toBe('p@digosolution.com');
   });
 
   it('rejects wrong passwords and non-seeded users in the dev credential verifier', async () => {

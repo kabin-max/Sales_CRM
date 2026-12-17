@@ -72,7 +72,7 @@ status column (it is derived from the new pipeline), so the new UI must be live.
 
 `HRMS_ENABLED=false` is a kill switch: the function answers 503 to everything.
 
-### Scheduled work (every 15 minutes)
+### Scheduled work (every minute)
 
 Closes openings past their deadline, sends the acknowledgement for applications the
 website inserted directly, sends next-day interview reminders, and expires offers.
@@ -81,7 +81,7 @@ Run once in the SQL editor, with the real values (keep the secret out of git):
 ```sql
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
-select cron.schedule('hrms-scheduled', '*/15 * * * *', $$
+select cron.schedule('hrms-scheduled', '* * * * *', $$
   select net.http_post(
     url     := 'https://<project-ref>.supabase.co/functions/v1/hrms/internal/run-scheduled',
     headers := jsonb_build_object('content-type','application/json','x-cron-secret','<HRMS_CRON_SECRET>'),
@@ -136,8 +136,32 @@ In local dev the company-account request stays in the dev HR store: create the e
 in the dev Team page with the requested company email and run
 `POST /__crm_hrms/internal/run-scheduled` to link it.
 
+## Core Enterprise Modules (migration 029)
+
+- **Centralized Employee Directory (`/hr/directory`, `/hr/directory/:id`)**: 11-tab
+  profile (`hr_employee_records` 1:1 with `public.profiles`), org chart
+  (`CEO -> Dept Head -> Manager -> Team Leader -> Employee`), documents, trainings,
+  and activity history.
+- **Portal Attendance (`/me/attendance`, `/hr/attendance`)**: Employees check in/out on
+  the portal (Office / Remote / Field, Nepal Time UTC+05:45). Attendance is never
+  fabricated; manual entry requires HR Admin + audit reason (`hr_attendance_audit_log`,
+  append-only). Corrections follow Employee → Reporting Manager → HR verification.
+- **Leave Management (`/me/leave`, `/hr/leave`)**: Server-backed on `public.leave_types`,
+  `leave_balances`, and `leave_requests`. Approved leave syncs to attendance without
+  double-counting absence in payroll.
+- **Payroll (`/hr/payroll`, `/me/payslips`)**: Monthly payroll in NPR with configurable
+  Nepal tax slabs and SSF rates in `hr_payroll_config` (must be validated before
+  generating runs). Workflow: Draft → HR Verify → Finance Approve → Finance Mark Paid →
+  PDF payslips (`payslips/` in `hr-private`) & email notification.
+- **Performance (`/hr/performance`, `/me/performance`)**: Goals & KPIs, review cycles
+  (self → manager → HR → management approval), and confidential PIPs.
+- **HR Analytics (`/hr/analytics`)**: Cross-module workforce, recruitment, attendance,
+  leave, payroll, and performance metrics.
+
+Deploy 029 after 027 and 028 (`supabase db push`); redeploy `hrms` Edge Function.
+
 ## Verifying
 
 ```bash
-npx vitest run src/lib/__tests__/hrmsRecruitment.test.ts src/lib/__tests__/hrmsOnboarding.test.ts
+npx vitest run src/lib/__tests__/hrmsRecruitment.test.ts src/lib/__tests__/hrmsOnboarding.test.ts src/lib/__tests__/hrmsEnterpriseE2E.test.ts
 ```

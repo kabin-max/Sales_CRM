@@ -98,8 +98,12 @@ export type TaskPatch = Partial<
 
 export interface ContentInput {
   title: string;
+  /** Primary brand; ignored when `brands` is given (the first brand becomes primary). */
   brand: string;
+  brands?: string[];
+  /** Primary platform; ignored when `platforms` is given. */
   platform: SocialPlatform;
+  platforms?: SocialPlatform[];
   caption?: string;
   hashtags?: string[] | string;
   asset_url?: string | null;
@@ -134,7 +138,7 @@ export type DmCommand =
       note?: string;
       published_url?: string | null;
     }
-  | { type: 'content.review'; id: string; decision: 'approve' | 'request_changes'; note?: string }
+  | { type: 'content.review'; id: string; decision: 'approve' | 'request_changes' | 'reject'; note?: string }
   | { type: 'content.delete'; id: string };
 
 export type DmTable = keyof DmState;
@@ -251,6 +255,7 @@ export function selectVisibleState(state: DmState, actor: DmActor): DmState {
     contents,
     comments: state.comments.filter((c) => isEntityVisible(c.entity_type, c.entity_id)),
     activities: state.activities.filter((a) => isEntityVisible(a.entity_type, a.entity_id)),
+    publish_targets: (state.publish_targets ?? []).filter((t) => visibleContentIds.has(t.content_id)),
   };
 }
 
@@ -294,13 +299,34 @@ const CREATOR_CONTENT_TRANSITIONS: Partial<Record<SocialContentStatus, SocialCon
 };
 
 const REVIEWER_CONTENT_TRANSITIONS: Partial<Record<SocialContentStatus, SocialContentStatus[]>> = {
-  internal_review: ['approved', 'changes_requested'],
+  internal_review: ['approved', 'changes_requested', 'rejected'],
   approved: ['scheduled', 'published', 'changes_requested'],
   scheduled: ['approved', 'published'],
+  failed: ['approved', 'published'],
+  partially_published: ['published'],
 };
 
+/**
+ * Statuses only the server publishing service sets (after a verified response
+ * or while a request is in flight). Never reachable through a client command.
+ */
+export const SERVER_ONLY_CONTENT_STATUSES: readonly SocialContentStatus[] = [
+  'queued',
+  'publishing',
+  'partially_published',
+  'failed',
+];
+
+/** While the automation is working on a post, only the server may change it. */
+export function isContentInFlight(content: Pick<SocialContent, 'status'>): boolean {
+  return content.status === 'queued' || content.status === 'publishing';
+}
+
 export function allowedContentTransitions(actor: DmActor, content: SocialContent): SocialContentStatus[] {
-  if (isDmLead(actor)) return SOCIAL_CONTENT_STATUSES.filter((s) => s !== content.status);
+  if (isContentInFlight(content)) return [];
+  if (isDmLead(actor)) {
+    return SOCIAL_CONTENT_STATUSES.filter((s) => s !== content.status && !SERVER_ONLY_CONTENT_STATUSES.includes(s));
+  }
   const next = new Set<SocialContentStatus>();
   if (content.creator_id === actor.id || content.created_by === actor.id) {
     for (const s of CREATOR_CONTENT_TRANSITIONS[content.status] ?? []) next.add(s);
@@ -308,7 +334,7 @@ export function allowedContentTransitions(actor: DmActor, content: SocialContent
   if (canReviewContent(actor, content)) {
     for (const s of REVIEWER_CONTENT_TRANSITIONS[content.status] ?? []) next.add(s);
   }
-  return SOCIAL_CONTENT_STATUSES.filter((s) => next.has(s));
+  return SOCIAL_CONTENT_STATUSES.filter((s) => next.has(s) && !SERVER_ONLY_CONTENT_STATUSES.includes(s));
 }
 
 // ---------------------------------------------------------------------------
@@ -402,6 +428,30 @@ export function normalizeHashtags(value: unknown): string[] {
     out.push(`#${tag}`);
   }
   if (out.length > 30) invalid('A post can have at most 30 hashtags.');
+  return out;
+}
+
+/** Validates the brand list (1–10 unique brands); returns [primary, ...rest]. */
+export function normalizeBrands(value: unknown, fallback?: unknown): string[] {
+  const raw = Array.isArray(value) && value.length ? value : [fallback];
+  const out: string[] = [];
+  for (const b of raw) {
+    const brand = cleanText(b, 'Brand', 120);
+    if (brand && !out.some((x) => x.toLowerCase() === brand.toLowerCase())) out.push(brand);
+  }
+  if (!out.length) invalid('Brand is required.');
+  if (out.length > 10) invalid('A post can target at most 10 brands.');
+  return out;
+}
+
+/** Validates the platform list (1+ known platforms); returns [primary, ...rest]. */
+export function normalizePlatforms(value: unknown, fallback?: unknown): SocialPlatform[] {
+  const raw = Array.isArray(value) && value.length ? value : [fallback];
+  const out: SocialPlatform[] = [];
+  for (const p of raw) {
+    const platform = oneOf(p, SOCIAL_PLATFORMS, 'Platform');
+    if (!out.includes(platform)) out.push(platform);
+  }
   return out;
 }
 
@@ -946,8 +996,10 @@ export function executeDmCommand(
       const input = command.input;
       const lead = isDmLead(actor);
       const title = cleanText(input.title, 'Title / topic', 200, true);
-      const brand = cleanText(input.brand, 'Brand', 120, true);
-      const platform = oneOf(input.platform, SOCIAL_PLATFORMS, 'Platform');
+      const brands = normalizeBrands(input.brands, input.brand);
+      const brand = brands[0];
+      const platforms = normalizePlatforms(input.platforms, input.platform);
+      const platform = platforms[0];
       const caption = cleanText(input.caption, 'Caption', 5000);
       const hashtags = normalizeHashtags(input.hashtags);
       const asset_url = cleanUrl(input.asset_url, 'Creative asset');
@@ -977,7 +1029,9 @@ export function executeDmCommand(
         id: ctx.newId(),
         title,
         brand,
+        brands,
         platform,
+        platforms,
         caption,
         hashtags,
         asset_url,
@@ -997,7 +1051,7 @@ export function executeDmCommand(
         updated_at: ctx.now,
       };
       cb.put('contents', content);
-      log('content', content.id, project_id, 'content.created', `created ${SOCIAL_PLATFORM_NAME(platform)} content "${title}"`, {
+      log('content', content.id, project_id, 'content.created', `created ${platforms.map(SOCIAL_PLATFORM_NAME).join(' + ')} content "${title}"`, {
         creator_id,
         reviewer_id,
       });
@@ -1017,8 +1071,14 @@ export function executeDmCommand(
       const patch = command.patch;
       const next: SocialContent = { ...content };
       if (patch.title !== undefined) next.title = cleanText(patch.title, 'Title / topic', 200, true);
-      if (patch.brand !== undefined) next.brand = cleanText(patch.brand, 'Brand', 120, true);
-      if (patch.platform !== undefined) next.platform = oneOf(patch.platform, SOCIAL_PLATFORMS, 'Platform');
+      if (patch.brands !== undefined || patch.brand !== undefined) {
+        next.brands = normalizeBrands(patch.brands, patch.brand ?? content.brand);
+        next.brand = next.brands[0];
+      }
+      if (patch.platforms !== undefined || patch.platform !== undefined) {
+        next.platforms = normalizePlatforms(patch.platforms, patch.platform ?? content.platform);
+        next.platform = next.platforms[0];
+      }
       if (patch.caption !== undefined) next.caption = cleanText(patch.caption, 'Caption', 5000);
       if (patch.hashtags !== undefined) next.hashtags = normalizeHashtags(patch.hashtags);
       if (patch.asset_url !== undefined) {
@@ -1061,6 +1121,12 @@ export function executeDmCommand(
       const content = getContent(command.id);
       const to = oneOf(command.status, SOCIAL_CONTENT_STATUSES, 'Content status');
       if (to === content.status) return { changes: cb.changes, record: content };
+      if (SERVER_ONLY_CONTENT_STATUSES.includes(to)) {
+        invalid(`${SOCIAL_CONTENT_STATUS_LABELS[to]} is set by the publishing service from a verified platform response.`);
+      }
+      if (isContentInFlight(content)) {
+        invalid('This post is being published right now. Wait for the result before changing it.');
+      }
       if (!allowedContentTransitions(actor, content).includes(to)) {
         forbid(
           `You cannot move this content from ${SOCIAL_CONTENT_STATUS_LABELS[content.status]} to ${SOCIAL_CONTENT_STATUS_LABELS[to]}.`
@@ -1075,21 +1141,22 @@ export function executeDmCommand(
       if ((to === 'scheduled' || to === 'published') && !content.approved_at && !isDmLead(actor)) {
         invalid('Content must be approved before it is scheduled or published.');
       }
-      const note = cleanText(command.note, 'Note', 5000, to === 'changes_requested');
+      const note = cleanText(command.note, 'Note', 5000, to === 'changes_requested' || to === 'rejected');
       const next: SocialContent = { ...content, status: to, updated_at: ctx.now };
       if (to === 'approved' && !content.approved_at) {
         next.approved_by = actor.id;
         next.approved_at = ctx.now;
       }
-      if (to === 'changes_requested') {
-        next.review_note = note;
+      if (to === 'changes_requested' || to === 'rejected') {
+        next.review_note = note || null;
         next.approved_by = null;
         next.approved_at = null;
       }
       if (to === 'published') {
         next.published_at = ctx.now;
         next.published_url = cleanUrl(command.published_url, 'Published post URL');
-      } else if (content.status === 'published') {
+      } else if (content.status === 'published' && !(state.publish_targets ?? []).some((t) => t.content_id === content.id && t.status === 'published')) {
+        // A manual record can be undone; verified automation results stay.
         next.published_at = null;
         next.published_url = null;
       }
@@ -1099,29 +1166,31 @@ export function executeDmCommand(
           ? `marked "${content.title}" as published (recorded manually — no platform API call)`
           : `moved "${content.title}" ${SOCIAL_CONTENT_STATUS_LABELS[content.status]} → ${SOCIAL_CONTENT_STATUS_LABELS[to]}`,
         { from: content.status, to, published_url: next.published_url });
-      if (note) comment('content', content.id, note, to === 'changes_requested' ? 'review' : 'comment');
+      if (note) comment('content', content.id, note, to === 'changes_requested' || to === 'rejected' ? 'review' : 'comment');
       return { changes: cb.changes, record: next };
     }
 
     case 'content.review': {
       const content = getContent(command.id);
       if (!canReviewContent(actor, content)) forbid('Only the assigned reviewer or the Lead Marketer can review content.');
-      if (content.status !== 'internal_review') invalid('Only content in Internal Review can be approved or sent back.');
-      const approve = command.decision === 'approve';
+      if (content.status !== 'internal_review') invalid('Only content Pending Approval can be approved, sent back or rejected.');
+      const decision = oneOf(command.decision, ['approve', 'request_changes', 'reject'] as const, 'Review decision');
+      const approve = decision === 'approve';
+      const reject = decision === 'reject';
       const note = cleanText(command.note, 'Review note', 5000, !approve);
       const next: SocialContent = {
         ...content,
-        status: approve ? 'approved' : 'changes_requested',
+        status: approve ? 'approved' : reject ? 'rejected' : 'changes_requested',
         approved_by: approve ? actor.id : null,
         approved_at: approve ? ctx.now : null,
         review_note: note || null,
         updated_at: ctx.now,
       };
       cb.put('contents', next);
-      log('content', content.id, content.project_id, approve ? 'content.approved' : 'content.changes_requested',
-        approve ? `approved "${content.title}"` : `requested changes on "${content.title}"`,
-        { decision: command.decision, note: note || null });
-      comment('content', content.id, `${approve ? 'Approved' : 'Changes requested'}${note ? `: ${note}` : ''}`, 'review');
+      log('content', content.id, content.project_id, approve ? 'content.approved' : reject ? 'content.rejected' : 'content.changes_requested',
+        approve ? `approved "${content.title}"` : reject ? `rejected "${content.title}"` : `requested changes on "${content.title}"`,
+        { decision, note: note || null });
+      comment('content', content.id, `${approve ? 'Approved' : reject ? 'Rejected' : 'Changes requested'}${note ? `: ${note}` : ''}`, 'review');
       return { changes: cb.changes, record: next };
     }
 
@@ -1132,7 +1201,9 @@ export function executeDmCommand(
       if (!isDmLead(actor) && !ownEarly) {
         forbid('Only the Lead Marketer can delete content (creators may delete their own ideas/plans).');
       }
+      if (isContentInFlight(content)) invalid('This post is being published right now. Wait for the result before deleting it.');
       cb.drop('contents', content.id);
+      for (const t of state.publish_targets ?? []) if (t.content_id === content.id) cb.drop('publish_targets', t.id);
       for (const c of state.comments) if (c.entity_type === 'content' && c.entity_id === content.id) cb.drop('comments', c.id);
       for (const a of state.activities) if (a.entity_type === 'content' && a.entity_id === content.id) cb.drop('activities', a.id);
       return { changes: cb.changes, record: null };
@@ -1154,7 +1225,14 @@ function SOCIAL_PLATFORM_NAME(platform: SocialPlatform): string {
 // ---------------------------------------------------------------------------
 
 export function createEmptyDmState(): DmState {
-  return { projects: [], tasks: [], comments: [], activities: [], contents: [] };
+  return { projects: [], tasks: [], comments: [], activities: [], contents: [], publish_targets: [] };
+}
+
+/** Fills multi-brand / multi-platform fields for rows saved before they existed. */
+export function normalizeContentRow(c: SocialContent): SocialContent {
+  const brands = Array.isArray(c.brands) && c.brands.length ? c.brands : [c.brand];
+  const platforms = Array.isArray(c.platforms) && c.platforms.length ? c.platforms : [c.platform];
+  return { ...c, brands, platforms, brand: brands[0], platform: platforms[0] };
 }
 
 export function normalizeDmState(raw: Partial<DmState> | null | undefined): DmState {
@@ -1163,7 +1241,8 @@ export function normalizeDmState(raw: Partial<DmState> | null | undefined): DmSt
     tasks: Array.isArray(raw?.tasks) ? raw!.tasks.map((t) => ({ ...t, attachments: t.attachments ?? [] })) : [],
     comments: Array.isArray(raw?.comments) ? raw!.comments : [],
     activities: Array.isArray(raw?.activities) ? raw!.activities : [],
-    contents: Array.isArray(raw?.contents) ? raw!.contents : [],
+    contents: Array.isArray(raw?.contents) ? raw!.contents.map(normalizeContentRow) : [],
+    publish_targets: Array.isArray(raw?.publish_targets) ? raw!.publish_targets : [],
   };
 }
 

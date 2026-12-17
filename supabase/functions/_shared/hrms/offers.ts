@@ -241,6 +241,14 @@ export async function offerWorkflow(ctx: HrContext, id: string, body: unknown): 
 
 async function sendOffer(ctx: HrContext, offer: Offer, app: Application, body: unknown): Promise<PublicOffer> {
   await requireRecruiter(ctx);
+  if (offer.status === 'draft') {
+    // With approval switched off in Settings, a draft is sent in one step.
+    if ((await ctx.settings()).offers_require_approval) {
+      throw conflict('Offer letters need management approval first: click "Submit for approval", or turn approval off in Recruitment → Settings.');
+    }
+    offer = await ctx.repo.update<Offer>('hr_offers', offer.id, { status: 'approved', updated_at: ctx.iso() }, offer.version);
+    await ctx.event(app, 'offer', `Offer ${offer.offer_code} ready to send (no approval required)`);
+  }
   if (offer.status !== 'approved') throw conflict('Only an approved offer can be sent.');
   if (app.pipeline_status !== 'selected') throw conflict('The candidate must be in "Selected" to receive an offer.');
   if (offer.details.expiry_date < ctx.today()) throw conflict('The offer expiry date has passed. Return it to draft and set a new date.');

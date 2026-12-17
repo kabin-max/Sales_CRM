@@ -1,6 +1,8 @@
 import React, { useMemo } from 'react';
-import { NavLink, Outlet } from 'react-router-dom';
-import { hrApi, type Person } from '@/lib/hrms/api';
+import { Navigate, NavLink, Outlet } from 'react-router-dom';
+import { useAuth } from '@/context/AuthContext';
+import { hrApi, type HrMe, type Person } from '@/lib/hrms/api';
+import { isTeamLeadProfile } from '@/lib/rbac/permissions';
 import { ErrorState, Loading, RecruitmentContext, useHrLoad, type RecruitmentSession } from './ui';
 
 interface Tab {
@@ -21,11 +23,21 @@ const TABS: Tab[] = [
 ];
 
 /**
- * Shell for every recruitment screen. Open to every signed-in employee because
- * interviewers, hiring managers and approvers come from any department; what
- * each person can see and do is decided by the server (`/me` only mirrors it).
+ * Who may open recruitment: HR (recruiters), admins, approvers / finance, and
+ * department team leads (interviewers and hiring managers). Regular employees
+ * do not get interviews and hiring.
+ */
+export function canOpenRecruitment(me: HrMe, isTeamLead: boolean): boolean {
+  return isTeamLead || me.can.manage_recruitment || me.can.admin || me.can.final_approve || me.can.finance;
+}
+
+/**
+ * Shell for every recruitment screen. What each person can see and do inside
+ * is decided by the server (`/me` only mirrors it).
  */
 export const RecruitmentLayout: React.FC = () => {
+  const { profile } = useAuth();
+  const isTeamLead = isTeamLeadProfile(profile);
   const { data, error, loading, reload } = useHrLoad(async () => {
     const me = await hrApi.me();
     const people: Person[] = me.can.manage_recruitment ? await hrApi.people() : [];
@@ -37,6 +49,8 @@ export const RecruitmentLayout: React.FC = () => {
     const byId = new Map(data.people.map((p) => [p.id, p.full_name]));
     return { ...data, personName: (id) => (id ? byId.get(id) ?? 'Unknown' : '—') };
   }, [data]);
+
+  if (session && !canOpenRecruitment(session.me, isTeamLead)) return <Navigate to="/" replace />;
 
   if (!session) {
     return (

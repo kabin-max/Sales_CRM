@@ -1,15 +1,35 @@
 import React, { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Kanban, MagnifyingGlass, Rows, Users } from '@phosphor-icons/react';
 import { EXCEPTION_STATUSES, hrApi, PIPELINE_STATUSES, STATUS_LABELS, type ApplicationSummary, type PipelineStatus } from '@/lib/hrms/api';
-import { Empty, ErrorState, fmtDate, fmtTime, Loading, PageHeader, StatusBadge, useHrLoad } from './ui';
+import { Badge, Empty, ErrorState, fmtDate, fmtTime, Loading, PageHeader, StatusBadge, useHrLoad } from './ui';
 
 const ALL_STATUSES: PipelineStatus[] = [...PIPELINE_STATUSES, ...EXCEPTION_STATUSES];
+
+function AtsScoreBadge({ app }: { app: ApplicationSummary }) {
+  if (app.ats_score !== null && app.ats_score !== undefined) {
+    const tone = app.ats_decision === 'suitable' ? 'emerald' : 'rose';
+    return <Badge tone={tone}>{app.ats_score}%</Badge>;
+  }
+  if (app.ats_status === 'failed') return <Badge tone="amber">Scan failed</Badge>;
+  if (app.ats_status === 'processing') return <Badge tone="blue">Scanning…</Badge>;
+  // New applications are picked up automatically within a minute or so.
+  if (!app.ats_status && app.source !== 'legacy' && (app.pipeline_status === 'applied' || app.pipeline_status === 'under_screening')) {
+    return (
+      <span title="The CV is scanned automatically shortly after the application arrives">
+        <Badge tone="blue">Scanning…</Badge>
+      </span>
+    );
+  }
+  return <span className="text-[11px] text-slate-400">—</span>;
+}
 
 export const ApplicationsPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const status = (params.get('status') ?? '') as PipelineStatus | '';
   const careerId = params.get('job') ?? '';
+  const atsFilter = params.get('ats') ?? '';
+  const sortBy = params.get('sort') ?? '';
   const view = params.get('view') === 'board' ? 'board' : 'table';
   const [q, setQ] = useState(params.get('q') ?? '');
 
@@ -25,12 +45,21 @@ export const ApplicationsPage: React.FC = () => {
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
-    const list = apps.data ?? [];
-    if (!term) return list;
-    return list.filter((a) =>
-      [a.full_name, a.email, a.phone ?? '', a.application_code ?? '', a.job_title, a.skills.join(' ')].some((v) => v.toLowerCase().includes(term)),
-    );
-  }, [apps.data, q]);
+    let list = apps.data ?? [];
+    if (term) {
+      list = list.filter((a) =>
+        [a.full_name, a.email, a.phone ?? '', a.application_code ?? '', a.job_title, a.skills.join(' ')].some((v) => v.toLowerCase().includes(term)),
+      );
+    }
+    if (atsFilter === 'passed') list = list.filter((a) => a.ats_decision === 'suitable');
+    else if (atsFilter === 'below') list = list.filter((a) => a.ats_decision === 'unsuitable');
+    else if (atsFilter === 'unscanned') list = list.filter((a) => a.ats_score === null || a.ats_score === undefined);
+
+    if (sortBy === 'score') {
+      return [...list].sort((a, b) => (b.ats_score ?? -1) - (a.ats_score ?? -1) || b.created_at.localeCompare(a.created_at));
+    }
+    return list;
+  }, [apps.data, q, atsFilter, sortBy]);
 
   return (
     <>
@@ -67,6 +96,16 @@ export const ApplicationsPage: React.FC = () => {
                 ))}
               </select>
             )}
+            <select className="crm-select" value={atsFilter} onChange={(e) => set('ats', e.target.value)} aria-label="Filter by AI CV score">
+              <option value="">All AI scores</option>
+              <option value="passed">AI Passed (Interview round)</option>
+              <option value="below">AI Below threshold</option>
+              <option value="unscanned">Not scanned / Failed</option>
+            </select>
+            <select className="crm-select" value={sortBy} onChange={(e) => set('sort', e.target.value)} aria-label="Sort candidates">
+              <option value="">Newest first</option>
+              <option value="score">Highest AI score</option>
+            </select>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium tabular-nums text-slate-500">
@@ -99,22 +138,45 @@ export const ApplicationsPage: React.FC = () => {
   );
 };
 
-const Table: React.FC<{ apps: ApplicationSummary[] }> = ({ apps }) => (
+/** Owner name; marks people who come from the job opening (and follow its changes). */
+const OwnerCell: React.FC<{ name: string | null; fromJob: boolean; empty: string }> = ({ name, fromJob, empty }) =>
+  name ? (
+    <span title={fromJob ? 'From the job opening — follows changes made there' : 'Assigned for this candidate'}>
+      {name}
+      {fromJob && <span className="ml-1 text-[10px] text-slate-400">· job</span>}
+    </span>
+  ) : (
+    <span className="text-slate-400">{empty}</span>
+  );
+
+const Table: React.FC<{ apps: ApplicationSummary[] }> = ({ apps }) => {
+  const navigate = useNavigate();
+  return (
   <div className="overflow-x-auto">
     <table className="crm-table">
       <thead>
         <tr>
           <th>Candidate</th>
           <th>Position</th>
+          <th>AI Score</th>
           <th>Status</th>
           <th>Next interview</th>
           <th>Recruiter</th>
+          <th>Hiring manager</th>
           <th>Applied</th>
         </tr>
       </thead>
       <tbody>
         {apps.map((a) => (
-          <tr key={a.id}>
+          <tr
+            key={a.id}
+            className="cursor-pointer hover:bg-slate-50"
+            title="Open candidate profile"
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest('a')) return;
+              navigate(`/hr/recruitment/applications/${a.id}`);
+            }}
+          >
             <td>
               <Link to={`/hr/recruitment/applications/${a.id}`} className="font-semibold text-slate-900 hover:text-blue-700">
                 {a.full_name}
@@ -128,19 +190,28 @@ const Table: React.FC<{ apps: ApplicationSummary[] }> = ({ apps }) => (
               {a.department && <div className="text-[11px] text-slate-500">{a.department}</div>}
             </td>
             <td>
+              <AtsScoreBadge app={a} />
+            </td>
+            <td>
               <StatusBadge status={a.pipeline_status} />
             </td>
             <td className="text-[11px] text-slate-600">
               {a.next_interview ? `${fmtDate(a.next_interview.date)}, ${fmtTime(a.next_interview.start_time)} · ${a.next_interview.round_name}` : '—'}
             </td>
-            <td className="text-[11px] text-slate-600">{a.recruiter_name ?? 'Unassigned'}</td>
+            <td className="text-[11px] text-slate-600">
+              <OwnerCell name={a.recruiter_name} fromJob={a.recruiter_from_job} empty="Unassigned" />
+            </td>
+            <td className="text-[11px] text-slate-600">
+              <OwnerCell name={a.hiring_manager_name} fromJob={a.hiring_manager_from_job} empty="None" />
+            </td>
             <td className="font-mono text-[11px] tabular-nums text-slate-500">{fmtDate(a.created_at)}</td>
           </tr>
         ))}
       </tbody>
     </table>
   </div>
-);
+  );
+};
 
 /**
  * Read-only board: cards link to the profile, where status changes happen
@@ -162,7 +233,10 @@ const Board: React.FC<{ apps: ApplicationSummary[] }> = ({ apps }) => {
             <div className="space-y-2">
               {items.map((a) => (
                 <Link key={a.id} to={`/hr/recruitment/applications/${a.id}`} className="block rounded-md border border-slate-200 bg-white p-2.5 shadow-sm hover:border-blue-300">
-                  <div className="truncate text-xs font-semibold text-slate-900">{a.full_name}</div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <div className="truncate text-xs font-semibold text-slate-900">{a.full_name}</div>
+                    {a.ats_score !== null && a.ats_score !== undefined && <AtsScoreBadge app={a} />}
+                  </div>
                   <div className="truncate text-[11px] text-slate-500">{a.job_title}</div>
                   {a.next_interview && (
                     <div className="mt-1 text-[10px] text-blue-700">

@@ -9,13 +9,15 @@
  *   HR Recruiter                  any HR department member, or granted recruiter
  *   Interviewer                   assigned on a specific interview (record-level)
  *   Hiring Manager                set on the job opening / application (record-level)
+ *   (Interviewers and hiring managers must be a department team lead, an
+ *    HR member or an admin — see isHiringPanelEligible.)
  *   Authorized Management         admin, or granted final_approver
  *   Finance                       finance department, or granted finance_approver
  *   Employee                      everyone signed in (own records only)
  *
  * Enforced here, on the server. The UI only hides what this denies.
  */
-import { forbidden, type Actor, type Application, type GrantableRole, type Interview, type RoleGrant } from './types.ts';
+import { forbidden, type Actor, type Application, type DirectoryProfile, type GrantableRole, type Interview, type RoleGrant } from './types.ts';
 
 export type HrRole =
   | 'admin'
@@ -60,6 +62,16 @@ export function resolveRoles(actor: Actor, grants: readonly RoleGrant[]): Resolv
   if (isFinalApprover) roles.push('final_approver');
   if (isFinance) roles.push('finance');
   return { roles, isAdmin, isHrAdmin, isRecruiter, isFinalApprover, isFinance };
+}
+
+/**
+ * Interviews and hiring decisions belong to each department's team lead (plus
+ * HR and admins), not to regular employees. Used for the interviewer and
+ * hiring-manager pickers and enforced when either is assigned.
+ */
+export function isHiringPanelEligible(p: Pick<DirectoryProfile, 'org_role' | 'department_code'>): boolean {
+  const dept = normalizeDept(p.department_code);
+  return p.org_role === 'team_lead' || p.org_role === 'admin' || dept === 'admin' || dept === 'hr';
 }
 
 export function isInterviewerOn(actor: Actor, interview: Pick<Interview, 'interviewer_ids' | 'status'>): boolean {

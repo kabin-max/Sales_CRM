@@ -8,6 +8,7 @@ import {
   DM_PRIORITY_LABELS,
   DM_PROJECT_STATUS_LABELS,
   DM_TASK_STATUS_LABELS,
+  PUBLISH_TARGET_STATUS_LABELS,
   SOCIAL_CONTENT_STATUS_LABELS,
   SOCIAL_PLATFORM_LABELS,
   type DmActivity,
@@ -16,6 +17,7 @@ import {
   type DmProjectStatus,
   type DmSnapshot,
   type DmTaskStatus,
+  type PublishTargetStatus,
   type SocialContentStatus,
   type SocialPlatform,
 } from '@/types/marketing';
@@ -189,8 +191,13 @@ const CONTENT_STATUS_CLASS: Record<SocialContentStatus, string> = {
   internal_review: 'crm-badge-amber',
   changes_requested: 'crm-badge-rose',
   approved: 'crm-badge-emerald',
+  rejected: 'crm-badge-rose',
   scheduled: 'crm-badge-blue',
+  queued: 'crm-badge-blue',
+  publishing: 'crm-badge-blue',
   published: 'crm-badge-emerald',
+  partially_published: 'crm-badge-amber',
+  failed: 'crm-badge-rose',
 };
 
 export const ContentStatusBadge: React.FC<{ status: SocialContentStatus }> = ({ status }) => (
@@ -206,6 +213,19 @@ const PLATFORM_DOT: Record<SocialPlatform, string> = {
   youtube: 'bg-red-600',
   other: 'bg-slate-400',
 };
+
+const TARGET_STATUS_CLASS: Record<PublishTargetStatus, string> = {
+  scheduled: 'crm-badge-blue',
+  queued: 'crm-badge-blue',
+  publishing: 'crm-badge-blue',
+  published: 'crm-badge-emerald',
+  failed: 'crm-badge-rose',
+  cancelled: 'crm-badge-neutral',
+};
+
+export const PublishTargetStatusBadge: React.FC<{ status: PublishTargetStatus }> = ({ status }) => (
+  <span className={`crm-badge ${TARGET_STATUS_CLASS[status]}`}>{PUBLISH_TARGET_STATUS_LABELS[status]}</span>
+);
 
 export const PlatformBadge: React.FC<{ platform: SocialPlatform }> = ({ platform }) => (
   <span className="crm-badge crm-badge-neutral">

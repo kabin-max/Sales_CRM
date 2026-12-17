@@ -5,6 +5,23 @@
  * by the browser service, the dev-server API (server/marketingApi.ts) and the
  * pure domain/permission module (src/lib/marketing/dmDomain.ts).
  */
+import type { SocialPublishTarget } from '../../supabase/functions/_shared/marketing/socialTypes.ts';
+
+export {
+  AUTOMATED_SOCIAL_PLATFORMS,
+  PUBLISH_TARGET_STATUSES,
+  PUBLISH_TARGET_STATUS_LABELS,
+  SERVER_PUBLISH_STATUSES,
+  SOCIAL_BRAND_KEYS,
+  SUPPORTED_SOCIAL_BRANDS,
+} from '../../supabase/functions/_shared/marketing/socialTypes.ts';
+export type {
+  AutomatedSocialPlatform,
+  PublishIntegrationStatus,
+  PublishTargetStatus,
+  SocialPublishTarget,
+  SupportedSocialBrand,
+} from '../../supabase/functions/_shared/marketing/socialTypes.ts';
 
 export type DmPriority = 'low' | 'medium' | 'high' | 'critical';
 
@@ -25,8 +42,14 @@ export type SocialContentStatus =
   | 'internal_review'
   | 'changes_requested'
   | 'approved'
+  | 'rejected'
   | 'scheduled'
-  | 'published';
+  /** Set only by the server publishing service. */
+  | 'queued'
+  | 'publishing'
+  | 'published'
+  | 'partially_published'
+  | 'failed';
 
 export type SocialPlatform =
   | 'facebook'
@@ -87,20 +110,70 @@ export const SOCIAL_CONTENT_STATUSES: readonly SocialContentStatus[] = [
   'internal_review',
   'changes_requested',
   'approved',
+  'rejected',
   'scheduled',
+  'queued',
+  'publishing',
   'published',
+  'partially_published',
+  'failed',
 ];
 
 export const SOCIAL_CONTENT_STATUS_LABELS: Record<SocialContentStatus, string> = {
   idea: 'Idea',
   planned: 'Planned',
   content_creation: 'Content Creation',
-  internal_review: 'Internal Review',
+  internal_review: 'Pending Approval',
   changes_requested: 'Changes Requested',
   approved: 'Approved',
+  rejected: 'Rejected',
   scheduled: 'Scheduled',
+  queued: 'Queued',
+  publishing: 'Publishing',
   published: 'Published',
+  partially_published: 'Partially Published',
+  failed: 'Failed',
 };
+
+/** Publishing lifecycle stage shown in summaries (the three working stages count as Draft). */
+export type SocialLifecycleStage =
+  | 'draft'
+  | 'pending_approval'
+  | 'approved'
+  | 'scheduled'
+  | 'queued'
+  | 'publishing'
+  | 'published'
+  | 'partially_published'
+  | 'failed'
+  | 'rejected';
+
+export const SOCIAL_LIFECYCLE_LABELS: Record<SocialLifecycleStage, string> = {
+  draft: 'Draft',
+  pending_approval: 'Pending Approval',
+  approved: 'Approved',
+  scheduled: 'Scheduled',
+  queued: 'Queued',
+  publishing: 'Publishing',
+  published: 'Published',
+  partially_published: 'Partially Published',
+  failed: 'Failed',
+  rejected: 'Rejected',
+};
+
+export function socialLifecycleStage(status: SocialContentStatus): SocialLifecycleStage {
+  switch (status) {
+    case 'idea':
+    case 'planned':
+    case 'content_creation':
+    case 'changes_requested':
+      return 'draft';
+    case 'internal_review':
+      return 'pending_approval';
+    default:
+      return status;
+  }
+}
 
 export const SOCIAL_PLATFORMS: readonly SocialPlatform[] = [
   'facebook',
@@ -207,8 +280,14 @@ export interface DmActivity {
 export interface SocialContent {
   id: string;
   title: string;
+  /** Primary brand (first of `brands`). */
   brand: string;
+  /** All brands this post is for. */
+  brands: string[];
+  /** Primary platform (first of `platforms`). */
   platform: SocialPlatform;
+  /** All platforms this post is for. */
+  platforms: SocialPlatform[];
   caption: string;
   hashtags: string[];
   asset_url: string | null;
@@ -221,7 +300,7 @@ export interface SocialContent {
   approved_by: string | null;
   approved_at: string | null;
   review_note: string | null;
-  /** Manually recorded once the post goes live (no platform API is called). */
+  /** First verified publication (automation) or the manually recorded one. */
   published_at: string | null;
   published_url: string | null;
   created_by: string;
@@ -235,6 +314,8 @@ export interface DmState {
   comments: DmComment[];
   activities: DmActivity[];
   contents: SocialContent[];
+  /** Per brand × platform publishing results. Written only by the server publishing service. */
+  publish_targets: SocialPublishTarget[];
 }
 
 /** Public-safe directory entry for a Digital Marketing team member. */

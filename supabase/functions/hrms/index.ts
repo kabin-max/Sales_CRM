@@ -7,9 +7,12 @@
  *
  * Secrets: HRMS_ENABLED, GOOGLE_CLIENT_ID, ALLOWED_EMAIL_DOMAINS,
  * CORS_ALLOWED_ORIGINS (CRM), PUBLIC_CORS_ORIGINS (website), HRMS_CRON_SECRET,
- * RESEND_API_KEY or EMAIL_WEBHOOK_URL, HR_EMAIL_FROM.
+ * Amazon SES (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION,
+ * SES_FROM_EMAIL, SES_CONFIGURATION_SET) or RESEND_API_KEY / EMAIL_WEBHOOK_URL,
+ * HR_EMAIL_FROM.
  * Injected by Supabase: SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_DB_URL.
  */
+import { createAwsAtsProvider } from '../_shared/hrms/cvScreening.ts';
 import { createHrmsHandler, readHrmsEnv } from '../_shared/hrms/handler.ts';
 import { createMailer } from '../_shared/hrms/mailer.ts';
 import { PostgresHrRepo } from './postgresRepo.ts';
@@ -24,17 +27,37 @@ if (!dbUrl || !supabaseUrl || !serviceKey) throw new Error('SUPABASE_DB_URL, SUP
 
 let repo: PostgresHrRepo | null = null;
 const files = createSupabaseFileStore(supabaseUrl, serviceKey);
+const awsKey = get('AWS_ACCESS_KEY_ID');
+const awsSecret = get('AWS_SECRET_ACCESS_KEY');
+const awsRegion = get('AWS_REGION');
 const mailer = createMailer({
   resendApiKey: get('RESEND_API_KEY') || null,
+  ses: awsKey && awsSecret && awsRegion
+    ? { accessKeyId: awsKey, secretAccessKey: awsSecret, region: awsRegion, configurationSet: get('SES_CONFIGURATION_SET') || null }
+    : null,
   webhookUrl: get('EMAIL_WEBHOOK_URL') || null,
-  from: get('HR_EMAIL_FROM') || 'Digo Solution Careers <careers@digosolution.com>',
+  from: get('HR_EMAIL_FROM') || get('SES_FROM_EMAIL') || 'Digo Solution Careers <careers@digosolution.com>',
   replyTo: get('HR_EMAIL_REPLY_TO') || null,
 });
+const ats = createAwsAtsProvider(
+  awsKey && awsSecret && awsRegion
+    ? {
+        accessKeyId: awsKey,
+        secretAccessKey: awsSecret,
+        region: awsRegion,
+        bedrockRegion: get('BEDROCK_REGION') || awsRegion,
+        bedrockModelId: get('BEDROCK_NOVA_LITE_MODEL_ID') || 'amazon.nova-lite-v1:0',
+        textractBucket: get('TEXTRACT_S3_BUCKET') || null,
+        textractPrefix: get('TEXTRACT_S3_PREFIX') || null,
+      }
+    : null,
+);
 
 Deno.serve(
   createHrmsHandler(env, {
     repo: () => (repo ??= PostgresHrRepo.connect(dbUrl)),
     files: () => files,
     mailer: () => mailer,
+    ats: () => ats,
   }),
 );

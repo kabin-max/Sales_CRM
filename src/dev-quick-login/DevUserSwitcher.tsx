@@ -135,12 +135,14 @@ export const DevUserSwitcher: React.FC<DevUserSwitcherProps> = ({
                           </span>
                           <span
                             className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold ${
-                              user.orgRole === 'team_lead'
+                              user.orgRole === 'admin'
+                                ? 'bg-rose-100 text-rose-800'
+                                : user.orgRole === 'team_lead'
                                 ? 'bg-amber-100 text-amber-800'
                                 : 'bg-slate-100 text-slate-600'
                             }`}
                           >
-                            {user.orgRole === 'team_lead' ? 'Team Lead' : 'Employee'}
+                            {user.orgRole === 'admin' ? 'Admin' : user.orgRole === 'team_lead' ? 'Team Lead' : 'Employee'}
                           </span>
                         </span>
                         <span className="mt-0.5 block truncate pl-6 font-mono text-[10px] text-slate-500">

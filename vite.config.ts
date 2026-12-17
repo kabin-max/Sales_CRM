@@ -46,6 +46,9 @@ import { marketingApiPlugin, resolveDmDbPath } from './server/marketingApi';
 import { customFieldsDevPlugin } from './server/customFieldsDevPlugin';
 import { partnerBillingDevPlugin } from './server/partnerBillingDevPlugin';
 import { hrmsDevPlugin } from './server/hrmsDevPlugin';
+import { blogAiDevPlugin } from './server/blogAiDevPlugin';
+import { readPublishConfig } from './supabase/functions/_shared/marketing/socialPublishing.ts';
+import { readBlogAiConfig } from './supabase/functions/_shared/marketing/blogAi.ts';
 import {
   createPortalPublisher,
   portalPublisherEnabled,
@@ -1379,6 +1382,22 @@ export default defineConfig(({ mode, command }) => {
         readJsonBody,
         sendJson,
         rejectCrossOrigin: (req, res) => rejectCrossOrigin(req, res, devPort),
+        // Social publishing through n8n — server-only names (no VITE_ prefix).
+        // Until N8N_SOCIAL_WEBHOOK_URL and the secrets are set, the CRM shows
+        // "Publishing Integration Not Configured" and sends nothing.
+        publish: readPublishConfig((k) => localEnv[k]),
+        mediaSupabaseUrl: publicSupabaseUrl || undefined,
+        mediaServiceRoleKey: serverServiceRoleKey || undefined,
+        publishSchedulerIntervalMs: localEnv.SOCIAL_PUBLISH_DEV_SCHEDULER === 'false' ? 0 : 30_000,
+      }),
+      blogAiDevPlugin({
+        devPort,
+        resolveActor: (authHeader, devTokenHeader) =>
+          resolveActor(authHeader, devTokenHeader, allowedDomains, devQuickLoginEnabled, googleClientId, readDevDb),
+        rejectCrossOrigin,
+        readJsonBody,
+        sendJson,
+        ai: readBlogAiConfig((k) => localEnv[k]),
       }),
       digoCmsBridgePlugin({
         // Server-only (no VITE_ prefix): comma-separated website revalidate URLs + shared secret.
@@ -1467,7 +1486,37 @@ export default defineConfig(({ mode, command }) => {
         readJsonBody,
         sendJson,
         resendApiKey: localEnv.RESEND_API_KEY || undefined,
-        emailFrom: localEnv.HR_EMAIL_FROM || undefined,
+        emailFrom: localEnv.HR_EMAIL_FROM || localEnv.SES_FROM_EMAIL || undefined,
+        emailReplyTo: localEnv.HR_EMAIL_REPLY_TO || undefined,
+        // Dev sends real email through SES only when a sender is named on
+        // purpose (SES_FROM_EMAIL), so the AWS keys used for CV screening do
+        // not by themselves start emailing candidates from a laptop.
+        ses:
+          localEnv.SES_FROM_EMAIL && localEnv.AWS_ACCESS_KEY_ID && localEnv.AWS_SECRET_ACCESS_KEY && (localEnv.SES_REGION || localEnv.AWS_REGION)
+            ? {
+                accessKeyId: localEnv.AWS_ACCESS_KEY_ID,
+                secretAccessKey: localEnv.AWS_SECRET_ACCESS_KEY,
+                region: localEnv.SES_REGION || localEnv.AWS_REGION,
+                configurationSet: localEnv.SES_CONFIGURATION_SET || null,
+              }
+            : null,
+        emailWebhookUrl: localEnv.EMAIL_WEBHOOK_URL || undefined,
+        supabaseUrl: publicSupabaseUrl || undefined,
+        serviceRoleKey: serverServiceRoleKey || undefined,
+        syncFromSupabase: String(localEnv.VITE_HRMS_USE_LIVE || '').toLowerCase() === 'true',
+        scheduledIntervalMs: localEnv.HRMS_DEV_SCHEDULER === 'false' ? 0 : 20_000,
+        awsAts:
+          localEnv.AWS_ACCESS_KEY_ID && localEnv.AWS_SECRET_ACCESS_KEY && localEnv.AWS_REGION
+            ? {
+                accessKeyId: localEnv.AWS_ACCESS_KEY_ID,
+                secretAccessKey: localEnv.AWS_SECRET_ACCESS_KEY,
+                region: localEnv.AWS_REGION,
+                bedrockRegion: localEnv.BEDROCK_REGION || localEnv.AWS_REGION,
+                bedrockModelId: localEnv.BEDROCK_NOVA_LITE_MODEL_ID || 'amazon.nova-lite-v1:0',
+                textractBucket: localEnv.TEXTRACT_S3_BUCKET || null,
+                textractPrefix: localEnv.TEXTRACT_S3_PREFIX || null,
+              }
+            : null,
       }),
     ],
     define: {

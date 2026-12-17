@@ -157,19 +157,21 @@ const SUPABASE_TABLES: Record<DmTable, string> = {
   comments: 'dm_comments',
   activities: 'dm_activities',
   contents: 'social_contents',
+  publish_targets: 'social_publish_targets',
 };
 
 async function loadSupabaseState(): Promise<{ state: DmState; members: DmMember[] }> {
   if (!supabase) throw new Error('Supabase is not configured.');
-  const [projects, tasks, comments, activities, contents, members] = await Promise.all([
+  const [projects, tasks, comments, activities, contents, targets, members] = await Promise.all([
     supabase.from(SUPABASE_TABLES.projects).select('*').order('created_at', { ascending: false }),
     supabase.from(SUPABASE_TABLES.tasks).select('*').order('created_at', { ascending: false }),
     supabase.from(SUPABASE_TABLES.comments).select('*').order('created_at', { ascending: true }),
     supabase.from(SUPABASE_TABLES.activities).select('*').order('created_at', { ascending: false }).limit(2000),
     supabase.from(SUPABASE_TABLES.contents).select('*').order('created_at', { ascending: false }),
+    supabase.from(SUPABASE_TABLES.publish_targets).select('*').order('created_at', { ascending: true }),
     supabase.rpc('dm_list_members'),
   ]);
-  for (const res of [projects, tasks, comments, activities, contents, members]) {
+  for (const res of [projects, tasks, comments, activities, contents, targets, members]) {
     if (res.error) throw res.error;
   }
   return {
@@ -179,6 +181,7 @@ async function loadSupabaseState(): Promise<{ state: DmState; members: DmMember[
       comments: comments.data as DmState['comments'],
       activities: activities.data as DmState['activities'],
       contents: contents.data as DmState['contents'],
+      publish_targets: targets.data as DmState['publish_targets'],
     }),
     members: (members.data || []) as DmMember[],
   };
@@ -197,6 +200,7 @@ function sortState(state: DmState): DmState {
     contents: byCreatedDesc(state.contents),
     activities: byCreatedDesc(state.activities),
     comments: [...state.comments].sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    publish_targets: [...state.publish_targets].sort((a, b) => a.created_at.localeCompare(b.created_at)),
   };
 }
 

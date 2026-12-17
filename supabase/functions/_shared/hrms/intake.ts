@@ -14,6 +14,7 @@
  * after withdrawing.
  */
 import type { HrContext } from './context.ts';
+import { runCvScreening } from './cvScreening.ts';
 import type { HrRepo } from './repo.ts';
 import { computeIsActive, loadJob } from './jobs.ts';
 import { legacyStageFor } from './pipeline.ts';
@@ -272,6 +273,9 @@ async function afterIntake(ctx: HrContext, app: Application, job: JobOpening): P
       html: `<p>${app.full_name.replace(/[<>&"]/g, '')} applied for ${job.title.replace(/[<>&"]/g, '')} (${app.application_code}). Open the HR portal to review.</p>`,
     });
   }
+  await runCvScreening(ctx, app.id, { triggerSource: 'intake' }).catch((err) => {
+    console.warn('[hrms ats] afterIntake screening failed:', err instanceof Error ? err.message : err);
+  });
 }
 
 /**

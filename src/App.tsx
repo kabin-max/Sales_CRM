@@ -32,7 +32,13 @@ import { ProjectDetailPage } from './pages/marketing/ProjectDetailPage';
 import { MyTasksPage } from './pages/marketing/MyTasksPage';
 import { SocialContentPage } from './pages/marketing/SocialContentPage';
 import { MarketingTeamPage } from './pages/marketing/MarketingTeamPage';
-import { HrApplicationsEntry, RecruitmentGate } from './pages/hr/recruitment/routes';
+import { HrApplicationsEntry, HrEmployeesEntry, HrLeaveEntry, HrmsFeatureGate, MyLeaveEntry, RecruitmentGate } from './pages/hr/recruitment/routes';
+import { EmployeeDirectoryPage } from './pages/hr/workspace/EmployeeDirectoryPage';
+import { EmployeeProfilePage } from './pages/hr/workspace/EmployeeProfilePage';
+import { HrAttendancePage, MyAttendancePage } from './pages/hr/workspace/AttendancePages';
+import { HrPayrollPage, MyPayslipsPage } from './pages/hr/workspace/PayrollPages';
+import { HrPerformancePage, MyPerformancePage } from './pages/hr/workspace/PerformancePages';
+import { HrAnalyticsPage } from './pages/hr/workspace/HrAnalyticsPage';
 import { RecruitmentLayout } from './pages/hr/recruitment/RecruitmentLayout';
 import { RecruitmentOverviewPage } from './pages/hr/recruitment/RecruitmentOverviewPage';
 import { ApplicationsPage } from './pages/hr/recruitment/ApplicationsPage';
@@ -402,7 +408,67 @@ export const App: React.FC = () => {
           path="/hr/employees"
           element={
             <RoleGuard requiredPermission={[PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY, PERMISSIONS.EMAIL_REQUEST_CREATE]}>
-              <DepartmentWorkspacePage view="hr-employees" />
+              <HrEmployeesEntry legacy={<DepartmentWorkspacePage view="hr-employees" />} />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/hr/directory"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY, PERMISSIONS.EMPLOYEE_EDIT_HR]}>
+              <HrmsFeatureGate>
+                <EmployeeDirectoryPage />
+              </HrmsFeatureGate>
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/hr/directory/:id"
+          element={
+            <RoleGuard>
+              <HrmsFeatureGate>
+                <EmployeeProfilePage />
+              </HrmsFeatureGate>
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/hr/attendance"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY, PERMISSIONS.TARGET_MANAGE]}>
+              <HrmsFeatureGate>
+                <HrAttendancePage />
+              </HrmsFeatureGate>
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/hr/payroll"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.PAYROLL_RUN, PERMISSIONS.SALARY_MANAGE, PERMISSIONS.PAYROLL_APPROVE]}>
+              <HrmsFeatureGate>
+                <HrPayrollPage />
+              </HrmsFeatureGate>
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/hr/performance"
+          element={
+            <RoleGuard requiredPermission={[PERMISSIONS.EVALUATION_WRITE_HR, PERMISSIONS.EVALUATION_WRITE_TEAM, PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY, PERMISSIONS.TARGET_MANAGE]}>
+              <HrmsFeatureGate>
+                <HrPerformancePage />
+              </HrmsFeatureGate>
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/hr/analytics"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY}>
+              <HrmsFeatureGate>
+                <HrAnalyticsPage />
+              </HrmsFeatureGate>
             </RoleGuard>
           }
         />
@@ -449,7 +515,7 @@ export const App: React.FC = () => {
           path="/hr/leave"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.LEAVE_APPROVE}>
-              <DepartmentWorkspacePage view="hr-leave" />
+              <HrLeaveEntry legacy={<DepartmentWorkspacePage view="hr-leave" />} />
             </RoleGuard>
           }
         />
@@ -572,10 +638,40 @@ export const App: React.FC = () => {
 
         {/* Common Employee Self-Service */}
         <Route
+          path="/me/attendance"
+          element={
+            <RoleGuard>
+              <HrmsFeatureGate fallback="/overview">
+                <MyAttendancePage />
+              </HrmsFeatureGate>
+            </RoleGuard>
+          }
+        />
+        <Route
           path="/me/leave"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.LEAVE_APPLY}>
-              <DepartmentWorkspacePage view="me-leave" />
+              <MyLeaveEntry legacy={<DepartmentWorkspacePage view="me-leave" />} />
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/me/payslips"
+          element={
+            <RoleGuard requiredPermission={PERMISSIONS.SALARY_VIEW_OWN}>
+              <HrmsFeatureGate fallback="/overview">
+                <MyPayslipsPage />
+              </HrmsFeatureGate>
+            </RoleGuard>
+          }
+        />
+        <Route
+          path="/me/performance"
+          element={
+            <RoleGuard>
+              <HrmsFeatureGate fallback="/overview">
+                <MyPerformancePage />
+              </HrmsFeatureGate>
             </RoleGuard>
           }
         />

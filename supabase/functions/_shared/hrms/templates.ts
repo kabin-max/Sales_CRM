@@ -53,11 +53,11 @@ export const DEFAULT_TEMPLATES: readonly Seed[] = [
   },
   {
     key: 'application_shortlisted',
-    name: 'Application shortlisted',
+    name: 'Moved to interview round (shortlisted)',
     category: 'recruitment',
-    subject: 'Your application for {{job_title}} has been shortlisted',
+    subject: 'You are moving forward to the interview round — {{job_title}}',
     body:
-      'Dear {{candidate_name}},\n\nGood news — your application ({{application_code}}) for {{job_title}} has been shortlisted. We will contact you shortly with interview details.' +
+      'Dear {{candidate_name}},\n\nGood news — your application ({{application_code}}) for {{job_title}} at {{company_name}} has passed initial CV screening, and you are now in the interview round.\n\nOur talent team will reach out shortly with interview scheduling details.' +
       SIGN,
   },
   {

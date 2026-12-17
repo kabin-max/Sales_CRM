@@ -10,7 +10,7 @@
  * Postgres repo only ever builds SQL from these names (never from input), and a
  * unit test checks every column exists in the migrations.
  */
-import type { DirectoryProfile } from './types.ts';
+import type { CriterionRating, CvProfile, DirectoryProfile, ScreeningCriterion } from './types.ts';
 
 export interface TableSpec {
   columns: readonly string[];
@@ -120,7 +120,19 @@ export const TABLES = {
     columns: ['id', 'profile_id', 'role', 'created_by', 'created_at'],
   },
   hr_settings: {
-    columns: ['id', 'company_name', 'portal_url', 'offers_require_approval', 'retention_days', 'hr_notification_email', 'updated_at'],
+    columns: [
+      'id', 'company_name', 'portal_url', 'offers_require_approval', 'retention_days', 'hr_notification_email',
+      'ats_enabled', 'ats_pass_threshold', 'ats_auto_shortlist_email', 'ats_auto_reject_email', 'updated_at',
+    ],
+  },
+  hr_application_ats: {
+    columns: [
+      'id', 'application_id', 'ats_status', 'score', 'threshold_used', 'decision',
+      'matched_skills', 'missing_skills', 'analysis', 'extracted_text', 'provider_meta',
+      'error', 'processed_at', 'created_at', 'updated_at',
+    ],
+    arrays: ['matched_skills', 'missing_skills'],
+    json: ['analysis', 'provider_meta'],
   },
   notifications: {
     columns: ['id', 'user_id', 'type', 'title', 'body', 'link', 'read_at', 'created_at'],
@@ -169,6 +181,170 @@ export const TABLES = {
   departments: {
     columns: ['id', 'code', 'name'],
   },
+  // ---- Phase 6: centralized employee records ----
+  hr_employee_records: {
+    columns: [
+      'id', 'profile_id', 'employee_code', 'org_department_id', 'designation_id', 'employment_type',
+      'employment_status', 'probation_end_date', 'probation_status', 'work_location', 'work_arrangement',
+      'marital_status', 'ssf_enrolled', 'ssf_number', 'personal', 'onboarding_id', 'updated_by',
+      'created_at', 'updated_at', 'version',
+    ],
+    json: ['personal'],
+    dates: ['probation_end_date'],
+    versioned: true,
+  },
+  hr_employee_documents: {
+    columns: ['id', 'profile_id', 'doc_type', 'title', 'file_path', 'file_name', 'mime', 'size_bytes', 'sensitive', 'notes', 'uploaded_by', 'uploaded_at'],
+  },
+  hr_employee_trainings: {
+    columns: ['id', 'profile_id', 'title', 'provider', 'category', 'status', 'issued_on', 'expires_on', 'credential_id', 'notes', 'created_by', 'created_at', 'updated_at'],
+    dates: ['issued_on', 'expires_on'],
+  },
+  hr_employee_history: {
+    columns: ['id', 'profile_id', 'kind', 'summary', 'reason', 'data', 'actor_id', 'actor_email', 'actor_name', 'created_at'],
+    json: ['data'],
+  },
+  // ---- Phase 7: attendance & leave ----
+  hr_attendance_settings: {
+    columns: ['id', 'work_start_time', 'work_end_time', 'grace_minutes', 'standard_hours', 'half_day_hours', 'weekend_days', 'overtime_enabled', 'updated_at'],
+    json: ['weekend_days'],
+    numeric: ['standard_hours', 'half_day_hours'],
+  },
+  hr_public_holidays: {
+    columns: ['id', 'name', 'holiday_date', 'year', 'is_optional', 'description', 'created_at'],
+    dates: ['holiday_date'],
+  },
+  hr_attendance_records: {
+    columns: [
+      'id', 'profile_id', 'work_date', 'check_in_at', 'check_out_at', 'work_mode', 'status',
+      'worked_minutes', 'late_minutes', 'early_leave_minutes', 'overtime_minutes', 'source',
+      'notes', 'created_by', 'updated_by', 'created_at', 'updated_at', 'version',
+    ],
+    dates: ['work_date'],
+    versioned: true,
+  },
+  hr_attendance_corrections: {
+    columns: [
+      'id', 'profile_id', 'work_date', 'requested_check_in', 'requested_check_out', 'requested_work_mode',
+      'reason', 'status', 'manager_id', 'manager_note', 'manager_decided_at', 'hr_id', 'hr_note',
+      'hr_decided_at', 'created_at', 'updated_at', 'version',
+    ],
+    dates: ['work_date'],
+    versioned: true,
+  },
+  hr_attendance_audit_log: {
+    columns: ['id', 'profile_id', 'work_date', 'action', 'actor_id', 'actor_email', 'reason', 'before_data', 'after_data', 'created_at'],
+    json: ['before_data', 'after_data'],
+    dates: ['work_date'],
+  },
+  leave_types: {
+    columns: [
+      'id', 'code', 'name', 'default_days', 'requires_balance', 'is_active',
+      'is_paid', 'carry_forward_max', 'accrual_per_month', 'requires_document',
+      'requires_hr_verification', 'description', 'created_at',
+    ],
+    numeric: ['default_days', 'carry_forward_max', 'accrual_per_month'],
+  },
+  leave_balances: {
+    columns: ['id', 'user_id', 'leave_type_id', 'year', 'allotted_days', 'carried_forward', 'used_days', 'updated_at'],
+    numeric: ['allotted_days', 'carried_forward', 'used_days'],
+  },
+  leave_requests: {
+    columns: [
+      'id', 'user_id', 'leave_type_id', 'start_date', 'end_date', 'working_days', 'reason',
+      'attachment_path', 'document_path', 'document_name', 'status', 'manager_id', 'manager_status',
+      'manager_note', 'manager_decided_at', 'hr_verified_by', 'hr_verified_at', 'hr_note',
+      'approver_id', 'decided_at', 'decision_note', 'created_at', 'updated_at',
+    ],
+    numeric: ['working_days'],
+    dates: ['start_date', 'end_date'],
+  },
+  // ---- Phase 8: salary & payroll ----
+  hr_payroll_config: {
+    columns: [
+      'id', 'currency', 'fiscal_year', 'scheme', 'ssf_employee_rate', 'ssf_employer_rate',
+      'ssf_apply_on', 'working_days_basis', 'overtime_multiplier', 'tax_slabs_single',
+      'tax_slabs_married', 'validated_for_payroll', 'validated_by', 'validated_at',
+      'validation_note', 'updated_at',
+    ],
+    json: ['tax_slabs_single', 'tax_slabs_married'],
+    numeric: ['ssf_employee_rate', 'ssf_employer_rate', 'overtime_multiplier'],
+  },
+  hr_salary_structures: {
+    columns: [
+      'id', 'profile_id', 'effective_from', 'effective_to', 'currency', 'basic_salary',
+      'house_rent_allowance', 'transport_allowance', 'other_allowances', 'overtime_hourly_rate',
+      'default_bonus', 'default_incentive', 'custom_deductions', 'revision_reason', 'approved_by',
+      'created_by', 'is_current', 'created_at', 'updated_at',
+    ],
+    json: ['other_allowances', 'custom_deductions'],
+    numeric: ['basic_salary', 'house_rent_allowance', 'transport_allowance', 'overtime_hourly_rate', 'default_bonus', 'default_incentive'],
+    dates: ['effective_from', 'effective_to'],
+  },
+  hr_payroll_runs: {
+    columns: [
+      'id', 'run_code', 'year', 'month', 'period_start', 'period_end', 'currency', 'status',
+      'total_gross', 'total_deductions', 'total_employer_ssf', 'total_net', 'employee_count',
+      'config_snapshot', 'prepared_by', 'verified_by', 'verified_at', 'approved_by', 'approved_at',
+      'paid_by', 'paid_at', 'payment_reference', 'payment_method', 'notes', 'created_at', 'updated_at', 'version',
+    ],
+    json: ['config_snapshot'],
+    numeric: ['total_gross', 'total_deductions', 'total_employer_ssf', 'total_net'],
+    dates: ['period_start', 'period_end'],
+    versioned: true,
+  },
+  hr_payslips: {
+    columns: [
+      'id', 'run_id', 'payslip_code', 'profile_id', 'org_department_id', 'year', 'month', 'currency',
+      'working_days', 'present_days', 'paid_leave_days', 'unpaid_leave_days', 'absent_days',
+      'overtime_hours', 'basic_salary', 'house_rent_allowance', 'transport_allowance', 'other_allowances',
+      'overtime_pay', 'bonus', 'incentive', 'gross_salary', 'ssf_employee', 'ssf_employer',
+      'income_tax', 'unpaid_leave_deduction', 'other_deductions', 'total_deductions', 'net_salary',
+      'status', 'payment_reference', 'paid_at', 'pdf_path', 'notified_at', 'created_at', 'updated_at',
+    ],
+    json: ['other_allowances', 'other_deductions'],
+    numeric: [
+      'present_days', 'paid_leave_days', 'unpaid_leave_days', 'absent_days', 'overtime_hours',
+      'basic_salary', 'house_rent_allowance', 'transport_allowance', 'overtime_pay', 'bonus',
+      'incentive', 'gross_salary', 'ssf_employee', 'ssf_employer', 'income_tax',
+      'unpaid_leave_deduction', 'total_deductions', 'net_salary',
+    ],
+  },
+  // ---- Phase 9: performance management ----
+  hr_goals: {
+    columns: [
+      'id', 'scope', 'profile_id', 'org_department_id', 'designation_id', 'assigned_by', 'title',
+      'kpi_name', 'description', 'measurement_method', 'target_value', 'actual_value', 'unit',
+      'start_date', 'due_date', 'progress_pct', 'status', 'manager_comments', 'created_at', 'updated_at', 'version',
+    ],
+    numeric: ['target_value', 'actual_value'],
+    dates: ['start_date', 'due_date'],
+    versioned: true,
+  },
+  hr_review_cycles: {
+    columns: ['id', 'name', 'cycle_type', 'period_start', 'period_end', 'due_date', 'status', 'created_by', 'created_at', 'updated_at'],
+    dates: ['period_start', 'period_end', 'due_date'],
+  },
+  hr_performance_reviews: {
+    columns: [
+      'id', 'cycle_id', 'profile_id', 'reviewer_id', 'status', 'self_rating', 'self_assessment',
+      'self_submitted_at', 'manager_rating', 'manager_feedback', 'manager_submitted_at',
+      'final_rating', 'salary_revision_recommended', 'recommended_salary_pct', 'promotion_recommended',
+      'recommended_designation_id', 'hr_notes', 'hr_reviewed_by', 'hr_reviewed_at', 'approved_by',
+      'approved_at', 'approval_notes', 'reminder_sent_at', 'created_at', 'updated_at', 'version',
+    ],
+    numeric: ['self_rating', 'manager_rating', 'final_rating', 'recommended_salary_pct'],
+    versioned: true,
+  },
+  hr_pips: {
+    columns: [
+      'id', 'profile_id', 'manager_id', 'gaps', 'objectives', 'start_date', 'end_date',
+      'status', 'progress_reviews', 'final_evaluation', 'created_by', 'created_at', 'updated_at', 'version',
+    ],
+    json: ['objectives', 'progress_reviews'],
+    dates: ['start_date', 'end_date'],
+    versioned: true,
+  },
 } as const satisfies Record<string, TableSpec>;
 
 export type TableName = keyof typeof TABLES;
@@ -198,6 +374,11 @@ export interface HrRepo {
    * profile and never overwrites values someone already set.
    */
   completeProfile(profileId: string, patch: { manager_id: string | null; joined_on: string | null; job_title: string | null }): Promise<void>;
+  /**
+   * Update HR-managed fields on public.profiles (manager, joining date, job
+   * title, phone) explicitly edited by an HR administrator. Never creates a profile.
+   */
+  updateProfileHr(profileId: string, patch: { manager_id?: string | null; joined_on?: string | null; job_title?: string | null; phone?: string | null }): Promise<void>;
 }
 
 /** Private file storage (bucket `hr-private`). Never returns public URLs. */
@@ -224,4 +405,55 @@ export interface MailResult {
 
 export interface Mailer {
   send(msg: MailMessage): Promise<MailResult>;
+}
+
+export interface AtsExtractInput {
+  bytes: Uint8Array;
+  mime: string;
+  fileName: string;
+}
+
+export interface AtsScoreInput {
+  job: {
+    title: string;
+    department: string | null;
+    description: string;
+    responsibilities: string | null;
+    qualifications: string | null;
+    skills: string[];
+    experience_min_years: number | null;
+    experience_max_years: number | null;
+    questions: Array<{ id: string; label: string }>;
+  };
+  candidate: {
+    full_name: string;
+    education: string | null;
+    experience: string | null;
+    skills: string[];
+    cover_letter: string | null;
+    answers: Record<string, string>;
+  };
+  cvText: string | null;
+  pdfBytes?: Uint8Array | null;
+  methodUsed?: string;
+}
+
+export interface AtsScoreOutput {
+  score: number;
+  summary: string;
+  matched_skills: string[];
+  missing_skills: string[];
+  strengths: string[];
+  concerns: string[];
+  criteria: Partial<Record<ScreeningCriterion, CriterionRating>>;
+  /** Contact/profile details read from the CV (null when the model gave none). */
+  profile?: CvProfile | null;
+  model_id: string;
+  extraction_method: string;
+}
+
+export interface AtsProvider {
+  configured(): boolean;
+  extractCvText(input: AtsExtractInput): Promise<{ text: string | null; usePdfWithNova?: boolean; method: string; pageCount?: number }>;
+  scoreCandidate(input: AtsScoreInput): Promise<AtsScoreOutput>;
 }

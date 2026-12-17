@@ -13,7 +13,7 @@ import { loadSavedGoogleSession } from '@/lib/googleAuth';
 import type { Profile } from '@/types/crm';
 // Type-only: the core itself is loaded lazily, and only by the in-process
 // (test) transport, so production bundles never include it or pdf-lib.
-import type { MailMessage, FileStore, HrRepo, Mailer } from '../../../supabase/functions/_shared/hrms/repo.ts';
+import type { AtsProvider, MailMessage, FileStore, HrRepo, Mailer } from '../../../supabase/functions/_shared/hrms/repo.ts';
 import type { Actor } from '../../../supabase/functions/_shared/hrms/types.ts';
 
 import { defaultHrTransport, type HrTransport } from './availability';
@@ -48,6 +48,7 @@ interface MemoryWorld {
   repo: HrRepo & { transaction<T>(fn: () => Promise<T>): Promise<T> };
   mailer: MemoryMailerLike;
   files: FileStore & { data: Map<string, { bytes: Uint8Array; contentType: string }> };
+  ats?: AtsProvider | null;
   now?: () => Date;
   randomHex?: (n: number) => string;
 }
@@ -91,7 +92,7 @@ async function memoryWorld(): Promise<MemoryWorld> {
     import('../../../supabase/functions/_shared/hrms/mailer.ts'),
   ]);
   const w = pendingWorld ?? {};
-  world = { repo: w.repo ?? new MemoryHrRepo(), mailer: w.mailer ?? new MemoryMailer(), files: w.files ?? memoryFileStore(), now: w.now, randomHex: w.randomHex };
+  world = { repo: w.repo ?? new MemoryHrRepo(), mailer: w.mailer ?? new MemoryMailer(), files: w.files ?? memoryFileStore(), ats: w.ats ?? null, now: w.now, randomHex: w.randomHex };
   return world;
 }
 
@@ -157,7 +158,7 @@ export async function hrRequest<T>(method: string, path: string, body?: unknown,
     const route = { method, path, query: new URLSearchParams(qs(query).slice(1)), body: body ?? null };
     try {
       const run = async () => {
-        const ctx = new HrContext({ actor, repo: w.repo, files: w.files, mailer: w.mailer, now: w.now, randomHex: w.randomHex });
+        const ctx = new HrContext({ actor, repo: w.repo, files: w.files, mailer: w.mailer, ats: w.ats ?? null, now: w.now, randomHex: w.randomHex });
         return pub ? routePublic(ctx, route) : routeHr(ctx, route);
       };
       const res = isMutation(method) ? await w.repo.transaction(run) : await run();
@@ -175,6 +176,14 @@ export async function hrRequest<T>(method: string, path: string, body?: unknown,
   }
 
   const base = transport === 'function' ? `${String(import.meta.env.VITE_SUPABASE_URL).replace(/\/+$/, '')}/functions/v1/hrms` : '/__crm_hrms';
+  const session = isPublicPath(path) ? null : loadSavedGoogleSession();
+  if (transport === 'function' && !isPublicPath(path) && session && !session.accessToken && session.devToken) {
+    throw new HrClientError(
+      401,
+      'GOOGLE_SIGNIN_REQUIRED',
+      'Live Supabase HRMS requires Google Sign-In (Dev Quick Login works only with local dev data). Sign out and sign in with your @digosolution.com Google account.',
+    );
+  }
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(isPublicPath(path) ? {} : authHeaders()) };
   if (transport === 'function') headers.apikey = String(import.meta.env.VITE_SUPABASE_ANON_KEY ?? '');
   let resp: Response;

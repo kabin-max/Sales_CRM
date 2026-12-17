@@ -29,6 +29,7 @@ import {
   X,
   CaretDown,
   Trash,
+  Sparkle,
 } from '@phosphor-icons/react';
 import { cmsService } from '../../lib/cmsService';
 import { useAuth } from '../../context/AuthContext';
@@ -44,6 +45,8 @@ import {
 } from '../../lib/rbac';
 import type { CmsBlogPendingRevision, CmsBlogStatus } from '../../types/cms';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { BlogAutomationPanel } from '../../components/marketing/BlogAutomationPanel';
+import type { EditorPayload } from '../../lib/marketing/blogAutomation';
 
 const CALLOUT_PRESETS = [
   { label: 'Architecture status', desc: 'Architecture Status Banner (Default)' },
@@ -255,6 +258,8 @@ export const BlogEditorPage: React.FC = () => {
   const [isSlugManual, setIsSlugManual] = useState(false);
   const [activeTab, setActiveTab] = useState<'publishing' | 'seo'>('publishing');
   const [targetKeywords, setTargetKeywords] = useState('');
+  const [automationOpen, setAutomationOpen] = useState(false);
+  const [featuredImageAlt, setFeaturedImageAlt] = useState('');
 
   // Link Modal
   const [showLinkModal, setShowLinkModal] = useState(false);
@@ -693,6 +698,28 @@ export const BlogEditorPage: React.FC = () => {
     return { checks, score };
   }, [postData.content, postData.meta_title, postData.title, postData.meta_description, postData.slug, targetKeywords]);
 
+  /** Blog Automation: fills the editor with an approved AI draft (nothing is saved yet). */
+  const applyAutomationDraft = (payload: EditorPayload) => {
+    setPostData((prev) => ({
+      ...prev,
+      title: payload.title,
+      slug: payload.slug,
+      content: payload.content,
+      meta_title: payload.meta_title,
+      meta_description: payload.meta_description,
+      featured_image_url: payload.featured_image_url ?? prev.featured_image_url,
+      show_on_solution: payload.show_on_solution,
+      show_on_academy: payload.show_on_academy,
+    }));
+    setIsSlugManual(true);
+    setTargetKeywords(payload.focus_keyword);
+    setFeaturedImageAlt(payload.featured_image_alt);
+    if (editorRef.current) editorRef.current.innerHTML = payload.content;
+    isFirstHydrate.current = false;
+    setAutomationOpen(false);
+    showToast('Draft inserted. Preview and edit it, then save it as a draft or submit it for publishing.', 'success');
+  };
+
   const handleSave = async (
     statusOverride?: CmsBlogStatus,
     opts: { approveRevision?: boolean } = {}
@@ -815,6 +842,17 @@ export const BlogEditorPage: React.FC = () => {
         </Link>
 
         <div className="flex items-center gap-2 text-xs text-slate-500">
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setAutomationOpen(true)}
+              className="crm-btn-primary h-8 px-3"
+              title="Generate a draft article with AI"
+            >
+              <Sparkle weight="fill" size={14} />
+              <span>Blog Automation</span>
+            </button>
+          )}
           <span className="crm-badge crm-badge-neutral capitalize">
             Status: {postData.status.replace('_', ' ')}
           </span>
@@ -1149,7 +1187,7 @@ export const BlogEditorPage: React.FC = () => {
                   {postData.featured_image_url ? (
                     <img
                       src={postData.featured_image_url}
-                      alt="Featured cover"
+                      alt={featuredImageAlt || 'Featured cover'}
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -1174,6 +1212,22 @@ export const BlogEditorPage: React.FC = () => {
                   className="hidden"
                   accept="image/*"
                 />
+                {featuredImageAlt && (
+                  <div className="mt-2">
+                    <label className="crm-label" htmlFor="blog-cover-alt">Cover image alt text (suggested)</label>
+                    <input
+                      id="blog-cover-alt"
+                      type="text"
+                      maxLength={200}
+                      value={featuredImageAlt}
+                      onChange={(e) => setFeaturedImageAlt(e.target.value)}
+                      className="crm-input w-full"
+                    />
+                    <p className="mt-0.5 text-[10px] text-slate-400">
+                      The website's blog table has no cover alt-text field yet, so this is not saved with the post.
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1762,6 +1816,14 @@ export const BlogEditorPage: React.FC = () => {
           </div>
         </div>
       , document.body)}
+
+      <BlogAutomationPanel
+        open={automationOpen}
+        userId={profile?.id || 'anonymous'}
+        editorHasContent={Boolean(postData.title.trim() || (postData.content || '').replace(/<[^>]*>/g, '').trim())}
+        onClose={() => setAutomationOpen(false)}
+        onApply={applyAutomationDraft}
+      />
     </div>
   );
 };

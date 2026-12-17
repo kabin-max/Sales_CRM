@@ -26,6 +26,7 @@ import {
 } from '@/lib/hrms/api';
 import { useToast } from '@/context/ToastContext';
 import {
+  AssignHiringManagerDialog,
   AssignRecruiterDialog,
   CancelInterviewDialog,
   CANDIDATE_EMAILS,
@@ -80,6 +81,88 @@ export const ApplicationDetailPage: React.FC = () => {
   return <Profile detail={data} />;
 };
 
+/** Candidate's recruiter / hiring manager, marked when it comes from the job opening. */
+const OwnerValue: React.FC<{ personId: string | null | undefined; jobPersonId: string | null | undefined; name: (id: string | null | undefined) => string }> = ({
+  personId,
+  jobPersonId,
+  name,
+}) => {
+  if (!personId) {
+    return jobPersonId ? <span className="text-slate-400">None (job opening: {name(jobPersonId)})</span> : <>—</>;
+  }
+  const fromJob = personId === jobPersonId;
+  return (
+    <span>
+      {name(personId)}
+      <span className="block text-[10px] font-normal text-slate-400">
+        {fromJob ? 'From the job opening' : jobPersonId ? `Set for this candidate (job opening: ${name(jobPersonId)})` : 'Set for this candidate'}
+      </span>
+    </span>
+  );
+};
+
+const FromCv: React.FC = () => (
+  <span className="ml-1 inline-flex rounded bg-violet-50 px-1 py-px align-middle text-[9px] font-semibold uppercase tracking-wide text-violet-700" title="Not filled in on the form; read from the CV by the AI scan. Check against the CV.">
+    from CV
+  </span>
+);
+
+/** The form value; else the CV value, marked; else nothing (shown as —). */
+function orCv(form: string | null | undefined, cv: string | null | undefined): React.ReactNode {
+  if (form && form.trim()) return <span className="whitespace-pre-line">{form}</span>;
+  if (cv && cv.trim())
+    return (
+      <span className="whitespace-pre-line">
+        {cv}
+        <FromCv />
+      </span>
+    );
+  return null;
+}
+
+/** A readable name for a link: the LinkedIn profile name, or the site and path. */
+function linkLabel(href: string): string {
+  try {
+    const u = new URL(href);
+    const host = u.hostname.replace(/^www\./, '');
+    const path = decodeURIComponent(u.pathname).replace(/\/+$/, '');
+    const li = /^\/(in|pub)\/([^/]+)/.exec(path);
+    if (host.endsWith('linkedin.com') && li) return li[2];
+    return `${host}${path}`.slice(0, 60);
+  } catch {
+    return href.slice(0, 60);
+  }
+}
+
+function linkOrCv(form: string | null | undefined, cv: string | null | undefined): React.ReactNode {
+  const raw = form || cv;
+  if (!raw) return null;
+  // Only web links are clickable; anything else is shown as text.
+  const href = /^https?:\/\//i.test(raw) ? raw : /^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(raw) ? `https://${raw}` : null;
+  return (
+    <span className="inline-flex min-w-0 items-center">
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 text-blue-700 hover:underline" title={href}>
+          <LinkSimple size={12} className="shrink-0" /> <span className="truncate">{linkLabel(href)}</span>
+        </a>
+      ) : (
+        <span className="truncate">{raw}</span>
+      )}
+      {!form && <FromCv />}
+    </span>
+  );
+}
+
+const CvList: React.FC<{ items: string[] | undefined }> = ({ items }) =>
+  items?.length ? (
+    <span className="flex flex-wrap items-center gap-1">
+      {items.map((s) => (
+        <Badge key={s}>{s}</Badge>
+      ))}
+      <FromCv />
+    </span>
+  ) : null;
+
 const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
   const { me } = useRecruitment();
   const { showToast } = useToast();
@@ -88,9 +171,12 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
   const can = (a: string) => detail.actions.includes(a as never);
   const name = (pid: string | null | undefined) => (pid ? detail.people[pid] ?? 'Unknown' : '—');
   const isInterviewerView = detail.access === 'interviewer';
+  // Details the AI scan read from the CV; used only where the form was left empty.
+  const cvProfile = detail.ats?.analysis?.profile ?? null;
+  const missingFormDetails = !app.phone || !app.address || !app.education || !app.experience || !(app.skills ?? []).length;
 
   const [reason, setReason] = useState<ReasonAction | null>(null);
-  const [dialog, setDialog] = useState<null | 'screen' | 'schedule' | 'hm' | 'submit' | 'final' | 'assign' | 'offer' | 'revise'>(null);
+  const [dialog, setDialog] = useState<null | 'screen' | 'schedule' | 'hm' | 'submit' | 'final' | 'assign' | 'assign_hm' | 'offer' | 'revise'>(null);
   const [reschedule, setReschedule] = useState<Interview | null>(null);
   const [cancelIv, setCancelIv] = useState<Interview | null>(null);
   const [completeIv, setCompleteIv] = useState<Interview | null>(null);
@@ -155,6 +241,11 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
               <Play size={13} weight="bold" /> Start screening
             </button>
           )}
+          {!isInterviewerView && me.can.manage_recruitment && (app.cv_path || app.cv_url) && (
+            <button className="crm-btn-secondary" disabled={busy} onClick={() => run(() => hrApi.scanCv(appId), 'AI CV scan finished')}>
+              <CheckCircle size={13} weight="bold" /> {detail.ats?.ats_status === 'scored' ? 'Re-scan CV with AI' : 'Scan CV with AI'}
+            </button>
+          )}
           {can('screen') && (
             <button className="crm-btn-secondary" onClick={() => setDialog('screen')}>
               <CheckCircle size={13} weight="bold" /> {app.screening ? 'Update screening' : 'Record screening'}
@@ -208,6 +299,20 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
         </div>
       </div>
 
+      {app.pipeline_status === 'pending_evaluation' && !can('hm_decision') && !isInterviewerView && (
+        <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <span className="font-semibold">Interview feedback is in — waiting for the hiring decision.</span>{' '}
+          {app.hiring_manager_id
+            ? `${name(app.hiring_manager_id)} (hiring manager) or an admin must click “Hiring decision”.`
+            : 'No hiring manager is assigned yet, so only an admin can decide. Assign one and they will be notified to decide.'}
+          {can('assign_hiring_manager') && (
+            <button type="button" className="crm-btn-secondary ml-2 h-7 px-2.5 text-[11px]" onClick={() => setDialog('assign_hm')}>
+              <UserSwitch size={13} /> {app.hiring_manager_id ? 'Change hiring manager' : 'Assign hiring manager'}
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <div className="space-y-5 xl:col-span-2">
           {/* Candidate */}
@@ -227,10 +332,13 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
           >
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <KeyValue label="Email">{app.email}</KeyValue>
-              <KeyValue label="Phone">{app.phone}</KeyValue>
-              <KeyValue label="Address">{app.address}</KeyValue>
-              <KeyValue label="Education">{app.education}</KeyValue>
-              <KeyValue label="Experience">{app.experience}</KeyValue>
+              <KeyValue label="Phone">{orCv(app.phone, cvProfile?.phone)}</KeyValue>
+              <KeyValue label="Address">{orCv(app.address, cvProfile?.address)}</KeyValue>
+              <KeyValue label="Education">{orCv(app.education, cvProfile?.education)}</KeyValue>
+              <KeyValue label="Experience">
+                {orCv(app.experience, cvProfile?.experience) ??
+                  (cvProfile && cvProfile.projects?.length ? <span className="text-slate-500">No job listed on the CV (see projects)</span> : null)}
+              </KeyValue>
               <KeyValue label="Source">{app.source === 'website' ? 'Careers page' : app.source}</KeyValue>
               <KeyValue label="Skills">
                 {(app.skills ?? []).length ? (
@@ -239,23 +347,45 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
                       <Badge key={s}>{s}</Badge>
                     ))}
                   </span>
-                ) : null}
+                ) : (
+                  <CvList items={cvProfile?.skills} />
+                )}
               </KeyValue>
-              <KeyValue label="LinkedIn">
-                {app.linkedin_url ? (
-                  <a href={app.linkedin_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-700 hover:underline">
-                    <LinkSimple size={12} /> Profile
-                  </a>
-                ) : null}
-              </KeyValue>
-              <KeyValue label="Portfolio">
-                {app.portfolio_url ? (
-                  <a href={app.portfolio_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-700 hover:underline">
-                    <LinkSimple size={12} /> Open
-                  </a>
-                ) : null}
-              </KeyValue>
+              <KeyValue label="LinkedIn">{linkOrCv(app.linkedin_url, cvProfile?.linkedin_url)}</KeyValue>
+              <KeyValue label="Portfolio / website">{linkOrCv(app.portfolio_url, cvProfile?.portfolio_url)}</KeyValue>
+              {cvProfile?.email && cvProfile.email !== (app.email ?? '').toLowerCase() && (
+                <KeyValue label="Email on CV">
+                  <span>
+                    {cvProfile.email}
+                    <FromCv />
+                  </span>
+                </KeyValue>
+              )}
+              {!!cvProfile?.languages?.length && (
+                <KeyValue label="Languages">
+                  <CvList items={cvProfile.languages} />
+                </KeyValue>
+              )}
+              {!!cvProfile?.projects?.length && (
+                <div className="sm:col-span-3">
+                  <KeyValue label="Projects">
+                    <CvList items={cvProfile.projects} />
+                  </KeyValue>
+                </div>
+              )}
+              {!!cvProfile?.certifications?.length && (
+                <div className="sm:col-span-3">
+                  <KeyValue label="Certifications">
+                    <CvList items={cvProfile.certifications} />
+                  </KeyValue>
+                </div>
+              )}
             </dl>
+            {!isInterviewerView && detail.ats?.ats_status === 'scored' && !cvProfile && missingFormDetails && (
+              <p className="mt-3 text-[11px] text-slate-500">
+                Some details were not filled in on the form. Click “Re-scan CV with AI” to read them from the CV.
+              </p>
+            )}
             {app.cover_letter && (
               <div className="mt-4">
                 <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Cover letter</div>
@@ -291,24 +421,96 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
           </Section>
 
           {/* Screening (HR only) */}
-          {app.screening && !isInterviewerView && (
-            <Section title="HR screening">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <Badge tone={app.screening.decision === 'suitable' ? 'emerald' : 'rose'}>{app.screening.decision === 'suitable' ? 'Suitable' : 'Not suitable'}</Badge>
-                <span className="text-slate-500">
-                  by {app.screening.by_name}, {fmtDateTime(app.screening.at)}
-                </span>
-              </div>
-              {Object.keys(app.screening.criteria).length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {Object.entries(app.screening.criteria).map(([k, v]) => (
-                    <Badge key={k} tone={v === 'meets' ? 'emerald' : v === 'partial' ? 'amber' : 'rose'}>
-                      {k.replace(/_/g, ' ')}: {v === 'not_met' ? 'not met' : v}
-                    </Badge>
-                  ))}
+          {(app.screening || detail.ats) && !isInterviewerView && (
+            <Section
+              title="HR screening"
+              actions={
+                me.can.manage_recruitment && (app.cv_path || app.cv_url) ? (
+                  <button className="crm-btn-secondary h-7 px-2.5 text-[11px]" disabled={busy} onClick={() => run(() => hrApi.scanCv(appId), 'AI CV scan finished')}>
+                    {detail.ats?.ats_status === 'scored' ? 'Re-scan CV' : 'Scan CV with AI'}
+                  </button>
+                ) : undefined
+              }
+            >
+              {detail.ats && (
+                <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-slate-800">AI CV Screening</span>
+                      {detail.ats.score !== null ? (
+                        <Badge tone={detail.ats.decision === 'suitable' ? 'emerald' : 'rose'}>
+                          Score: {detail.ats.score}% (pass ≥ {detail.ats.threshold_used}%)
+                        </Badge>
+                      ) : (
+                        <Badge tone={detail.ats.ats_status === 'failed' ? 'amber' : 'neutral'}>{detail.ats.ats_status}</Badge>
+                      )}
+                      {detail.ats.provider_meta?.extraction_method && (
+                        <span className="text-[11px] text-slate-500">
+                          {detail.ats.provider_meta.extraction_method}
+                          {detail.ats.provider_meta.model_id ? ` · ${detail.ats.provider_meta.model_id}` : ''}
+                        </span>
+                      )}
+                    </div>
+                    {detail.ats.decision === 'unsuitable' && can('reject') && (
+                      <button
+                        className="crm-btn-danger h-7 px-2.5 text-[11px]"
+                        disabled={busy}
+                        onClick={() =>
+                          run(
+                            () =>
+                              hrApi.action(appId, {
+                                action: 'reject',
+                                send_email: true,
+                                reason: `CV screening score ${detail.ats?.score ?? ''}% below ${detail.ats?.threshold_used ?? 70}% threshold`,
+                                version: app.version,
+                              }),
+                            'Candidate rejected and rejection email processed',
+                          )
+                        }
+                      >
+                        <XCircle size={12} weight="bold" /> Reject &amp; send rejection email
+                      </button>
+                    )}
+                  </div>
+                  {detail.ats.error && <p className="mt-2 text-xs text-amber-700">{detail.ats.error}</p>}
+                  {detail.ats.analysis?.summary && <p className="mt-2 text-xs text-slate-700">{detail.ats.analysis.summary}</p>}
+                  {(detail.ats.matched_skills.length > 0 || detail.ats.missing_skills.length > 0) && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {detail.ats.matched_skills.map((s) => (
+                        <Badge key={`m-${s}`} tone="emerald">
+                          + {s}
+                        </Badge>
+                      ))}
+                      {detail.ats.missing_skills.map((s) => (
+                        <Badge key={`x-${s}`} tone="rose">
+                          − {s}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
-              <p className="mt-2 whitespace-pre-wrap text-xs text-slate-700">{app.screening.notes}</p>
+
+              {app.screening && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Badge tone={app.screening.decision === 'suitable' ? 'emerald' : 'rose'}>{app.screening.decision === 'suitable' ? 'Suitable' : 'Not suitable'}</Badge>
+                    <span className="text-slate-500">
+                      by {app.screening.by_name}, {fmtDateTime(app.screening.at)}
+                    </span>
+                  </div>
+                  {Object.keys(app.screening.criteria).length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {Object.entries(app.screening.criteria).map(([k, v]) => (
+                        <Badge key={k} tone={v === 'meets' ? 'emerald' : v === 'partial' ? 'amber' : 'rose'}>
+                          {k.replace(/_/g, ' ')}: {v === 'not_met' ? 'not met' : v}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                  <p className="mt-2 whitespace-pre-wrap text-xs text-slate-700">{app.screening.notes}</p>
+                </>
+              )}
             </Section>
           )}
 
@@ -463,9 +665,15 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
                               <button className="crm-btn-secondary h-7 px-2.5 text-[11px]" onClick={() => setEditOffer(o)}>
                                 Edit
                               </button>
-                              <button className="crm-btn-primary h-7 px-2.5 text-[11px]" disabled={busy} onClick={() => run(() => hrApi.offerWorkflow(o.id, { action: 'submit' }), 'Offer submitted')}>
-                                Submit for approval
-                              </button>
+                              {detail.offer_approval_required === false ? (
+                                <button className="crm-btn-primary h-7 px-2.5 text-[11px]" disabled={busy} onClick={() => run(() => hrApi.offerWorkflow(o.id, { action: 'send' }), 'Offer sent to the candidate')}>
+                                  <EnvelopeSimple size={13} /> Send to candidate
+                                </button>
+                              ) : (
+                                <button className="crm-btn-primary h-7 px-2.5 text-[11px]" disabled={busy} onClick={() => run(() => hrApi.offerWorkflow(o.id, { action: 'submit' }), 'Offer submitted')}>
+                                  Submit for approval
+                                </button>
+                              )}
                             </>
                           )}
                           {me.can.final_approve && o.status === 'pending_approval' && (
@@ -632,15 +840,24 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
                   )}
                   {can('assign_recruiter') && (
                     <button className="crm-btn-ghost h-7 px-2 text-[11px]" onClick={() => setDialog('assign')}>
-                      <UserSwitch size={13} /> Assign
+                      <UserSwitch size={13} /> Recruiter
+                    </button>
+                  )}
+                  {can('assign_hiring_manager') && (
+                    <button className="crm-btn-ghost h-7 px-2 text-[11px]" onClick={() => setDialog('assign_hm')}>
+                      <UserSwitch size={13} /> Hiring manager
                     </button>
                   )}
                 </>
               }
             >
               <dl className="grid grid-cols-2 gap-3">
-                <KeyValue label="Recruiter">{name(app.recruiter_id)}</KeyValue>
-                <KeyValue label="Hiring manager">{name(app.hiring_manager_id)}</KeyValue>
+                <KeyValue label="Recruiter">
+                  <OwnerValue personId={app.recruiter_id} jobPersonId={detail.job?.recruiter_id} name={name} />
+                </KeyValue>
+                <KeyValue label="Hiring manager">
+                  <OwnerValue personId={app.hiring_manager_id} jobPersonId={detail.job?.hiring_manager_id} name={name} />
+                </KeyValue>
                 {app.rejection_reason && <KeyValue label="Internal rejection reason">{app.rejection_reason}</KeyValue>}
                 {app.on_hold_from && <KeyValue label="Held at">{STATUS_LABELS[app.on_hold_from]}</KeyValue>}
               </dl>
@@ -706,7 +923,7 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
 
       <ReasonDialog appId={appId} version={app.version} action={reason} onClose={() => setReason(null)} />
       {dialog === 'screen' && <ScreeningDialog detail={detail} open onClose={() => setDialog(null)} />}
-      {dialog === 'schedule' && <InterviewDialog appId={appId} open onClose={() => setDialog(null)} />}
+      {dialog === 'schedule' && <InterviewDialog appId={appId} defaultInterviewerIds={app.hiring_manager_id ? [app.hiring_manager_id] : []} open onClose={() => setDialog(null)} />}
       {reschedule && <InterviewDialog appId={appId} interview={reschedule} open onClose={() => setReschedule(null)} />}
       <CancelInterviewDialog interview={cancelIv} onClose={() => setCancelIv(null)} />
       <CompleteInterviewDialog interview={completeIv} onClose={() => setCompleteIv(null)} />
@@ -714,7 +931,8 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
       {dialog === 'hm' && <HmDecisionDialog detail={detail} open onClose={() => setDialog(null)} />}
       {dialog === 'submit' && <SubmitApprovalDialog detail={detail} open onClose={() => setDialog(null)} />}
       {dialog === 'final' && <FinalDecisionDialog appId={appId} open onClose={() => setDialog(null)} />}
-      {dialog === 'assign' && <AssignRecruiterDialog appId={appId} current={app.recruiter_id ?? null} open onClose={() => setDialog(null)} />}
+      {dialog === 'assign' && <AssignRecruiterDialog appId={appId} current={app.recruiter_id ?? null} jobRecruiterId={detail.job?.recruiter_id ?? null} open onClose={() => setDialog(null)} />}
+      {dialog === 'assign_hm' && <AssignHiringManagerDialog appId={appId} current={app.hiring_manager_id ?? null} jobHiringManagerId={detail.job?.hiring_manager_id ?? null} open onClose={() => setDialog(null)} />}
       {dialog === 'offer' && <OfferDialog appId={appId} open onClose={() => setDialog(null)} />}
       {editOffer && <OfferDialog appId={appId} offerId={editOffer.id} initial={editOffer.details} open onClose={() => setEditOffer(null)} />}
       {dialog === 'revise' && <ReviseOfferDialog appId={appId} onClose={() => setDialog(null)} />}

@@ -64,14 +64,14 @@
       "email": "sushanaryal@digosolution.com",
       "full_name": "Sushan Aryal",
       "avatar_url": "https://lh3.googleusercontent.com/a/ACg8ocJ8PrsPqHZRX6Jkc14TOf2qkadHNXVk0LougBa20E4IucHNMg=s96-c",
-      "role": "support",
+      "role": "admin",
       "department_id": "support",
-      "department_code": "support",
-      "org_role": "employee",
+      "department_code": "admin",
+      "org_role": "admin",
       "manager_id": null,
       "status": "active",
       "created_at": "2026-12-06T11:21:43.086Z",
-      "updated_at": "2026-12-06T11:37:54.817Z",
+      "updated_at": "2026-12-16T08:34:45.000Z",
       "deactivated_at": null,
       "deactivated_by": null,
       "fullName": "Sushan Aryal",
@@ -111,14 +111,14 @@
       "job_title": "Sales Team Lead",
       "manager_id": null,
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:a",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$3b3c3d25444ec8da700a9b82e8cb121b$d1aaee55cfdd853bae2e7c3aa78181c68c4761dc43e43ca0841dea27419f24aa",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$476cb6ce3663b626f7c0d266ddb1cd96$d166d76016439bc9b76d2cfb6a64844f5c9e8b0792334a7363c7f3589fb8ff56",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-b",
@@ -133,14 +133,14 @@
       "job_title": "Sales Executive",
       "manager_id": "dev-seed-a",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:b",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$e825286a9e43ea4a5eb7e9d6e8e76584$a004f77991f2de9e2889ed094847d54ff9ce4623adf4af94b4eb13c424bcffdc",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$cb5b82f6f6a891beb44a88763fd461ea$f02d1110393ed567212d191673a1eb09ccfd5a2871459df6a3f3c715768caf5f",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-c",
@@ -155,14 +155,14 @@
       "job_title": "Sales Executive",
       "manager_id": "dev-seed-a",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:c",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$fc17ff157f38c7b3867e4213d9247cbc$8116e04f17a75e359e783137864d3b4bb3e93bc78dfad89de4ee5c4dc792da1b",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$2a10b4115c104bc982bf5cf4502d8f1d$3cd747ae8564d3a3d54f3a63fe501aac308caae4105b8e6c0e3c26626ee3695f",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-d",
@@ -177,14 +177,14 @@
       "job_title": "Marketing Team Lead",
       "manager_id": null,
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:d",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$7a4e1eaf7aefa65874e66d4d96c50a6d$1680e1dc198de58f1c20d74482a7df8aeec55e22441c88d2bc2ed988f499763b",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$e42f14d2240f3b587c86d76b7de2ef4c$f1377bf52b60b7d02969e1533fbce70608dab01978b381a2176b608ae6e50186",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-e",
@@ -199,14 +199,14 @@
       "job_title": "Content Specialist",
       "manager_id": "dev-seed-d",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:e",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$49f9ead8093e2c95d4389cb28df0feae$ff55f5b79b4124dd47f0487ded776e828715c57bdb5289995a27fa8b52a48915",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$d218834a9ab4ecec36137611ffa2cef0$f7d31997058a2669958175013862a1197d04698a281cbb17663f91e9d9ddbe03",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-f",
@@ -221,14 +221,14 @@
       "job_title": "Growth Specialist",
       "manager_id": "dev-seed-d",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:f",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$bca05af6dcc0d89c3672b02a43c8cdac$85c41b2c91f7bca00bda2af12f1141d62f09c96d3ea5d8b8765763eb7f2afda0",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$c695b35d62dfa86490560d7ab147452d$4f09671b44e00448bad6d2704b2709f9ce69f1a54cdfc0e802db9c06dd9613c4",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-g",
@@ -243,14 +243,14 @@
       "job_title": "HR Team Lead",
       "manager_id": null,
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:g",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$5c310b843872ec8b2c0fc0f5c50ff6bf$d098bdfaec6ef6a0c4e7d41beec53e5334f4779e005db51a600a7d87ff51290d",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$aca9c4f4b9c1445451728286b9ace728$a6d1097a716c8795b46c06be8b047861f5bb917241ffc91246a870fae7d6c12f",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-h",
@@ -265,14 +265,14 @@
       "job_title": "HR Officer",
       "manager_id": "dev-seed-g",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:h",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$5a84d5c224494c0016c7750c1e885abc$e2b28d4289b48a9f025828124b897db719a79b26c7ec5f0c502c0f562345d7b6",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$61f886b6d631847f10569103f7443ca4$0076da60e72074632a70f2981a596ab2c48d0154da7c2114070763cc0346b49b",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-i",
@@ -287,14 +287,14 @@
       "job_title": "Recruiter",
       "manager_id": "dev-seed-g",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:i",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$dac2f6568b35f744168dde58c98df04b$bd5f665ef299cbeff3ab2b247d780e6c48c10d36317d94fd645e70ba798b7fe1",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$55ea3028f318ffb11445c4b79b16ea97$bb39e783b391b4b6d60c7e49d10e6bbd39f3ad94ddcd6e7d755e64aa30e79b39",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-j",
@@ -309,14 +309,14 @@
       "job_title": "Finance Team Lead",
       "manager_id": null,
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:j",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$61262678d6359bd2c9e1598b4c5c9b94$56ebb402feffca5ec79524ce7d6f8073aad08e3413a88f6d23649c4d63609fb9",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$9c0bba399d6c52f2106361c911d8be14$9f751ba47d83a349dee7d198befcf855f7bfea4a0c10cb0835bfd0f4ac076e3b",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-k",
@@ -331,14 +331,14 @@
       "job_title": "Accountant",
       "manager_id": "dev-seed-j",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:k",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$16ff427aed547b8a5db357d2f89b8c71$629eb88940f9d54a4e3582a65b1e1d33f7bda22285ea5326209af657e7d6567d",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$a4357553784b940e004c67577ae05a3a$a0a5529d4c37c4e0b4d9422026979ae90151b734103d8ea311f75b755a1a3dc0",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-l",
@@ -353,14 +353,14 @@
       "job_title": "Billing Officer",
       "manager_id": "dev-seed-j",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:l",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$1f8da1e2742a02d9ec4488255d684ee5$c4ec144d1bccd960a2c3c50a51651e95cf6245a71476ae31a78c386f5742d6fd",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$53c82933c4c500c302b3e00cf282672b$a94d95cdb0001d04247ac851e8e3b2ecc7ef84213889dfe3e4769023d3773d8e",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-m",
@@ -375,14 +375,14 @@
       "job_title": "Support Team Lead",
       "manager_id": null,
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:m",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$e4c8124f5cbcd9ed925a6dfc59c6bc1b$0ab2f5f46d32b5d6ed52c0ae9e051efcfecb4aa28a45a9086ab4f1addcb593f9",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$f8a9df8e3ae48034bfd3718ea05a0b69$4c211b7ff53f1dadba7320fd592118733d25db4fe29325cb7333b58660a6e741",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-n",
@@ -397,14 +397,14 @@
       "job_title": "Support Specialist",
       "manager_id": "dev-seed-m",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:n",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$195ad771d53d80a180c7512def8a807b$3de34513ca829c44b1e60f44c62516dc5d91fa49f0fa1c13cae5f07a11188b15",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$b3ee58d5c88d92ddbb346d657deed142$fb5a6e01d9a82840f6884c58b00bfdb804ecdab67482dbadd56c971deb8d4278",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
     },
     {
       "id": "dev-seed-o",
@@ -419,14 +419,36 @@
       "job_title": "Support Specialist",
       "manager_id": "dev-seed-m",
       "phone": null,
-      "joined_on": "2026-12-07",
+      "joined_on": "2026-12-16",
       "status": "active",
       "deactivated_at": null,
       "deactivated_by": null,
       "dev_seed_id": "digo-dev-seed:o",
-      "dev_test_password_hash": "pbkdf2-sha256$210000$ae9b2954386a75e55d6ec21ae02e7cf1$6dbb4a0c917d84d355dadf3b73a51b4a71e18f6918c5101ab1cec44080ab755c",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$cea82a297a33eb70a730c15a4ba05209$722396bfa29a1d14dc274f4b4d68103f23377f9570ad30c2409e76bfe2d704f2",
       "created_at": "2026-12-07T09:29:23.654Z",
-      "updated_at": "2026-12-11T05:31:10.120Z"
+      "updated_at": "2026-12-16T10:34:19.412Z"
+    },
+    {
+      "id": "dev-seed-p",
+      "email": "p@digosolution.com",
+      "full_name": "Prakash Admin Test",
+      "fullName": "Prakash Admin Test",
+      "avatar_url": null,
+      "role": "admin",
+      "org_role": "admin",
+      "department_id": "admin",
+      "department_code": "admin",
+      "job_title": "Administrator",
+      "manager_id": null,
+      "phone": null,
+      "joined_on": "2026-12-16",
+      "status": "active",
+      "deactivated_at": null,
+      "deactivated_by": null,
+      "dev_seed_id": "digo-dev-seed:p",
+      "dev_test_password_hash": "pbkdf2-sha256$210000$c1d23f6d2840aab5cd845341099c4791$6309320894b5314767a6ba255870c5ee6811e2865a3b505e0e7fc3ecf0ae4ef6",
+      "created_at": "2026-12-16T10:34:19.412Z",
+      "updated_at": "2026-12-16T10:34:19.412Z"
     }
   ],
   "invitations": [
@@ -2537,6 +2559,55 @@
       },
       "changed_fields": null,
       "created_at": "2026-12-04T06:22:56.637Z"
+    },
+    {
+      "id": "c07d804f-d8a1-43e7-ab02-91f6734953e1",
+      "table_name": "profiles",
+      "record_id": "usr-1796556103086-dhz7j5z",
+      "action": "UPDATE",
+      "actor_id": null,
+      "old_data": {
+        "id": "usr-1796556103086-dhz7j5z",
+        "email": "sushanaryal@digosolution.com",
+        "full_name": "Sushan Aryal",
+        "avatar_url": "https://lh3.googleusercontent.com/a/ACg8ocJ8PrsPqHZRX6Jkc14TOf2qkadHNXVk0LougBa20E4IucHNMg=s96-c",
+        "role": "support",
+        "department_id": "support",
+        "department_code": "support",
+        "org_role": "employee",
+        "manager_id": null,
+        "status": "active",
+        "created_at": "2026-12-06T11:21:43.086Z",
+        "updated_at": "2026-12-06T11:37:54.817Z",
+        "deactivated_at": null,
+        "deactivated_by": null,
+        "fullName": "Sushan Aryal",
+        "job_title": null,
+        "phone": null,
+        "joined_on": null
+      },
+      "new_data": {
+        "id": "usr-1796556103086-dhz7j5z",
+        "email": "sushanaryal@digosolution.com",
+        "full_name": "Sushan Aryal",
+        "avatar_url": "https://lh3.googleusercontent.com/a/ACg8ocJ8PrsPqHZRX6Jkc14TOf2qkadHNXVk0LougBa20E4IucHNMg=s96-c",
+        "role": "admin",
+        "department_id": "support",
+        "department_code": "admin",
+        "org_role": "admin",
+        "manager_id": null,
+        "status": "active",
+        "created_at": "2026-12-06T11:21:43.086Z",
+        "updated_at": "2026-12-16T08:34:45.000Z",
+        "deactivated_at": null,
+        "deactivated_by": null,
+        "fullName": "Sushan Aryal",
+        "job_title": null,
+        "phone": null,
+        "joined_on": null
+      },
+      "changed_fields": null,
+      "created_at": "2026-12-16T08:34:45.000Z"
     }
   ],
   "products": [],
@@ -2761,6 +2832,29 @@
       "rejection_reason": null,
       "created_at": "2026-12-06T06:07:28.551Z",
       "updated_at": "2026-12-06T06:08:09.367Z"
+    },
+    {
+      "id": "298d37bd-ffdb-45b0-9d48-5145d0326b25",
+      "full_name": "Sushan Aryal",
+      "requested_company_email": "kaki@digosolution.com",
+      "personal_email": "kaki61727@gmail.com",
+      "phone": "9843456729",
+      "job_title": "Solution Architect Associate",
+      "department_id": "marketing",
+      "department_code": "marketing",
+      "requested_by": "dev-seed-g",
+      "notes": "New hire from onboarding ONB-2026-0001 (APP-2026-00013); joining 2026-12-17.",
+      "status": "pending",
+      "created_at": "2026-12-16T08:29:17.949Z",
+      "requested_by_name": "Gita Test",
+      "provisioned_email": null,
+      "provisioned_user_id": null,
+      "provisioned_by": null,
+      "provisioned_at": null,
+      "welcome_email_status": null,
+      "welcome_email_error": null,
+      "rejection_reason": null,
+      "updated_at": "2026-12-16T11:53:31.468Z"
     }
   ],
   "leaveTypes": [

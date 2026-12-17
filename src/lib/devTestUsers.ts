@@ -4,8 +4,8 @@ export interface DevTestUser {
   letter: string;
   email: string;
   fullName: string;
-  departmentCode: Exclude<DepartmentCode, 'admin'>;
-  orgRole: Exclude<OrgRole, 'admin'>;
+  departmentCode: DepartmentCode;
+  orgRole: OrgRole;
   jobTitle: string;
 }
 
@@ -45,6 +45,8 @@ export const DEV_TEST_USERS: readonly DevTestUser[] = [
   u('m', 'support', 'team_lead', 'Milan Test', 'Support Team Lead'),
   u('n', 'support', 'employee', 'Nisha Test', 'Support Specialist'),
   u('o', 'support', 'employee', 'Om Test', 'Support Specialist'),
+  // Local-only admin so the admin portal can be tested without Google sign-in.
+  u('p', 'admin', 'admin', 'Prakash Admin Test', 'Administrator'),
 ];
 
 export const DEV_TEST_DEPARTMENTS = [
@@ -53,4 +55,5 @@ export const DEV_TEST_DEPARTMENTS = [
   { code: 'hr', name: 'Human Resources' },
   { code: 'finance', name: 'Finance' },
   { code: 'support', name: 'Support' },
+  { code: 'admin', name: 'Admin' },
 ] as const;

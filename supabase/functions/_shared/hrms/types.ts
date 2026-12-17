@@ -100,7 +100,7 @@ export const STATUS_LABELS: Record<PipelineStatus, string> = {
   shortlisted: 'Shortlisted',
   interview_scheduled: 'Interview Scheduled',
   interview_completed: 'Interview Completed',
-  pending_evaluation: 'Pending Evaluation',
+  pending_evaluation: 'Awaiting Hiring Decision',
   recommended: 'Recommended for Selection',
   pending_final_approval: 'Pending Final Approval',
   selected: 'Selected',
@@ -264,6 +264,56 @@ export interface Screening {
   by_id: string | null;
   by_name: string;
   at: string;
+}
+
+export const ATS_STATUSES = ['pending', 'processing', 'scored', 'failed', 'skipped'] as const;
+export type AtsStatus = (typeof ATS_STATUSES)[number];
+
+/**
+ * Candidate details read from the CV by the AI scan. Shown to HR only where
+ * the applicant left the form field empty; never written over what they typed.
+ */
+export interface CvProfile {
+  phone: string | null;
+  address: string | null;
+  education: string | null;
+  experience: string | null;
+  skills: string[];
+  linkedin_url: string | null;
+  portfolio_url: string | null;
+  /** Email written on the CV, when it differs from the one on the form. */
+  email?: string | null;
+  /** Key projects (one line each), useful when there is no job history. */
+  projects?: string[];
+  certifications?: string[];
+  languages?: string[];
+}
+
+export interface AtsAnalysis {
+  summary: string;
+  strengths: string[];
+  concerns: string[];
+  criteria: Partial<Record<ScreeningCriterion, CriterionRating>>;
+  /** Absent on scans made before CV details were extracted. */
+  profile?: CvProfile | null;
+}
+
+export interface ApplicationAts {
+  id: string;
+  application_id: string;
+  ats_status: AtsStatus;
+  score: number | null;
+  threshold_used: number;
+  decision: 'suitable' | 'unsuitable' | null;
+  matched_skills: string[];
+  missing_skills: string[];
+  analysis: AtsAnalysis | null;
+  extracted_text: string | null;
+  provider_meta: { extraction_method?: string; model_id?: string; page_count?: number } | null;
+  error: string | null;
+  processed_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export type ApplicationSource = 'website' | 'hr_portal' | 'legacy';
@@ -606,7 +656,7 @@ export interface RoleGrant {
   created_at: string;
 }
 
-/** Directory entry read from public.profiles (read-only for this module). */
+/** Directory entry read from public.profiles (single source of truth for employees). */
 export interface DirectoryProfile {
   id: string;
   email: string;
@@ -616,6 +666,8 @@ export interface DirectoryProfile {
   status: string;
   job_title: string | null;
   manager_id: string | null;
+  phone?: string | null;
+  joined_on?: string | null;
 }
 
 export interface HrSettings {
@@ -626,6 +678,10 @@ export interface HrSettings {
   /** Days CVs and recruitment records are kept after a final outcome (company policy). */
   retention_days: number;
   hr_notification_email: string | null;
+  ats_enabled: boolean;
+  ats_pass_threshold: number;
+  ats_auto_shortlist_email: boolean;
+  ats_auto_reject_email: boolean;
 }
 
 export const DEFAULT_SETTINGS: HrSettings = {
@@ -634,6 +690,10 @@ export const DEFAULT_SETTINGS: HrSettings = {
   offers_require_approval: true,
   retention_days: 730,
   hr_notification_email: null,
+  ats_enabled: true,
+  ats_pass_threshold: 70,
+  ats_auto_shortlist_email: true,
+  ats_auto_reject_email: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -827,4 +887,519 @@ export interface WorkspaceDepartment {
   id: string;
   code: string;
   name: string;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 6: Centralized Employee Records, Documents, Trainings, History
+// ---------------------------------------------------------------------------
+
+export const EMPLOYMENT_STATUSES = ['active', 'probation', 'on_leave', 'notice_period', 'resigned', 'terminated'] as const;
+export type EmploymentStatus = (typeof EMPLOYMENT_STATUSES)[number];
+export const EMPLOYMENT_STATUS_LABELS: Record<EmploymentStatus, string> = {
+  active: 'Active',
+  probation: 'On probation',
+  on_leave: 'On leave',
+  notice_period: 'Notice period',
+  resigned: 'Resigned',
+  terminated: 'Terminated',
+};
+
+export const PROBATION_STATUSES = ['not_applicable', 'in_progress', 'extended', 'confirmed'] as const;
+export type ProbationStatus = (typeof PROBATION_STATUSES)[number];
+
+export interface EmployeeRecord {
+  id: string;
+  profile_id: string;
+  employee_code: string;
+  org_department_id: string | null;
+  designation_id: string | null;
+  employment_type: EmploymentType;
+  employment_status: EmploymentStatus;
+  probation_end_date: string | null;
+  probation_status: ProbationStatus;
+  work_location: string | null;
+  work_arrangement: WorkArrangement | null;
+  marital_status: 'single' | 'married';
+  ssf_enrolled: boolean;
+  ssf_number: string | null;
+  personal: OnboardingPersonal | null;
+  onboarding_id: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface EmployeeDocument {
+  id: string;
+  profile_id: string;
+  doc_type: string;
+  title: string;
+  file_path: string;
+  file_name: string;
+  mime: string;
+  size_bytes: number;
+  sensitive: boolean;
+  notes: string | null;
+  uploaded_by: string | null;
+  uploaded_at: string;
+}
+
+export type TrainingCategory = 'training' | 'certification' | 'workshop' | 'compliance';
+export type TrainingStatus = 'planned' | 'in_progress' | 'completed' | 'expired';
+
+export interface EmployeeTraining {
+  id: string;
+  profile_id: string;
+  title: string;
+  provider: string | null;
+  category: TrainingCategory;
+  status: TrainingStatus;
+  issued_on: string | null;
+  expires_on: string | null;
+  credential_id: string | null;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type EmployeeHistoryKind =
+  | 'profile'
+  | 'department'
+  | 'designation'
+  | 'manager'
+  | 'probation'
+  | 'status'
+  | 'salary'
+  | 'document'
+  | 'onboarding'
+  | 'leave'
+  | 'attendance'
+  | 'performance';
+
+export interface EmployeeHistoryEvent {
+  id: string;
+  profile_id: string;
+  kind: EmployeeHistoryKind;
+  summary: string;
+  reason: string | null;
+  data: Record<string, unknown> | null;
+  actor_id: string | null;
+  actor_email: string;
+  actor_name: string;
+  created_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 7: Attendance & Leave Management
+// ---------------------------------------------------------------------------
+
+export interface AttendanceSettings {
+  id: string;
+  work_start_time: string;
+  work_end_time: string;
+  grace_minutes: number;
+  standard_hours: number;
+  half_day_hours: number;
+  /** Day-of-week indices (0=Sun..6=Sat). Nepal default: [6] (Saturday). */
+  weekend_days: number[];
+  overtime_enabled: boolean;
+  updated_at: string;
+}
+
+export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
+  id: 'default',
+  work_start_time: '10:00',
+  work_end_time: '18:00',
+  grace_minutes: 15,
+  standard_hours: 8,
+  half_day_hours: 4,
+  weekend_days: [6],
+  overtime_enabled: true,
+  updated_at: '',
+};
+
+export interface PublicHoliday {
+  id: string;
+  name: string;
+  holiday_date: string;
+  year: number;
+  is_optional: boolean;
+  description: string | null;
+  created_at: string;
+}
+
+export const ATTENDANCE_STATUSES = ['present', 'late', 'half_day', 'remote', 'incomplete', 'on_leave', 'absent'] as const;
+export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
+export const ATTENDANCE_MODES = ['office', 'remote', 'field'] as const;
+export type AttendanceWorkMode = (typeof ATTENDANCE_MODES)[number];
+export type AttendanceSource = 'portal_checkin' | 'manual_hr' | 'correction_approved' | 'leave_sync';
+
+export interface AttendanceRecord {
+  id: string;
+  profile_id: string;
+  work_date: string;
+  check_in_at: string | null;
+  check_out_at: string | null;
+  work_mode: AttendanceWorkMode;
+  status: AttendanceStatus;
+  worked_minutes: number;
+  late_minutes: number;
+  early_leave_minutes: number;
+  overtime_minutes: number;
+  source: AttendanceSource;
+  notes: string | null;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export type CorrectionStatus = 'pending_manager' | 'pending_hr' | 'approved' | 'rejected' | 'cancelled';
+
+export interface AttendanceCorrection {
+  id: string;
+  profile_id: string;
+  work_date: string;
+  requested_check_in: string | null;
+  requested_check_out: string | null;
+  requested_work_mode: AttendanceWorkMode;
+  reason: string;
+  status: CorrectionStatus;
+  manager_id: string | null;
+  manager_note: string | null;
+  manager_decided_at: string | null;
+  hr_id: string | null;
+  hr_note: string | null;
+  hr_decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface AttendanceAuditLog {
+  id: string;
+  profile_id: string;
+  work_date: string;
+  action: 'manual_entry' | 'manual_update' | 'correction_approved';
+  actor_id: string | null;
+  actor_email: string;
+  reason: string;
+  before_data: Record<string, unknown> | null;
+  after_data: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface HrLeaveType {
+  id: string;
+  code: string;
+  name: string;
+  default_days: number;
+  requires_balance: boolean;
+  is_active: boolean;
+  is_paid: boolean;
+  carry_forward_max: number;
+  accrual_per_month: number;
+  requires_document: boolean;
+  requires_hr_verification: boolean;
+  description: string | null;
+  created_at: string;
+}
+
+export interface HrLeaveBalance {
+  id: string;
+  user_id: string;
+  leave_type_id: string;
+  year: number;
+  allotted_days: number;
+  carried_forward: number;
+  used_days: number;
+  updated_at: string;
+}
+
+export interface HrLeaveRequest {
+  id: string;
+  user_id: string;
+  leave_type_id: string;
+  start_date: string;
+  end_date: string;
+  days?: number;
+  working_days: number | null;
+  reason: string;
+  attachment_path: string | null;
+  document_path: string | null;
+  document_name: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  manager_id: string | null;
+  manager_status: 'pending' | 'approved' | 'rejected' | 'skipped' | null;
+  manager_note: string | null;
+  manager_decided_at: string | null;
+  hr_verified_by: string | null;
+  hr_verified_at: string | null;
+  hr_note: string | null;
+  approver_id: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 8: Salary Structures & Nepal SSF Payroll
+// ---------------------------------------------------------------------------
+
+export interface TaxSlab {
+  /** Annual taxable income ceiling in NPR; null means unlimited top bracket. */
+  up_to: number | null;
+  /** Marginal tax percentage (0–60). */
+  rate: number;
+}
+
+export interface PayrollConfig {
+  id: string;
+  currency: string;
+  fiscal_year: string;
+  scheme: 'ssf' | 'pf' | 'none';
+  ssf_employee_rate: number;
+  ssf_employer_rate: number;
+  ssf_apply_on: 'basic' | 'gross';
+  working_days_basis: number;
+  overtime_multiplier: number;
+  tax_slabs_single: TaxSlab[];
+  tax_slabs_married: TaxSlab[];
+  validated_for_payroll: boolean;
+  validated_by: string | null;
+  validated_at: string | null;
+  validation_note: string | null;
+  updated_at: string;
+}
+
+export const DEFAULT_PAYROLL_CONFIG: PayrollConfig = {
+  id: 'default',
+  currency: 'NPR',
+  fiscal_year: '',
+  scheme: 'ssf',
+  ssf_employee_rate: 0,
+  ssf_employer_rate: 0,
+  ssf_apply_on: 'basic',
+  working_days_basis: 26,
+  overtime_multiplier: 1.5,
+  tax_slabs_single: [],
+  tax_slabs_married: [],
+  validated_for_payroll: false,
+  validated_by: null,
+  validated_at: null,
+  validation_note: null,
+  updated_at: '',
+};
+
+export interface NamedAmount {
+  name: string;
+  amount: number;
+}
+
+export interface SalaryStructure {
+  id: string;
+  profile_id: string;
+  effective_from: string;
+  effective_to: string | null;
+  currency: string;
+  basic_salary: number;
+  house_rent_allowance: number;
+  transport_allowance: number;
+  other_allowances: NamedAmount[];
+  overtime_hourly_rate: number;
+  default_bonus: number;
+  default_incentive: number;
+  custom_deductions: NamedAmount[];
+  revision_reason: string | null;
+  approved_by: string | null;
+  created_by: string | null;
+  is_current: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PayrollRunStatus = 'draft' | 'hr_verified' | 'finance_approved' | 'paid' | 'cancelled';
+
+export interface PayrollRun {
+  id: string;
+  run_code: string;
+  year: number;
+  month: number;
+  period_start: string;
+  period_end: string;
+  currency: string;
+  status: PayrollRunStatus;
+  total_gross: number;
+  total_deductions: number;
+  total_employer_ssf: number;
+  total_net: number;
+  employee_count: number;
+  config_snapshot: Record<string, unknown>;
+  prepared_by: string | null;
+  verified_by: string | null;
+  verified_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  paid_by: string | null;
+  paid_at: string | null;
+  payment_reference: string | null;
+  payment_method: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface Payslip {
+  id: string;
+  run_id: string;
+  payslip_code: string;
+  profile_id: string;
+  org_department_id: string | null;
+  year: number;
+  month: number;
+  currency: string;
+  working_days: number;
+  present_days: number;
+  paid_leave_days: number;
+  unpaid_leave_days: number;
+  absent_days: number;
+  overtime_hours: number;
+  basic_salary: number;
+  house_rent_allowance: number;
+  transport_allowance: number;
+  other_allowances: NamedAmount[];
+  overtime_pay: number;
+  bonus: number;
+  incentive: number;
+  gross_salary: number;
+  ssf_employee: number;
+  ssf_employer: number;
+  income_tax: number;
+  unpaid_leave_deduction: number;
+  other_deductions: NamedAmount[];
+  total_deductions: number;
+  net_salary: number;
+  status: 'draft' | 'verified' | 'approved' | 'paid' | 'cancelled';
+  payment_reference: string | null;
+  paid_at: string | null;
+  pdf_path: string | null;
+  notified_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 9: Performance Management — Goals, KPIs, Reviews, Appraisals, PIPs
+// ---------------------------------------------------------------------------
+
+export type GoalStatus = 'not_started' | 'in_progress' | 'completed' | 'at_risk' | 'cancelled';
+
+export interface Goal {
+  id: string;
+  scope: 'individual' | 'department';
+  profile_id: string | null;
+  org_department_id: string | null;
+  designation_id: string | null;
+  assigned_by: string | null;
+  title: string;
+  kpi_name: string;
+  description: string | null;
+  measurement_method: string | null;
+  target_value: number | null;
+  actual_value: number;
+  unit: string | null;
+  start_date: string;
+  due_date: string;
+  progress_pct: number;
+  status: GoalStatus;
+  manager_comments: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export type ReviewCycleType = 'quarterly' | 'half_yearly' | 'annual';
+export type ReviewCycleStatus = 'draft' | 'open' | 'closed';
+
+export interface ReviewCycle {
+  id: string;
+  name: string;
+  cycle_type: ReviewCycleType;
+  period_start: string;
+  period_end: string;
+  due_date: string;
+  status: ReviewCycleStatus;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PerformanceReviewStatus = 'pending_self' | 'pending_manager' | 'pending_hr' | 'pending_approval' | 'completed';
+
+export interface PerformanceReview {
+  id: string;
+  cycle_id: string;
+  profile_id: string;
+  reviewer_id: string | null;
+  status: PerformanceReviewStatus;
+  self_rating: number | null;
+  self_assessment: string | null;
+  self_submitted_at: string | null;
+  manager_rating: number | null;
+  manager_feedback: string | null;
+  manager_submitted_at: string | null;
+  final_rating: number | null;
+  salary_revision_recommended: boolean;
+  recommended_salary_pct: number | null;
+  promotion_recommended: boolean;
+  recommended_designation_id: string | null;
+  hr_notes: string | null;
+  hr_reviewed_by: string | null;
+  hr_reviewed_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  approval_notes: string | null;
+  reminder_sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface PipObjective {
+  id: string;
+  text: string;
+  target: string;
+  done: boolean;
+}
+
+export interface PipProgressReview {
+  date: string;
+  reviewer_id: string;
+  reviewer_name: string;
+  notes: string;
+  rating: 'on_track' | 'needs_improvement' | 'at_risk' | 'met';
+}
+
+export type PipStatus = 'active' | 'extended' | 'completed_success' | 'completed_failed' | 'cancelled';
+
+export interface Pip {
+  id: string;
+  profile_id: string;
+  manager_id: string | null;
+  gaps: string;
+  objectives: PipObjective[];
+  start_date: string;
+  end_date: string;
+  status: PipStatus;
+  progress_reviews: PipProgressReview[];
+  final_evaluation: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
 }

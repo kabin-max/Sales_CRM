@@ -50,6 +50,7 @@ DevTest!2026
 | m | `m@digosolution.com` | Support | Team Lead |
 | n | `n@digosolution.com` | Support | Employee |
 | o | `o@digosolution.com` | Support | Employee |
+| p | `p@digosolution.com` | Admin | Admin (local only) |
 
 ## Cleanup
 

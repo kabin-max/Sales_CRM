@@ -4,6 +4,7 @@ import { AdminListPage } from '@/components/admin/AdminListPage';
 import { getAdminModuleConfig } from '@/lib/adminList/registry';
 import { ADMIN_MODULE_ROUTES } from '@/lib/adminList/routes';
 import { SalesLeadDetail, SalesClientDetail } from '@/components/admin/AdminSalesDetail';
+import { AdminCareerDetail, HrApplicationDetail } from '@/components/admin/AdminHrDetail';
 
 export const AdminModulePage: React.FC = () => {
   const location = useLocation();
@@ -31,7 +32,15 @@ export const AdminModulePage: React.FC = () => {
         ? (row: unknown) => (
             <SalesClientDetail row={row as Parameters<typeof SalesClientDetail>[0]['row']} />
           )
-        : undefined;
+        : config.id === 'hr-applications'
+          ? (row: unknown) => (
+              <HrApplicationDetail row={row as Parameters<typeof HrApplicationDetail>[0]['row']} />
+            )
+          : config.id === 'marketing-careers'
+            ? (row: unknown) => (
+                <AdminCareerDetail row={row as Parameters<typeof AdminCareerDetail>[0]['row']} />
+              )
+            : undefined;
 
   // Keyed by module so filters, paging and the open drawer never leak from
   // one admin list into the next when navigating between modules.

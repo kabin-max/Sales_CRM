@@ -96,10 +96,16 @@ async function assertNoClash(ctx: HrContext, slot: Slot, interviewerIds: string[
   }
 }
 
-async function readInterviewers(ctx: HrContext, f: ReturnType<typeof fields>): Promise<DirectoryProfile[]> {
+/**
+ * New interviewers must be team leads, HR or admins. People already on the
+ * interview (`keep`, e.g. when rescheduling) only need to be active.
+ */
+async function readInterviewers(ctx: HrContext, f: ReturnType<typeof fields>, keep: readonly string[] = []): Promise<DirectoryProfile[]> {
   const ids = f.idList('interviewer_ids', { required: true, label: 'At least one interviewer' });
   f.done();
-  return Promise.all(ids.map((id) => ctx.activeProfile(id, 'Each interviewer')));
+  return Promise.all(
+    ids.map((id) => (keep.includes(id) ? ctx.activeProfile(id, 'Each interviewer') : ctx.hiringPanelProfile(id, 'Each interviewer', 'interviewer_ids'))),
+  );
 }
 
 function emailOverride(raw: unknown): { subject: string; body: string } | null {
@@ -238,7 +244,7 @@ export async function rescheduleInterview(ctx: HrContext, id: string, body: unkn
   const slot = readSlot(f, ctx.today());
   const reason = f.requiredText('reason', 'A reason for rescheduling', 2000);
   const notify = f.bool('notify_candidate', true);
-  const interviewers = f.has('interviewer_ids') ? await readInterviewers(ctx, f) : (f.done(), await Promise.all(iv.interviewer_ids.map((p) => ctx.activeProfile(p, 'Each interviewer'))));
+  const interviewers = f.has('interviewer_ids') ? await readInterviewers(ctx, f, iv.interviewer_ids) : (f.done(), await Promise.all(iv.interviewer_ids.map((p) => ctx.activeProfile(p, 'Each interviewer'))));
   await assertNoClash(ctx, slot, interviewers.map((p) => p.id), iv.id);
   const updated = await ctx.repo.update<Interview>(
     'hr_interviews',

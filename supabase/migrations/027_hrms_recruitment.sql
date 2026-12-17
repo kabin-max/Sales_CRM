@@ -120,6 +120,16 @@ CREATE TABLE IF NOT EXISTS public.careers (
 );
 
 ALTER TABLE public.careers
+  ADD COLUMN IF NOT EXISTS department text,
+  ADD COLUMN IF NOT EXISTS location text,
+  ADD COLUMN IF NOT EXISTS type text,
+  ADD COLUMN IF NOT EXISTS description text,
+  ADD COLUMN IF NOT EXISTS requirements text,
+  ADD COLUMN IF NOT EXISTS benefits text,
+  ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS salary_range text,
+  ADD COLUMN IF NOT EXISTS application_link text,
+  ADD COLUMN IF NOT EXISTS updated_by text,
   ADD COLUMN IF NOT EXISTS job_code text,
   ADD COLUMN IF NOT EXISTS department_id uuid REFERENCES public.hr_org_departments(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS designation_id uuid REFERENCES public.hr_designations(id) ON DELETE SET NULL,
@@ -261,6 +271,9 @@ CREATE TABLE IF NOT EXISTS public.career_applications (
 );
 
 ALTER TABLE public.career_applications
+  ADD COLUMN IF NOT EXISTS phone text,
+  ADD COLUMN IF NOT EXISTS cv_url text,
+  ADD COLUMN IF NOT EXISTS status text DEFAULT 'New',
   ADD COLUMN IF NOT EXISTS application_code text,
   ADD COLUMN IF NOT EXISTS candidate_id uuid REFERENCES public.hr_candidates(id),
   ADD COLUMN IF NOT EXISTS address text,

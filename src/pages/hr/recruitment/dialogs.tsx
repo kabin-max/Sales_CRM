@@ -19,7 +19,7 @@ import {
   type OfferDetails,
 } from '@/lib/hrms/api';
 import { useToast } from '@/context/ToastContext';
-import { Field, FormError, Modal, nepalToday, PeoplePicker, PersonSelect, useSubmit } from './ui';
+import { Field, FormError, Modal, nepalToday, PeoplePicker, PersonSelect, useRecruitment, useSubmit } from './ui';
 
 type Done = () => void;
 
@@ -170,7 +170,14 @@ export const ScreeningDialog: React.FC<{ detail: ApplicationDetail; open: boolea
 
 const TYPE_LABEL: Record<string, string> = { hr: 'HR interview', technical: 'Technical interview', practical: 'Practical test', management: 'Management interview', other: 'Other' };
 
-export const InterviewDialog: React.FC<{ appId: string; interview?: Interview | null; open: boolean; onClose: Done }> = ({ appId, interview, open, onClose }) => {
+export const InterviewDialog: React.FC<{
+  appId: string;
+  interview?: Interview | null;
+  /** Suggested panel for a new interview (the candidate's hiring manager). */
+  defaultInterviewerIds?: string[];
+  open: boolean;
+  onClose: Done;
+}> = ({ appId, interview, defaultInterviewerIds = [], open, onClose }) => {
   const editing = Boolean(interview);
   const [form, setForm] = useState({
     interview_type: interview?.interview_type ?? 'hr',
@@ -181,7 +188,7 @@ export const InterviewDialog: React.FC<{ appId: string; interview?: Interview | 
     mode: interview?.mode ?? 'online',
     meeting_url: interview?.meeting_url ?? '',
     location: interview?.location ?? '',
-    interviewer_ids: interview?.interviewer_ids ?? ([] as string[]),
+    interviewer_ids: interview?.interviewer_ids ?? defaultInterviewerIds,
     instructions: interview?.instructions ?? '',
     reason: '',
     send: true,
@@ -293,7 +300,7 @@ export const InterviewDialog: React.FC<{ appId: string; interview?: Interview | 
           </Field>
         )}
         <Field label="Interviewers" required error={fields.interviewer_ids} className="sm:col-span-2">
-          <PeoplePicker value={form.interviewer_ids} onChange={(ids) => set('interviewer_ids', ids)} label="Add an interviewer" />
+          <PeoplePicker value={form.interviewer_ids} onChange={(ids) => set('interviewer_ids', ids)} label="Add an interviewer" hiringPanelOnly />
         </Field>
         <Field label="Instructions for the candidate" className="sm:col-span-2" error={fields.instructions}>
           <textarea className="crm-textarea w-full" rows={3} value={form.instructions} onChange={(e) => set('instructions', e.target.value)} />
@@ -541,7 +548,7 @@ export const HmDecisionDialog: React.FC<{ detail: ApplicationDetail; open: boole
   const [comp, setComp] = useState<Compensation>(emptyCompensation);
   const { busy, error, fields, submit } = useSubmit();
   return (
-    <Modal open={open} title="Hiring manager decision" size="lg" onClose={onClose} busy={busy} footer={<Footer onCancel={onClose} busy={busy} label="Record decision" form="hm-form" />}>
+    <Modal open={open} title="Hiring decision" size="lg" onClose={onClose} busy={busy} footer={<Footer onCancel={onClose} busy={busy} label="Record decision" form="hm-form" />}>
       <form
         id="hm-form"
         className="space-y-3"
@@ -560,10 +567,10 @@ export const HmDecisionDialog: React.FC<{ detail: ApplicationDetail; open: boole
         <Field label="Decision" required error={fields.decision}>
           <select className="crm-select w-full" value={decision} onChange={(e) => setDecision(e.target.value)}>
             <option value="">Choose…</option>
-            <option value="recommend_select">Recommend for selection</option>
+            <option value="recommend_select">Select candidate (approve hire)</option>
             <option value="request_interview">Request another interview round</option>
             <option value="hold">Put on hold</option>
-            <option value="recommend_reject">Recommend rejection</option>
+            <option value="recommend_reject">Reject candidate</option>
           </select>
         </Field>
         <Field label="Justification" required error={fields.justification}>
@@ -643,8 +650,40 @@ export const FinalDecisionDialog: React.FC<{ appId: string; open: boolean; onClo
   );
 };
 
-export const AssignRecruiterDialog: React.FC<{ appId: string; current: string | null; open: boolean; onClose: Done }> = ({ appId, current, open, onClose }) => {
-  const [id, setId] = useState(current ?? '');
+/** Shows who the job opening assigns, and lets the user go back to following it. */
+const JobDefaultNote: React.FC<{ jobPersonId: string | null | undefined; selected: string; onUse: (id: string) => void; role: string }> = ({
+  jobPersonId,
+  selected,
+  onUse,
+  role,
+}) => {
+  const { personName } = useRecruitment();
+  if (!jobPersonId) return <p className="text-[11px] text-slate-400">The job opening has no {role} set.</p>;
+  return (
+    <p className="text-[11px] text-slate-500">
+      Job opening {role}: <span className="font-semibold text-slate-700">{personName(jobPersonId)}</span>.{' '}
+      {selected === jobPersonId ? (
+        'This candidate follows the job opening, so changes made there update this candidate.'
+      ) : (
+        <>
+          Choosing someone else keeps this candidate's own {role} when the job changes.{' '}
+          <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => onUse(jobPersonId)}>
+            Use the job's {role}
+          </button>
+        </>
+      )}
+    </p>
+  );
+};
+
+export const AssignRecruiterDialog: React.FC<{ appId: string; current: string | null; jobRecruiterId?: string | null; open: boolean; onClose: Done }> = ({
+  appId,
+  current,
+  jobRecruiterId,
+  open,
+  onClose,
+}) => {
+  const [id, setId] = useState(current ?? jobRecruiterId ?? '');
   const { busy, error, fields, submit } = useSubmit();
   return (
     <Modal open={open} title="Assign recruiter" onClose={onClose} busy={busy} footer={<Footer onCancel={onClose} busy={busy} label="Assign" form="assign-form" />}>
@@ -660,6 +699,39 @@ export const AssignRecruiterDialog: React.FC<{ appId: string; current: string | 
         <Field label="Recruiter" required error={fields.recruiter_id}>
           <PersonSelect value={id} onChange={setId} aria-label="Recruiter" />
         </Field>
+        <JobDefaultNote jobPersonId={jobRecruiterId} selected={id} onUse={setId} role="recruiter" />
+      </form>
+    </Modal>
+  );
+};
+
+export const AssignHiringManagerDialog: React.FC<{ appId: string; current: string | null; jobHiringManagerId?: string | null; open: boolean; onClose: Done }> = ({
+  appId,
+  current,
+  jobHiringManagerId,
+  open,
+  onClose,
+}) => {
+  const [id, setId] = useState(current ?? jobHiringManagerId ?? '');
+  const { busy, error, fields, submit } = useSubmit();
+  return (
+    <Modal open={open} title="Assign hiring manager" onClose={onClose} busy={busy} footer={<Footer onCancel={onClose} busy={busy} label="Assign" form="assign-hm-form" />}>
+      <form
+        id="assign-hm-form"
+        className="space-y-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (await submit(() => hrApi.action(appId, { action: 'assign_hiring_manager', hiring_manager_id: id }))) onClose();
+        }}
+      >
+        <FormError message={error} />
+        <p className="text-xs text-slate-500">
+          The hiring manager reviews the interview feedback and makes the hiring decision (recommend, hold or reject) before final approval. Must be a department team lead, an HR member or an admin — usually the lead of the team the person will join.
+        </p>
+        <Field label="Hiring manager" required error={fields.hiring_manager_id}>
+          <PersonSelect value={id} onChange={setId} aria-label="Hiring manager" hiringPanelOnly />
+        </Field>
+        <JobDefaultNote jobPersonId={jobHiringManagerId} selected={id} onUse={setId} role="hiring manager" />
       </form>
     </Modal>
   );

@@ -31,6 +31,8 @@ const USERS = [
   { letter: 'm', department: 'support', name: 'Milan Test', orgRole: 'team_lead', title: 'Support Team Lead' },
   { letter: 'n', department: 'support', name: 'Nisha Test', orgRole: 'employee', title: 'Support Specialist' },
   { letter: 'o', department: 'support', name: 'Om Test', orgRole: 'employee', title: 'Support Specialist' },
+  // Local-only admin so the admin portal can be tested without Google sign-in.
+  { letter: 'p', department: 'admin', name: 'Prakash Admin Test', orgRole: 'admin', title: 'Administrator' },
 ].map((user) => ({
   ...user,
   email: `${user.letter}@digosolution.com`,
@@ -44,6 +46,7 @@ const DEPARTMENT_LABELS = {
   hr: 'Human Resources',
   finance: 'Finance',
   support: 'Support',
+  admin: 'Admin',
 };
 
 function hashPassword(password) {

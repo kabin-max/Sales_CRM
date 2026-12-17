@@ -31,9 +31,57 @@ import type { ApprovalQueues } from '../../../supabase/functions/_shared/hrms/de
 import type { PublicJob } from '../../../supabase/functions/_shared/hrms/jobs.ts';
 import type { ApplyResult } from '../../../supabase/functions/_shared/hrms/intake.ts';
 import type { CandidateOfferView } from '../../../supabase/functions/_shared/hrms/offers.ts';
+import type { EmployeeDirectoryResponse, EmployeeListItem, EmployeeProfileDetail, OrgTreeNode } from '../../../supabase/functions/_shared/hrms/employees.ts';
+import type { AttendanceDashboard, MonthlyAttendanceSummaryRow } from '../../../supabase/functions/_shared/hrms/attendance.ts';
+import type { LeaveBalanceView, LeaveRequestView } from '../../../supabase/functions/_shared/hrms/leave.ts';
+import type { PayrollRunDetail, SalaryStructureView } from '../../../supabase/functions/_shared/hrms/payroll.ts';
+import type { GoalView, PerformanceReviewView, PipView } from '../../../supabase/functions/_shared/hrms/performance.ts';
+import type { HrAnalyticsSummary } from '../../../supabase/functions/_shared/hrms/analytics.ts';
+import type {
+  AttendanceAuditLog,
+  AttendanceCorrection,
+  AttendanceRecord,
+  AttendanceSettings,
+  EmployeeDocument,
+  EmployeeTraining,
+  Goal,
+  HrLeaveBalance,
+  HrLeaveType,
+  PayrollConfig,
+  PayrollRun,
+  Payslip,
+  PerformanceReview,
+  Pip,
+  PublicHoliday,
+  ReviewCycle,
+  SalaryStructure,
+} from '../../../supabase/functions/_shared/hrms/types.ts';
 
 export * from '../../../supabase/functions/_shared/hrms/types.ts';
-export type { ApplicationDetail, ApplicationSummary, RecruitmentDashboard, InterviewListItem, ApprovalQueues, PublicJob, ApplyResult, CandidateOfferView };
+export type {
+  ApplicationDetail,
+  ApplicationSummary,
+  RecruitmentDashboard,
+  InterviewListItem,
+  ApprovalQueues,
+  PublicJob,
+  ApplyResult,
+  CandidateOfferView,
+  EmployeeDirectoryResponse,
+  EmployeeListItem,
+  EmployeeProfileDetail,
+  OrgTreeNode,
+  AttendanceDashboard,
+  MonthlyAttendanceSummaryRow,
+  LeaveBalanceView,
+  LeaveRequestView,
+  PayrollRunDetail,
+  SalaryStructureView,
+  GoalView,
+  PerformanceReviewView,
+  PipView,
+  HrAnalyticsSummary,
+};
 export { HrClientError, HRMS_UPDATED_EVENT, fileToUpload, base64ToBlobUrl, hrTransport } from './client';
 export { TRANSITIONS, CLOSED_STATUSES } from '../../../supabase/functions/_shared/hrms/pipeline.ts';
 export { TEMPLATE_VARIABLES } from '../../../supabase/functions/_shared/hrms/templates.ts';
@@ -112,6 +160,9 @@ export interface Person {
   email: string;
   department_code: string;
   job_title: string | null;
+  org_role?: string;
+  /** Team lead, HR or admin: can interview and be a hiring manager. */
+  hiring_panel?: boolean;
 }
 
 export interface Upload {
@@ -146,6 +197,7 @@ export const hrApi = {
     hrRequest<ApplicationSummary[]>('GET', '/applications', undefined, { career_id: q.career_id, status: q.status || undefined, q: q.q }),
   application: (id: string) => hrRequest<ApplicationDetail>('GET', `/applications/${id}`),
   cvLink: (id: string) => hrRequest<{ url: string; file_name: string | null; expires_in: number | null }>('GET', `/applications/${id}/cv`),
+  scanCv: (id: string) => hrRequest<ApplicationDetail>('POST', `/applications/${id}/ats-scan`, {}),
   action: (id: string, body: Record<string, unknown>) => hrRequest<ApplicationDetail>('POST', `/applications/${id}/actions`, body),
   hmDecision: (id: string, body: { decision: string; justification: string; proposed_compensation?: Compensation | null }) =>
     hrRequest<ApplicationDetail>('POST', `/applications/${id}/hm-decision`, body),
@@ -219,6 +271,143 @@ export const hrApi = {
   uploadOnboardingDocument: (token: string, docType: string, file: Upload) =>
     hrRequest<PublicOnboarding>('POST', `/public/onboarding/${token}/documents`, { doc_type: docType, file }),
   submitOnboarding: (token: string) => hrRequest<PublicOnboarding>('POST', `/public/onboarding/${token}/submit`, {}),
+
+  // Phase 6: centralized employee directory & 11-tab profile
+  employees: (q: { q?: string; department_id?: string; status?: string; employment_type?: string; sort?: string; dir?: string; page?: number; page_size?: number } = {}) =>
+    hrRequest<EmployeeDirectoryResponse>('GET', '/employees', undefined, {
+      q: q.q,
+      department_id: q.department_id,
+      status: q.status,
+      employment_type: q.employment_type,
+      sort: q.sort,
+      dir: q.dir,
+      page: q.page ? String(q.page) : undefined,
+      page_size: q.page_size ? String(q.page_size) : undefined,
+    }),
+  orgHierarchy: () => hrRequest<{ roots: OrgTreeNode[]; total_active: number }>('GET', '/org-hierarchy'),
+  employee: (profileId: string) => hrRequest<EmployeeProfileDetail>('GET', `/employees/${profileId}`),
+  updateEmployee: (profileId: string, body: Record<string, unknown>) => hrRequest<EmployeeProfileDetail>('PATCH', `/employees/${profileId}`, body),
+  revealEmployeeSensitive: (profileId: string, purpose: string) =>
+    hrRequest<Record<SensitiveField, string | null>>('POST', `/employees/${profileId}/sensitive/reveal`, { purpose }),
+  updateEmployeeSensitive: (profileId: string, body: Record<string, unknown>) =>
+    hrRequest<Record<SensitiveField, string | null>>('PUT', `/employees/${profileId}/sensitive`, body),
+  uploadEmployeeDocument: (profileId: string, body: { title: string; doc_type?: string; sensitive?: boolean; notes?: string; file: Upload }) =>
+    hrRequest<Omit<EmployeeDocument, 'file_path'>>('POST', `/employees/${profileId}/documents`, body),
+  employeeDocumentLink: (docId: string) => hrRequest<{ url: string; file_name: string }>('GET', `/employee-documents/${docId}/link`),
+  saveEmployeeTraining: (profileId: string, trainingId: string | null, body: Record<string, unknown>) =>
+    trainingId
+      ? hrRequest<EmployeeTraining>('PATCH', `/employees/${profileId}/trainings/${trainingId}`, body)
+      : hrRequest<EmployeeTraining>('POST', `/employees/${profileId}/trainings`, body),
+  deleteEmployeeTraining: (profileId: string, trainingId: string) =>
+    hrRequest<{ ok: true }>('DELETE', `/employees/${profileId}/trainings/${trainingId}`),
+
+  // Phase 7a: attendance
+  attendanceSettings: () => hrRequest<AttendanceSettings>('GET', '/attendance/settings'),
+  saveAttendanceSettings: (body: Record<string, unknown>) => hrRequest<AttendanceSettings>('PUT', '/attendance/settings', body),
+  holidays: (year?: number) => hrRequest<PublicHoliday[]>('GET', '/holidays', undefined, year ? { year: String(year) } : undefined),
+  saveHoliday: (body: Record<string, unknown>) => hrRequest<PublicHoliday>('POST', '/holidays', body),
+  deleteHoliday: (id: string) => hrRequest<{ ok: true }>('DELETE', `/holidays/${id}`),
+  checkIn: (body: { work_mode?: string; notes?: string } = {}) => hrRequest<AttendanceRecord>('POST', '/attendance/check-in', body),
+  checkOut: (body: { notes?: string } = {}) => hrRequest<AttendanceRecord>('POST', '/attendance/check-out', body),
+  attendanceDashboard: (date?: string) => hrRequest<AttendanceDashboard>('GET', '/attendance/dashboard', undefined, date ? { date } : undefined),
+  attendanceRecords: (q: { profile_id?: string; from?: string; to?: string; mine?: boolean } = {}) =>
+    hrRequest<{ records: AttendanceRecord[]; today: AttendanceRecord | null; settings: AttendanceSettings }>('GET', '/attendance/records', undefined, {
+      profile_id: q.profile_id,
+      from: q.from,
+      to: q.to,
+      mine: q.mine ? '1' : undefined,
+    }),
+  attendanceSummary: (year: number, month: number, profileId?: string) =>
+    hrRequest<{ year: number; month: number; period_start: string; period_end: string; working_days: number; rows: MonthlyAttendanceSummaryRow[] }>(
+      'GET',
+      '/attendance/summary',
+      undefined,
+      { year: String(year), month: String(month), profile_id: profileId },
+    ),
+  manualAttendance: (body: Record<string, unknown>) => hrRequest<AttendanceRecord>('POST', '/attendance/manual', body),
+  attendanceCorrections: (q: { status?: string; mine?: boolean } = {}) =>
+    hrRequest<Array<AttendanceCorrection & { employee_name: string; manager_name: string | null }>>('GET', '/attendance/corrections', undefined, {
+      status: q.status,
+      mine: q.mine ? '1' : undefined,
+    }),
+  submitCorrection: (body: Record<string, unknown>) => hrRequest<AttendanceCorrection>('POST', '/attendance/corrections', body),
+  decideCorrection: (id: string, body: { decision: 'approve' | 'reject'; note?: string }) =>
+    hrRequest<AttendanceCorrection>('POST', `/attendance/corrections/${id}/decide`, body),
+  attendanceAudit: (profileId?: string) =>
+    hrRequest<AttendanceAuditLog[]>('GET', '/attendance/audit', undefined, profileId ? { profile_id: profileId } : undefined),
+
+  // Phase 7b: leave
+  leaveTypes: () => hrRequest<HrLeaveType[]>('GET', '/leave/types'),
+  saveLeaveType: (id: string | null, body: Record<string, unknown>) =>
+    id ? hrRequest<HrLeaveType>('PATCH', `/leave/types/${id}`, body) : hrRequest<HrLeaveType>('POST', '/leave/types', body),
+  leaveBalances: (q: { year?: number; profile_id?: string; mine?: boolean } = {}) =>
+    hrRequest<LeaveBalanceView[]>('GET', '/leave/balances', undefined, {
+      year: q.year ? String(q.year) : undefined,
+      profile_id: q.profile_id,
+      mine: q.mine ? '1' : undefined,
+    }),
+  updateLeaveBalance: (body: { user_id: string; leave_type_id: string; year: number; allotted_days: number; carried_forward?: number }) =>
+    hrRequest<HrLeaveBalance>('PUT', '/leave/balances', body),
+  leaveRequests: (q: { status?: string; mine?: boolean; profile_id?: string; year?: number } = {}) =>
+    hrRequest<LeaveRequestView[]>('GET', '/leave/requests', undefined, {
+      status: q.status,
+      mine: q.mine ? '1' : undefined,
+      profile_id: q.profile_id,
+      year: q.year ? String(q.year) : undefined,
+    }),
+  applyLeave: (body: Record<string, unknown>) => hrRequest<LeaveRequestView>('POST', '/leave/requests', body),
+  decideLeave: (id: string, body: { decision: 'approve' | 'reject'; note?: string; stage?: 'manager' | 'hr' }) =>
+    hrRequest<LeaveRequestView>('POST', `/leave/requests/${id}/decide`, body),
+  cancelLeave: (id: string) => hrRequest<LeaveRequestView>('POST', `/leave/requests/${id}/cancel`, {}),
+  leaveDocumentLink: (id: string) => hrRequest<{ url: string; file_name: string }>('GET', `/leave/requests/${id}/document`),
+
+  // Phase 8: payroll
+  payrollConfig: () => hrRequest<PayrollConfig>('GET', '/payroll/config'),
+  savePayrollConfig: (body: Record<string, unknown>) => hrRequest<PayrollConfig>('PUT', '/payroll/config', body),
+  salaryStructures: (profileId?: string) =>
+    hrRequest<SalaryStructureView[]>('GET', '/payroll/salaries', undefined, profileId ? { profile_id: profileId } : undefined),
+  saveSalaryStructure: (profileId: string, body: Record<string, unknown>) =>
+    hrRequest<SalaryStructure>('POST', `/payroll/salaries/${profileId}`, body),
+  payrollRuns: () => hrRequest<PayrollRun[]>('GET', '/payroll/runs'),
+  generatePayrollRun: (body: { year: number; month: number; notes?: string }) =>
+    hrRequest<PayrollRunDetail>('POST', '/payroll/runs', body),
+  payrollRun: (runId: string) => hrRequest<PayrollRunDetail>('GET', `/payroll/runs/${runId}`),
+  advancePayrollRun: (runId: string, body: Record<string, unknown>) =>
+    hrRequest<PayrollRunDetail>('POST', `/payroll/runs/${runId}/workflow`, body),
+  adjustPayslip: (payslipId: string, body: Record<string, unknown>) =>
+    hrRequest<PayrollRunDetail>('PATCH', `/payroll/payslips/${payslipId}`, body),
+  myPayslips: () => hrRequest<Payslip[]>('GET', '/payroll/my-payslips'),
+  payslipPdf: (payslipId: string) => hrRequest<{ url?: string; file_name: string; data?: string }>('GET', `/payroll/payslips/${payslipId}/pdf`),
+
+  // Phase 9: performance
+  goals: (q: { profile_id?: string; org_department_id?: string; mine?: boolean; status?: string } = {}) =>
+    hrRequest<GoalView[]>('GET', '/performance/goals', undefined, {
+      profile_id: q.profile_id,
+      org_department_id: q.org_department_id,
+      mine: q.mine ? '1' : undefined,
+      status: q.status,
+    }),
+  createGoal: (body: Record<string, unknown>) => hrRequest<Goal>('POST', '/performance/goals', body),
+  updateGoal: (id: string, body: Record<string, unknown>) => hrRequest<Goal>('PATCH', `/performance/goals/${id}`, body),
+  reviewCycles: () => hrRequest<ReviewCycle[]>('GET', '/performance/cycles'),
+  createReviewCycle: (body: Record<string, unknown>) => hrRequest<{ cycle: ReviewCycle; reviews_created: number }>('POST', '/performance/cycles', body),
+  setReviewCycleStatus: (id: string, status: 'open' | 'closed') =>
+    hrRequest<{ cycle: ReviewCycle; reviews_created: number }>('POST', `/performance/cycles/${id}/status`, { status }),
+  performanceReviews: (q: { cycle_id?: string; mine?: boolean; status?: string; profile_id?: string } = {}) =>
+    hrRequest<PerformanceReviewView[]>('GET', '/performance/reviews', undefined, {
+      cycle_id: q.cycle_id,
+      mine: q.mine ? '1' : undefined,
+      status: q.status,
+      profile_id: q.profile_id,
+    }),
+  actOnReview: (id: string, body: Record<string, unknown>) => hrRequest<PerformanceReview>('POST', `/performance/reviews/${id}/act`, body),
+  pips: (q: { profile_id?: string; mine?: boolean } = {}) =>
+    hrRequest<PipView[]>('GET', '/performance/pips', undefined, { profile_id: q.profile_id, mine: q.mine ? '1' : undefined }),
+  createPip: (body: Record<string, unknown>) => hrRequest<Pip>('POST', '/performance/pips', body),
+  updatePip: (id: string, body: Record<string, unknown>) => hrRequest<Pip>('PATCH', `/performance/pips/${id}`, body),
+
+  // Phase 10: analytics
+  analytics: () => hrRequest<HrAnalyticsSummary>('GET', '/analytics'),
 };
 
 export type { Candidate };

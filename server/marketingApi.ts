@@ -29,6 +29,14 @@ import {
   type DmCommand,
 } from '../src/lib/marketing/dmDomain';
 import type { DmActor, DmMember, DmState } from '../src/types/marketing';
+import {
+  PublishError,
+  SIGNATURE_HEADER,
+  SocialPublishingService,
+  type PublishConfig,
+} from '../supabase/functions/_shared/marketing/socialPublishing.ts';
+import { createPublicUrlMediaResolver, createSupabaseStorageMediaResolver } from '../supabase/functions/_shared/marketing/socialMedia.ts';
+import { createStatePublishRepo } from '../supabase/functions/_shared/marketing/socialRepos.ts';
 
 export interface MarketingApiConfig {
   dbPath: string;
@@ -39,6 +47,58 @@ export interface MarketingApiConfig {
   readJsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>;
   sendJson: (res: ServerResponse, statusCode: number, data: unknown) => void;
   rejectCrossOrigin: (req: IncomingMessage, res: ServerResponse) => boolean;
+  /** Social publishing (n8n) settings — server-only, never sent to the browser. */
+  publish?: PublishConfig;
+  /** Storage project used to sign poster download URLs (optional). */
+  mediaSupabaseUrl?: string;
+  mediaServiceRoleKey?: string;
+  /** How often the dev server dispatches due scheduled posts. 0 = off. */
+  publishSchedulerIntervalMs?: number;
+}
+
+const CALLBACK_BODY_BYTES = 256 * 1024;
+
+function readRawBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('VALIDATION: Request body is too large.'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+/** Builds the publishing service over the dev JSON store. */
+export function createDevPublishingService(config: Pick<MarketingApiConfig, 'dbPath' | 'publish' | 'mediaSupabaseUrl' | 'mediaServiceRoleKey' | 'publishSchedulerIntervalMs'>) {
+  const repo = createStatePublishRepo(
+    () => readDmDb(config.dbPath),
+    (state) => writeDmDb(config.dbPath, normalizeDmState(state)),
+  );
+  const media =
+    config.mediaSupabaseUrl && config.mediaServiceRoleKey
+      ? createSupabaseStorageMediaResolver({ supabaseUrl: config.mediaSupabaseUrl, serviceRoleKey: config.mediaServiceRoleKey })
+      : createPublicUrlMediaResolver();
+  return new SocialPublishingService({
+    repo,
+    media,
+    config: {
+      webhookUrl: null,
+      webhookSecret: null,
+      callbackUrl: null,
+      callbackSecret: null,
+      ...config.publish,
+      schedulerEnabled: (config.publishSchedulerIntervalMs ?? 0) > 0,
+    },
+    newId: () => crypto.randomUUID(),
+  });
 }
 
 export function readDmDb(dbPath: string): DmState {
@@ -73,6 +133,8 @@ function statusForError(message: string): number {
     return 403;
   }
   if (message.startsWith('NOT_FOUND')) return 404;
+  if (message.startsWith('PUBLISHING_NOT_CONFIGURED')) return 503;
+  if (message.startsWith('MEDIA_UNAVAILABLE')) return 400;
   if (message.startsWith('CONFLICT')) return 409;
   if (message.startsWith('VALIDATION')) return 400;
   return 500;
@@ -87,7 +149,26 @@ export function marketingApiPlugin(config: MarketingApiConfig): Plugin {
     return run;
   };
 
+  const publishing = createDevPublishingService(config);
+
   const register = (middlewares: Connect.Server) => {
+    // Results from the publishing automation (n8n → CRM). Authenticated only by
+    // the HMAC signature, so it takes no browser session and no CORS.
+    middlewares.use('/__dm_publish_callback', async (req, res) => {
+      if (req.method !== 'POST') {
+        config.sendJson(res, 405, { error: 'Method not allowed' });
+        return;
+      }
+      try {
+        const raw = await readRawBody(req, CALLBACK_BODY_BYTES);
+        const summary = await publishing.handleCallback(raw, String(req.headers[SIGNATURE_HEADER.toLowerCase()] ?? ''));
+        config.sendJson(res, 200, { data: summary });
+      } catch (err) {
+        const status = err instanceof PublishError ? err.status : 500;
+        config.sendJson(res, status, { error: err instanceof Error ? err.message : 'Callback failed' });
+      }
+    });
+
     middlewares.use('/__dm_api', async (req, res) => {
       if (req.method !== 'POST') {
         config.sendJson(res, 405, { error: 'Method not allowed' });
@@ -150,8 +231,40 @@ export function marketingApiPlugin(config: MarketingApiConfig): Plugin {
           return;
         }
 
+        if (action.startsWith('publish.')) {
+          if (actor.orgRole !== 'admin' && actor.departmentCode !== 'marketing') {
+            config.sendJson(res, 403, { error: 'FORBIDDEN: The Digital Marketing workspace is only available to the Marketing department and Admins.' });
+            return;
+          }
+          const contentId = String(body.content_id ?? '');
+          let data: unknown;
+          if (action === 'publish.status') data = publishing.status();
+          else if (action === 'publish.request') {
+            data = await publishing.requestPublish(actor, {
+              content_id: contentId,
+              mode: body.mode === 'schedule' ? 'schedule' : 'now',
+              scheduled_for: typeof body.scheduled_for === 'string' ? body.scheduled_for : null,
+            });
+          } else if (action === 'publish.retry') {
+            data = await publishing.retry(actor, {
+              content_id: contentId,
+              target_ids: Array.isArray(body.target_ids) ? body.target_ids.map(String) : undefined,
+            });
+          } else if (action === 'publish.cancel') data = await publishing.cancelSchedule(actor, { content_id: contentId });
+          else {
+            config.sendJson(res, 400, { error: `Unknown action "${action}".` });
+            return;
+          }
+          config.sendJson(res, 200, { data });
+          return;
+        }
+
         config.sendJson(res, 400, { error: `Unknown action "${action}".` });
       } catch (err) {
+        if (err instanceof PublishError) {
+          config.sendJson(res, err.status, { error: err.message, code: err.code });
+          return;
+        }
         const message = err instanceof DmError || err instanceof Error ? err.message : 'Request failed';
         config.sendJson(res, statusForError(message), { error: message });
       }
@@ -162,6 +275,22 @@ export function marketingApiPlugin(config: MarketingApiConfig): Plugin {
     name: 'digo-marketing-api',
     configureServer(server) {
       register(server.middlewares);
+      const every = config.publishSchedulerIntervalMs ?? 0;
+      if (every > 0) {
+        let running = false;
+        const timer = setInterval(() => {
+          if (running) return;
+          running = true;
+          publishing
+            .runDue()
+            .catch((err) => console.warn('[digo] social publishing scheduler:', err instanceof Error ? err.message : err))
+            .finally(() => {
+              running = false;
+            });
+        }, every);
+        timer.unref?.();
+        server.httpServer?.once('close', () => clearInterval(timer));
+      }
     },
   };
 }

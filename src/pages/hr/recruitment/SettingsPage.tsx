@@ -193,6 +193,43 @@ const GeneralSettings: React.FC = () => {
           <input type="checkbox" checked={form.offers_require_approval} onChange={(e) => setForm({ ...form, offers_require_approval: e.target.checked })} />
           Offer letters must be approved by management before they are sent
         </label>
+        <div className="sm:col-span-2 mt-2 border-t border-slate-100 pt-3">
+          <div className="mb-2 text-xs font-semibold text-slate-800">Automated CV Screening (Amazon Textract + Nova Lite)</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Pass threshold (%) for interview round" hint="Applicants scoring at or above this % move to Shortlisted." error={fields.ats_pass_threshold}>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                className="crm-input w-full"
+                value={form.ats_pass_threshold ?? 70}
+                onChange={(e) => setForm({ ...form, ats_pass_threshold: Number(e.target.value) })}
+              />
+            </Field>
+            <div className="space-y-2 pt-1 sm:col-span-2">
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input type="checkbox" checked={form.ats_enabled ?? true} onChange={(e) => setForm({ ...form, ats_enabled: e.target.checked })} />
+                Automatically scan new applications with Textract + Amazon Nova Lite
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.ats_auto_shortlist_email ?? true}
+                  onChange={(e) => setForm({ ...form, ats_auto_shortlist_email: e.target.checked })}
+                />
+                Automatically send interview-round email when score reaches threshold
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={form.ats_auto_reject_email ?? false}
+                  onChange={(e) => setForm({ ...form, ats_auto_reject_email: e.target.checked })}
+                />
+                Automatically reject &amp; email candidates below threshold (unchecked = HR 1-click confirmation)
+              </label>
+            </div>
+          </div>
+        </div>
         <div className="sm:col-span-2 flex justify-end">
           <button className="crm-btn-primary" disabled={busy}>
             {busy ? 'Saving…' : 'Save settings'}

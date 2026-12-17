@@ -6,6 +6,7 @@
  * careers page already filters on — publishing here is publishing there.
  */
 import type { HrContext } from './context.ts';
+import { isActiveStatus } from './pipeline.ts';
 import { ensure } from './policy.ts';
 import { fields } from './validate.ts';
 import {
@@ -18,6 +19,7 @@ import {
   QUESTION_TYPES,
   REPORTING_LEVELS,
   WORK_ARRANGEMENTS,
+  type Application,
   type Designation,
   type JobOpening,
   type JobQuestion,
@@ -239,6 +241,48 @@ export async function getJob(ctx: HrContext, id: string): Promise<JobOpening> {
   return job;
 }
 
+type Assignment = Pick<JobPrivate, 'recruiter_id' | 'hiring_manager_id'>;
+
+/**
+ * The job opening's recruiter and hiring manager are the defaults for its
+ * candidates. When either changes, every open application that still follows
+ * the job (empty, or equal to the job's previous person) moves to the new
+ * person. Candidates someone reassigned by hand keep their own owner, and a
+ * job's person being removed never clears a candidate's owner.
+ */
+export async function syncOpenApplicationsWithJob(ctx: HrContext, careerId: string, before: Assignment, after: Assignment): Promise<number> {
+  const keys = (['recruiter_id', 'hiring_manager_id'] as const).filter((k) => after[k] && after[k] !== before[k]);
+  if (!keys.length) return 0;
+  const apps = await ctx.repo.list<Application>('career_applications', { career_id: careerId });
+  const open = apps.filter((a) => isActiveStatus(a.pipeline_status) && a.pipeline_status !== 'hired');
+  const label = { recruiter_id: 'Recruiter', hiring_manager_id: 'Hiring manager' } as const;
+  const moved: Record<'recruiter_id' | 'hiring_manager_id', Application[]> = { recruiter_id: [], hiring_manager_id: [] };
+  for (const a of open) {
+    const patch: Partial<Application> = {};
+    for (const k of keys) {
+      if (!a[k] || a[k] === before[k]) patch[k] = after[k];
+    }
+    if (!Object.keys(patch).length) continue;
+    const updated = await ctx.repo.update<Application>('career_applications', a.id, { ...patch, updated_at: ctx.iso() }, a.version);
+    for (const k of keys) {
+      if (!(k in patch)) continue;
+      moved[k].push(updated);
+      const p = await ctx.profile(after[k]);
+      await ctx.event(updated, 'assignment', `${label[k]} updated from the job opening: ${p?.full_name ?? label[k].toLowerCase()}`);
+    }
+  }
+  if (moved.recruiter_id.length) {
+    await ctx.notify([after.recruiter_id!], 'hr.application.assigned', `${moved.recruiter_id.length} candidate(s) assigned to you`, null, `/hr/recruitment/applications?job=${encodeURIComponent(careerId)}`);
+  }
+  const waiting = moved.hiring_manager_id.filter((a) => a.pipeline_status === 'pending_evaluation');
+  if (waiting.length) {
+    await ctx.notify([after.hiring_manager_id!], 'hr.application.hiring_manager', `${waiting.length} candidate(s) need your hiring decision`, null, '/hr/recruitment/applications?status=pending_evaluation');
+  } else if (moved.hiring_manager_id.length) {
+    await ctx.notify([after.hiring_manager_id!], 'hr.application.hiring_manager', `You are hiring manager for ${moved.hiring_manager_id.length} candidate(s)`, null, `/hr/recruitment/applications?job=${encodeURIComponent(careerId)}`);
+  }
+  return new Set([...moved.recruiter_id, ...moved.hiring_manager_id].map((a) => a.id)).size;
+}
+
 export async function saveJob(ctx: HrContext, id: string | null, body: unknown): Promise<JobOpening> {
   const roles = await ctx.roles();
   ensure(roles.isRecruiter, 'Only the HR team can manage job openings.');
@@ -276,7 +320,7 @@ export async function saveJob(ctx: HrContext, id: string | null, body: unknown):
     const des = await ctx.repo.get<Designation>('hr_designations', designationId);
     if (!des) throw new HrError(422, 'VALIDATION', 'Choose a designation.', { fields: { designation_id: 'Choose a designation.' } });
   }
-  if (hiringManagerId) await ctx.activeProfile(hiringManagerId, 'Hiring manager');
+  if (hiringManagerId) await ctx.hiringPanelProfile(hiringManagerId, 'Hiring manager', 'hiring_manager_id');
   if (recruiterId) await ctx.activeProfile(recruiterId, 'Recruiter');
 
   const patch: Partial<JobOpening> = {
@@ -319,6 +363,7 @@ export async function saveJob(ctx: HrContext, id: string | null, body: unknown):
     if (!job.job_code) patch.job_code = await ctx.code('JOB', 'job');
     await ctx.repo.update<JobOpening>('careers', id, publicPart(patch), expectVersion ?? job.version);
     await writePrivate(ctx, id, patch);
+    await syncOpenApplicationsWithJob(ctx, id, job, { recruiter_id: recruiterId, hiring_manager_id: hiringManagerId });
     return (await loadJob(ctx, id))!;
   }
   const created = await ctx.repo.insert<JobOpening>('careers', {

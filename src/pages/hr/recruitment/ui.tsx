@@ -224,14 +224,26 @@ export const FormError: React.FC<{ message: string | null }> = ({ message }) =>
     </div>
   ) : null;
 
+/**
+ * People who may interview or be a hiring manager: department team leads, HR
+ * and admins (the server enforces the same rule). `keep` stays listed even if
+ * not eligible, so an existing assignment still shows.
+ */
+export function hiringPanel(people: Person[], keep: readonly string[] = []): Person[] {
+  return people.filter((p) => p.hiring_panel !== false || keep.includes(p.id));
+}
+
 export const PersonSelect: React.FC<{
   value: string;
   onChange: (id: string) => void;
   placeholder?: string;
   id?: string;
   'aria-label'?: string;
-}> = ({ value, onChange, placeholder = 'Select a person', ...rest }) => {
-  const { people } = useRecruitment();
+  /** Only team leads, HR and admins (interviewers / hiring managers). */
+  hiringPanelOnly?: boolean;
+}> = ({ value, onChange, placeholder = 'Select a person', hiringPanelOnly = false, ...rest }) => {
+  const { people: all } = useRecruitment();
+  const people = hiringPanelOnly ? hiringPanel(all, value ? [value] : []) : all;
   return (
     <select className="crm-select w-full" value={value} onChange={(e) => onChange(e.target.value)} {...rest}>
       <option value="">{placeholder}</option>
@@ -245,8 +257,14 @@ export const PersonSelect: React.FC<{
   );
 };
 
-export const PeoplePicker: React.FC<{ value: string[]; onChange: (ids: string[]) => void; label?: string }> = ({ value, onChange, label = 'Add a person' }) => {
-  const { people, personName } = useRecruitment();
+export const PeoplePicker: React.FC<{ value: string[]; onChange: (ids: string[]) => void; label?: string; hiringPanelOnly?: boolean }> = ({
+  value,
+  onChange,
+  label = 'Add a person',
+  hiringPanelOnly = false,
+}) => {
+  const { people: all, personName } = useRecruitment();
+  const people = hiringPanelOnly ? hiringPanel(all) : all;
   return (
     <div className="space-y-2">
       {value.length > 0 && (

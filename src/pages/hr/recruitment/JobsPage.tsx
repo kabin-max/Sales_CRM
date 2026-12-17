@@ -12,6 +12,7 @@ import {
   type JobStatus,
 } from '@/lib/hrms/api';
 import { useToast } from '@/context/ToastContext';
+import { syncJobToWebsite } from '@/lib/hrms/websiteSync';
 import { Badge, Empty, ErrorState, errorText, Field, fmtDate, FormError, Loading, PageHeader, PersonSelect, useHrLoad, useRecruitment, useSubmit } from './ui';
 
 const JOB_TONE: Record<JobStatus, 'neutral' | 'emerald' | 'rose' | 'amber'> = { draft: 'neutral', published: 'emerald', closed: 'rose', archived: 'neutral' };
@@ -52,7 +53,9 @@ export const JobStatusButtons: React.FC<{ job: JobOpening; onChanged?: (j: JobOp
             setBusy(true);
             try {
               const updated = await hrApi.jobStatus(job.id, action);
-              showToast(`${job.title}: ${DONE[action]}`);
+              const syncError = await syncJobToWebsite(updated);
+              if (syncError) showToast(syncError, 'error');
+              else showToast(`${job.title}: ${DONE[action]}`);
               onChanged?.(updated);
             } catch (err) {
               showToast(errorText(err), 'error');
@@ -280,7 +283,9 @@ export const JobEditorPage: React.FC = () => {
       return j;
     });
     if (saved) {
-      showToast(publish ? 'Job opening published' : 'Job opening saved');
+      const syncError = await syncJobToWebsite(saved);
+      if (syncError) showToast(syncError, 'error');
+      else showToast(publish ? 'Job opening published' : 'Job opening saved');
       setJob(saved);
       setForm(toForm(saved));
       if (isNew) navigate(`/hr/recruitment/jobs/${saved.id}`, { replace: true });
@@ -453,10 +458,10 @@ export const JobEditorPage: React.FC = () => {
           </div>
 
           <div className="crm-card space-y-3 p-4">
-            <Field label="Hiring manager" error={fields.hiring_manager_id} hint="Reviews evaluations and recommends a decision.">
-              <PersonSelect value={form.hiring_manager_id} onChange={(v) => set('hiring_manager_id', v)} placeholder="None" aria-label="Hiring manager" />
+            <Field label="Hiring manager" error={fields.hiring_manager_id} hint="A department team lead (or HR / admin). Reviews evaluations and makes the hiring decision; open candidates following this job are updated when it changes.">
+              <PersonSelect value={form.hiring_manager_id} onChange={(v) => set('hiring_manager_id', v)} placeholder="None" aria-label="Hiring manager" hiringPanelOnly />
             </Field>
-            <Field label="Recruiter" error={fields.recruiter_id} hint="New applications are assigned to this person.">
+            <Field label="Recruiter" error={fields.recruiter_id} hint="New applications are assigned to this person; open candidates following this job are updated when it changes.">
               <PersonSelect value={form.recruiter_id} onChange={(v) => set('recruiter_id', v)} placeholder="Unassigned" aria-label="Recruiter" />
             </Field>
             {!me.can.administer_hr && <p className="text-[11px] text-slate-400">Departments and designations are managed by HR administrators in Settings.</p>}

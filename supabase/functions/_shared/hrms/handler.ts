@@ -10,7 +10,7 @@
  */
 import { HrContext } from './context.ts';
 import { lookupActor, verifyGoogleAccessToken, type IdentityConfig } from './identity.ts';
-import type { FileStore, HrRepo, Mailer } from './repo.ts';
+import type { AtsProvider, FileStore, HrRepo, Mailer } from './repo.ts';
 import { hrErrorResponse, isMutation, isPublicPath, routeHr, routePublic, runScheduled } from './router.ts';
 import { HrError, PUBLIC_ACTOR, SYSTEM_ACTOR, type Actor } from './types.ts';
 
@@ -52,6 +52,7 @@ export interface HrmsDeps {
   repo: () => HrRepo;
   files: () => FileStore;
   mailer: () => Mailer;
+  ats?: () => AtsProvider | null;
   now?: () => Date;
   /** Tests: skip Google and use this actor. */
   resolveActor?: (req: Request) => Promise<Actor>;
@@ -132,10 +133,10 @@ export function createHrmsHandler(env: HrmsEnv, deps: HrmsDeps): (req: Request) 
     const requestId = globalThis.crypto.randomUUID();
     const headers = { ...cors, 'x-request-id': requestId };
     try {
-      const body = await readBody(req, pub ? PUBLIC_BODY_BYTES : /\/(signed|documents?)$/.test(path) ? UPLOAD_BODY_BYTES : DEFAULT_BODY_BYTES);
+      const body = await readBody(req, pub ? PUBLIC_BODY_BYTES : /\/(signed|documents?|leave\/requests)$/.test(path) ? UPLOAD_BODY_BYTES : DEFAULT_BODY_BYTES);
       const repo = deps.repo();
       const make = (actor: Actor, r: HrRepo) =>
-        new HrContext({ actor, repo: r, files: deps.files(), mailer: deps.mailer(), now: deps.now, requestId });
+        new HrContext({ actor, repo: r, files: deps.files(), mailer: deps.mailer(), ats: deps.ats?.() ?? null, now: deps.now, requestId });
 
       if (path === '/internal/run-scheduled' && req.method === 'POST') {
         const secret = req.headers.get('x-cron-secret') ?? '';
