@@ -216,7 +216,7 @@ export const AiGenerateModal: React.FC<{
         <>
           <button type="button" className="crm-btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
           <button type="submit" form="dm-ai-form" className="crm-btn-primary" disabled={busy || uploading || !integration.configured}>
-            <Sparkle size={14} weight="fill" /> {busy ? 'Sending...' : 'Generate with AI'}
+            <Sparkle size={14} weight="fill" /> {busy ? 'Sending...' : 'Post Automation'}
           </button>
         </>
       }

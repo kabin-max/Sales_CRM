@@ -125,6 +125,12 @@ ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS converted_at timestamptz;
 CREATE INDEX IF NOT EXISTS idx_clients_source_lead
   ON public.clients (source_lead_id) WHERE source_lead_id IS NOT NULL;
 
+-- The conversion below links a lead's earlier activities to the new client.
+ALTER TABLE public.activities ADD COLUMN IF NOT EXISTS lead_id uuid
+  REFERENCES public.leads(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_activities_lead
+  ON public.activities (lead_id) WHERE lead_id IS NOT NULL;
+
 -- 6. Transactional conversion RPC (mirrors crmStore.convertLeadToClientDeal)
 CREATE OR REPLACE FUNCTION public.convert_lead_to_client(
   p_lead_id uuid,

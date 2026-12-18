@@ -80,3 +80,5 @@ CREATE POLICY leads_sales_update ON public.leads
     OR (owner_id = auth.uid() AND public.has_permission('lead.manage'))
     OR public.is_department_team_lead('sales')
   );
+
+COMMIT;
