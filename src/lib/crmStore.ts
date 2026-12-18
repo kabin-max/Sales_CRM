@@ -16,6 +16,7 @@ import {
   resolvePermissions,
 } from './rbac';
 import { cmsService } from './cmsService';
+import { loadSavedGoogleSession } from './googleAuth';
 import {
   hasAdminAuthoredProfileEvent,
   shouldAdoptRemoteProfile,
@@ -481,6 +482,43 @@ export function saveLocalDb(
         pendingDevSyncPromise = null;
       }
     });
+  }
+}
+
+/**
+ * Local (non-Supabase) mode: ask the dev server to send the employee welcome
+ * email, which it does through the same Resend / SES / webhook settings as the
+ * HR emails. Outside the dev browser there is no server, so nothing is sent.
+ */
+async function sendLocalWelcomeEmail(params: {
+  personalEmail: string;
+  companyEmail: string;
+  fullName: string;
+  password: string;
+  departmentName: string;
+}): Promise<{ status: 'sent' | 'failed' | 'not_sent'; error: string | null }> {
+  if (!isDevBrowserSyncEnabled) {
+    return { status: 'not_sent', error: 'No email server in this environment.' };
+  }
+  const session = loadSavedGoogleSession();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.accessToken) headers['x-google-access-token'] = session.accessToken;
+  else if (session?.devToken) headers['x-digo-dev-token'] = session.devToken;
+  try {
+    const res = await fetch('/__crm_hrms/admin/welcome-email', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      welcomeEmailStatus?: 'sent' | 'failed' | 'not_sent';
+      welcomeEmailError?: string | null;
+      error?: string;
+    };
+    if (!res.ok) return { status: 'failed', error: json.error || `Email server HTTP ${res.status}` };
+    return { status: json.welcomeEmailStatus ?? 'failed', error: json.welcomeEmailError ?? null };
+  } catch (err) {
+    return { status: 'failed', error: err instanceof Error ? err.message : 'Could not reach the email server.' };
   }
 }
 
@@ -2167,7 +2205,7 @@ export const crmService = {
       reqRow.provisioned_user_id = newProfile.id;
       reqRow.provisioned_by = actor.id;
       reqRow.provisioned_at = nowIso;
-      reqRow.welcome_email_status = 'sent';
+      reqRow.welcome_email_status = 'not_sent';
       reqRow.welcome_email_error = null;
       reqRow.updated_at = nowIso;
 
@@ -2183,14 +2221,35 @@ export const crmService = {
     }
 
     saveLocalDb(db);
+
+    const welcome = normPersonalEmail
+      ? await sendLocalWelcomeEmail({
+          personalEmail: normPersonalEmail,
+          companyEmail: normCompanyEmail,
+          fullName,
+          password,
+          departmentName: DEPARTMENTS.find((d) => d.code === effectiveDeptCode)?.name ?? effectiveDeptCode,
+        })
+      : { status: 'not_sent' as const, error: null };
+
+    if (payload.requestId) {
+      const saved = loadLocalDb();
+      const row = saved.emailProvisioningRequests?.find((r) => r.id === payload.requestId);
+      if (row) {
+        row.welcome_email_status = welcome.status;
+        row.welcome_email_error = welcome.error;
+        saveLocalDb(saved);
+      }
+    }
+
     return {
       userId: newProfile.id,
       companyEmail: normCompanyEmail,
       personalEmail: normPersonalEmail,
       departmentCode: effectiveDeptCode,
       orgRole: resolvedOrgRole,
-      welcomeEmailStatus: normPersonalEmail ? 'sent' : 'not_sent',
-      welcomeEmailError: null,
+      welcomeEmailStatus: welcome.status,
+      welcomeEmailError: welcome.error,
       profile: structuredClone(newProfile),
     };
   },

@@ -445,6 +445,12 @@ export class SocialPublishingService {
 
   private validatePublishable(content: PublishableContent): void {
     if (content.status === 'rejected') throw new PublishError(400, 'VALIDATION', 'Rejected content cannot be published.');
+    // AI drafts (migration 032): only a draft that passed QC and AI review — and
+    // was not edited afterwards — may be published. Human approval is still
+    // required below; AI approval never replaces it.
+    if (content.ai_status && content.ai_status !== 'ai_approved') {
+      throw new PublishError(400, 'VALIDATION', `This AI draft has not passed QC and AI review (${content.ai_status}). Generate it again before publishing.`);
+    }
     if (content.status === 'queued' || content.status === 'publishing') {
       throw new PublishError(409, 'CONFLICT', 'Nothing to publish — this post is already publishing. Wait for the result.');
     }

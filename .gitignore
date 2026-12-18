@@ -68,3 +68,6 @@ docs/
 .local-crm-hrms.json
 .local-crm-hrms.json.tmp
 .local-crm-hrms-files/
+
+# All local data stores and session secrets (staff/customer data): never commit
+.local-*

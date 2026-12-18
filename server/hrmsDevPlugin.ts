@@ -25,6 +25,7 @@ import { TABLES, type AtsProvider, type FileStore, type Mailer, type Row, type T
 import { hrErrorResponse, isMutation, isPublicPath, routeHr, routePublic, runScheduled } from '../supabase/functions/_shared/hrms/router.ts';
 import { HrError, PUBLIC_ACTOR, SYSTEM_ACTOR, type Actor, type DirectoryProfile, type OrgRole } from '../supabase/functions/_shared/hrms/types.ts';
 import { normalizeDept } from '../supabase/functions/_shared/hrms/policy.ts';
+import { buildWelcomeEmail } from '../supabase/functions/_shared/welcomeEmail.ts';
 import type { BridgeActorContext, DevDbRecord } from './cmsBridge';
 
 export interface HrmsDevPluginConfig {
@@ -42,6 +43,10 @@ export interface HrmsDevPluginConfig {
   /** Amazon SES (same keys the Edge Function uses); used when Resend is not set. */
   ses?: SesConfig | null;
   emailWebhookUrl?: string;
+  /** Sender for the employee welcome email (falls back to emailFrom). */
+  welcomeEmailFrom?: string;
+  /** Portal link in the welcome email (defaults to this dev server). */
+  appLoginUrl?: string;
   supabaseUrl?: string;
   serviceRoleKey?: string;
   syncFromSupabase?: boolean;
@@ -363,6 +368,37 @@ export async function handleHrmsDevRequest(
     }
   } else if (p === '/internal/run-scheduled') {
     actor = SYSTEM_ACTOR; // dev convenience: same-origin only (checked by the caller)
+  }
+
+  // Admin provisioned an employee in local mode: send the welcome email the
+  // provision-employee-email Edge Function sends in production.
+  if (p === '/admin/welcome-email') {
+    if ((req.method || 'GET').toUpperCase() !== 'POST') return { status: 405, body: { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' } };
+    if (actor.org_role !== 'admin') return { status: 403, body: { error: 'Only admins can send welcome emails.', code: 'FORBIDDEN' } };
+    const b = (body ?? {}) as Record<string, unknown>;
+    const str = (k: string) => (typeof b[k] === 'string' ? (b[k] as string).trim() : '');
+    const personalEmail = str('personalEmail').toLowerCase();
+    const companyEmail = str('companyEmail').toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(personalEmail) || !companyEmail.includes('@') || !str('fullName') || !str('password')) {
+      return { status: 400, body: { error: 'personalEmail, companyEmail, fullName and password are required.', code: 'INVALID_INPUT' } };
+    }
+    const out = await devMailer({ ...cfg, emailFrom: cfg.welcomeEmailFrom || cfg.emailFrom }).send(
+      buildWelcomeEmail({
+        personalEmail,
+        companyEmail,
+        fullName: str('fullName'),
+        password: str('password'),
+        departmentName: str('departmentName') || 'Digo Solution',
+        loginUrl: cfg.appLoginUrl || `http://localhost:${cfg.devPort}`,
+      }),
+    );
+    return {
+      status: 200,
+      body: {
+        welcomeEmailStatus: out.status === 'sent' ? 'sent' : out.status === 'failed' ? 'failed' : 'not_sent',
+        welcomeEmailError: out.error ?? null,
+      },
+    };
   }
 
   return serialized(async () => {

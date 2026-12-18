@@ -22,8 +22,10 @@ import {
   type SocialPlatform,
 } from '@/types/marketing';
 import {
+  aiBlockReason,
   allowedContentTransitions,
   canEditContentBody,
+  isAiBlocked,
   canReviewContent,
   isDmLead,
   normalizeHashtags,
@@ -45,6 +47,7 @@ import {
   type UseDmWorkspace,
 } from './dmUi';
 import { PostPreview, PublishingPanel, usePublishIntegration } from './SocialPublishing';
+import { AiGenerationPanel, AiStatusBadge } from './SocialAiGeneration';
 
 /** Smallest caption limit among the selected platforms. */
 export function captionLimitFor(platforms: readonly SocialPlatform[]): number {
@@ -517,6 +520,7 @@ export const ContentDetailDrawer: React.FC<{
             <ContentStatusBadge status={content.status} />
             {contentPlatforms.map((p) => <PlatformBadge key={p} platform={p} />)}
             {contentBrands.map((b) => <span key={b} className="crm-badge crm-badge-neutral">{b}</span>)}
+            <AiStatusBadge status={content.ai_status} />
           </div>
           <h2 className="mt-2 text-base font-semibold text-slate-900 break-words">{content.title}</h2>
           {project && <p className="text-xs text-slate-500">Campaign: {project.key} · {project.name}</p>}
@@ -545,13 +549,21 @@ export const ContentDetailDrawer: React.FC<{
           </div>
         )}
 
+        <AiGenerationPanel content={content} data={data} actor={actor} ws={ws} />
+
+        {isAiBlocked(content) && ['internal_review', 'approved', 'scheduled'].includes(content.status) && (
+          <p className="flex items-start gap-1 rounded-lg bg-rose-50 p-2.5 text-[11px] text-rose-800">
+            <Info size={12} className="mt-0.5 shrink-0" /> {aiBlockReason(content)} Approval and publishing are blocked.
+          </p>
+        )}
+
         {/* Review panel */}
         {reviewer && content.status === 'internal_review' && (
           <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 space-y-2">
             <p className="text-xs font-semibold text-amber-900">Awaiting your review</p>
             <textarea className="crm-textarea" rows={2} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Feedback (required when requesting changes or rejecting)" />
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="crm-btn-primary h-8" disabled={busy} onClick={() => review('approve')}>
+              <button type="button" className="crm-btn-primary h-8" disabled={busy || isAiBlocked(content)} title={isAiBlocked(content) ? aiBlockReason(content) : undefined} onClick={() => review('approve')}>
                 <CheckCircle size={14} weight="bold" /> Approve
               </button>
               <button type="button" className="crm-btn-secondary h-8 border-rose-200 text-rose-700 hover:bg-rose-50" disabled={busy} onClick={() => review('request_changes')}>

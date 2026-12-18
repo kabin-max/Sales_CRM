@@ -37,6 +37,10 @@ import {
 } from '../supabase/functions/_shared/marketing/socialPublishing.ts';
 import { createPublicUrlMediaResolver, createSupabaseStorageMediaResolver } from '../supabase/functions/_shared/marketing/socialMedia.ts';
 import { createStatePublishRepo } from '../supabase/functions/_shared/marketing/socialRepos.ts';
+import { AI_CALLBACK_TOKEN_HEADER, SocialAiGenerationService, type AiConfig } from '../supabase/functions/_shared/marketing/socialAi.ts';
+import { createStateAiRepo } from '../supabase/functions/_shared/marketing/socialAiRepos.ts';
+import type { AiContent } from '../supabase/functions/_shared/marketing/socialAi.ts';
+import type { MediaResolver } from '../supabase/functions/_shared/marketing/socialPublishing.ts';
 
 export interface MarketingApiConfig {
   dbPath: string;
@@ -54,6 +58,10 @@ export interface MarketingApiConfig {
   mediaServiceRoleKey?: string;
   /** How often the dev server dispatches due scheduled posts. 0 = off. */
   publishSchedulerIntervalMs?: number;
+  /** AI content generation (n8n) settings — server-only, never sent to the browser. */
+  ai?: AiConfig;
+  /** Storage buckets AI generation may send posters from (default: blog-images). */
+  aiMediaBuckets?: string[];
 }
 
 const CALLBACK_BODY_BYTES = 256 * 1024;
@@ -97,6 +105,35 @@ export function createDevPublishingService(config: Pick<MarketingApiConfig, 'dbP
       ...config.publish,
       schedulerEnabled: (config.publishSchedulerIntervalMs ?? 0) > 0,
     },
+    newId: () => crypto.randomUUID(),
+  });
+}
+
+/** Builds the AI generation service over the dev JSON store. */
+export function createDevAiService(config: Pick<MarketingApiConfig, 'dbPath' | 'ai' | 'mediaSupabaseUrl' | 'mediaServiceRoleKey' | 'aiMediaBuckets'>) {
+  const repo = createStateAiRepo(
+    () => readDmDb(config.dbPath) as unknown as { contents: AiContent[]; ai_generations: never[]; activities: unknown[] },
+    (state) => writeDmDb(config.dbPath, normalizeDmState(state as unknown as DmState)),
+  );
+  const signing = Boolean(config.mediaSupabaseUrl && config.mediaServiceRoleKey);
+  // Only this project's Storage, signed for 15 minutes; any other URL is refused.
+  const media: MediaResolver = signing
+    ? createSupabaseStorageMediaResolver({
+        supabaseUrl: config.mediaSupabaseUrl as string,
+        serviceRoleKey: config.mediaServiceRoleKey as string,
+        expiresInSeconds: 900,
+        rejectExternal: true,
+        allowedBuckets: config.aiMediaBuckets?.length ? config.aiMediaBuckets : ['blog-images'],
+      })
+    : {
+        async resolve() {
+          throw new PublishError(503, 'MEDIA_UNAVAILABLE', 'Poster signing is not configured on the server.');
+        },
+      };
+  return new SocialAiGenerationService({
+    repo,
+    media,
+    config: { webhookUrl: null, webhookToken: null, callbackUrl: null, ...config.ai, mediaSigning: signing },
     newId: () => crypto.randomUUID(),
   });
 }
@@ -150,6 +187,7 @@ export function marketingApiPlugin(config: MarketingApiConfig): Plugin {
   };
 
   const publishing = createDevPublishingService(config);
+  const aiGeneration = createDevAiService(config);
 
   const register = (middlewares: Connect.Server) => {
     // Results from the publishing automation (n8n → CRM). Authenticated only by
@@ -166,6 +204,23 @@ export function marketingApiPlugin(config: MarketingApiConfig): Plugin {
       } catch (err) {
         const status = err instanceof PublishError ? err.status : 500;
         config.sendJson(res, status, { error: err instanceof Error ? err.message : 'Callback failed' });
+      }
+    });
+
+    // AI generation results (n8n → CRM). Separate from the publishing callback;
+    // authenticated only by the one-time per-request callback token.
+    middlewares.use('/__dm_ai_callback', async (req, res) => {
+      if (req.method !== 'POST') {
+        config.sendJson(res, 405, { error: 'Method not allowed' });
+        return;
+      }
+      try {
+        const raw = await readRawBody(req, 64 * 1024);
+        const summary = await aiGeneration.handleCallback(raw, String(req.headers[AI_CALLBACK_TOKEN_HEADER.toLowerCase()] ?? ''));
+        config.sendJson(res, 200, { data: summary });
+      } catch (err) {
+        const status = err instanceof PublishError ? err.status : 500;
+        config.sendJson(res, status, { error: err instanceof PublishError ? err.message : 'Callback failed' });
       }
     });
 
@@ -231,6 +286,23 @@ export function marketingApiPlugin(config: MarketingApiConfig): Plugin {
           return;
         }
 
+        if (action.startsWith('ai.')) {
+          if (actor.orgRole !== 'admin' && actor.departmentCode !== 'marketing') {
+            config.sendJson(res, 403, { error: 'FORBIDDEN: The Digital Marketing workspace is only available to the Marketing department and Admins.' });
+            return;
+          }
+          let data: unknown;
+          if (action === 'ai.status') data = aiGeneration.status();
+          else if (action === 'ai.generate') {
+            data = await aiGeneration.requestGeneration(actor, { content_id: String(body.content_id ?? ''), instruction: body.instruction });
+          } else {
+            config.sendJson(res, 400, { error: `Unknown action "${action}".` });
+            return;
+          }
+          config.sendJson(res, 200, { data });
+          return;
+        }
+
         if (action.startsWith('publish.')) {
           if (actor.orgRole !== 'admin' && actor.departmentCode !== 'marketing') {
             config.sendJson(res, 403, { error: 'FORBIDDEN: The Digital Marketing workspace is only available to the Marketing department and Admins.' });
@@ -281,8 +353,7 @@ export function marketingApiPlugin(config: MarketingApiConfig): Plugin {
         const timer = setInterval(() => {
           if (running) return;
           running = true;
-          publishing
-            .runDue()
+          Promise.all([publishing.runDue(), aiGeneration.expireStale()])
             .catch((err) => console.warn('[digo] social publishing scheduler:', err instanceof Error ? err.message : err))
             .finally(() => {
               running = false;

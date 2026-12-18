@@ -94,7 +94,7 @@ export interface PostgrestRepoConfig {
 }
 
 const CONTENT_COLUMNS =
-  'id,title,brand,brands,platform,platforms,caption,hashtags,asset_url,asset_name,status,approved_at,approved_by,reviewer_id,creator_id,created_by,project_id,planned_publish_at,published_at,published_url,updated_at';
+  'id,title,brand,brands,platform,platforms,caption,hashtags,asset_url,asset_name,status,approved_at,approved_by,reviewer_id,creator_id,created_by,project_id,planned_publish_at,published_at,published_url,ai_status,updated_at';
 
 export function createPostgrestPublishRepo(cfg: PostgrestRepoConfig): PublishRepo {
   const base = `${cfg.supabaseUrl.replace(/\/+$/, '')}/rest/v1`;

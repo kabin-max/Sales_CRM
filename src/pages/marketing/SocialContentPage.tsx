@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CalendarBlank, ClockCounterClockwise, GridFour, ListBullets, MagnifyingGlass, MegaphoneSimple, Plus } from '@phosphor-icons/react';
+import { CalendarBlank, ClockCounterClockwise, GridFour, ListBullets, MagnifyingGlass, MegaphoneSimple, Plus, Sparkle } from '@phosphor-icons/react';
 import { useAuth } from '@/context/AuthContext';
 import {
   SOCIAL_CONTENT_STATUSES,
@@ -16,6 +16,7 @@ import {
 import { toDmActor } from '@/lib/marketing/dmService';
 import { ContentDetailDrawer, ContentFormModal, CreativePreview } from '@/components/marketing/ContentPanels';
 import { IntegrationBanner, PublishTargetsTable, usePublishIntegration } from '@/components/marketing/SocialPublishing';
+import { AiGenerateModal, AiStatusBadge, useAiIntegration } from '@/components/marketing/SocialAiGeneration';
 import {
   ContentStatusBadge,
   ErrorBlock,
@@ -36,6 +37,8 @@ export const SocialContentPage: React.FC = () => {
 
   const [view, setView] = useState<'grid' | 'table' | 'history'>('grid');
   const integration = usePublishIntegration();
+  const aiIntegration = useAiIntegration();
+  const [aiOpen, setAiOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [platform, setPlatform] = useState('all');
@@ -114,9 +117,14 @@ export const SocialContentPage: React.FC = () => {
             Plan, create, approve, schedule and publish posts for HulakZen, Digo Solution and Digo Academy on Facebook and LinkedIn.
           </p>
         </div>
-        <button type="button" className="crm-btn-primary self-start sm:self-auto" onClick={() => setFormOpen(true)}>
-          <Plus weight="bold" size={16} /> New Content
-        </button>
+        <div className="flex gap-2 self-start sm:self-auto">
+          <button type="button" className="crm-btn-secondary" onClick={() => setAiOpen(true)}>
+            <Sparkle weight="fill" size={16} /> Generate with AI
+          </button>
+          <button type="button" className="crm-btn-primary" onClick={() => setFormOpen(true)}>
+            <Plus weight="bold" size={16} /> New Content
+          </button>
+        </div>
       </div>
 
       <IntegrationBanner status={integration.status} loading={integration.loading} />
@@ -226,6 +234,7 @@ export const SocialContentPage: React.FC = () => {
                 <CreativePreview url={c.asset_url} name={c.asset_name} className="aspect-[4/3]" />
                 <div className="mt-2 flex flex-wrap items-center gap-1">
                   <ContentStatusBadge status={c.status} />
+                  <AiStatusBadge status={c.ai_status} />
                   {platformsOf(c).map((p) => <PlatformBadge key={p} platform={p} />)}
                 </div>
                 <p className="mt-1.5 text-xs font-semibold text-slate-900 line-clamp-2">{c.title}</p>
@@ -273,7 +282,7 @@ export const SocialContentPage: React.FC = () => {
                     </td>
                     <td><MemberChip member={c.creator_id ? ws.membersById.get(c.creator_id) : null} /></td>
                     <td><MemberChip member={c.reviewer_id ? ws.membersById.get(c.reviewer_id) : null} fallback="Lead Marketer" /></td>
-                    <td><ContentStatusBadge status={c.status} /></td>
+                    <td><div className="flex flex-wrap gap-1"><ContentStatusBadge status={c.status} /><AiStatusBadge status={c.ai_status} /></div></td>
                     <td className="text-xs text-slate-600">{formatDateTime(c.planned_publish_at)}</td>
                   </tr>
                 ))}
@@ -293,6 +302,14 @@ export const SocialContentPage: React.FC = () => {
           if (created && typeof created === 'object') setOpen(created.id);
           return Boolean(created);
         }}
+      />
+      <AiGenerateModal
+        open={aiOpen}
+        data={data}
+        ws={ws}
+        integration={aiIntegration.status}
+        onClose={() => setAiOpen(false)}
+        onStarted={(id) => setOpen(id)}
       />
       {openId && <ContentDetailDrawer contentId={openId} data={data} actor={actor} ws={ws} onClose={() => setOpen(null)} />}
     </div>

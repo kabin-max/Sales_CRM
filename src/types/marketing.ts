@@ -5,10 +5,12 @@
  * by the browser service, the dev-server API (server/marketingApi.ts) and the
  * pure domain/permission module (src/lib/marketing/dmDomain.ts).
  */
-import type { SocialPublishTarget } from '../../supabase/functions/_shared/marketing/socialTypes.ts';
+import type { ContentAiStatus, SocialAiGeneration, SocialPublishTarget } from '../../supabase/functions/_shared/marketing/socialTypes.ts';
 
 export {
+  AI_GENERATION_OUTCOMES,
   AUTOMATED_SOCIAL_PLATFORMS,
+  CONTENT_AI_STATUS_LABELS,
   PUBLISH_TARGET_STATUSES,
   PUBLISH_TARGET_STATUS_LABELS,
   SERVER_PUBLISH_STATUSES,
@@ -16,6 +18,11 @@ export {
   SUPPORTED_SOCIAL_BRANDS,
 } from '../../supabase/functions/_shared/marketing/socialTypes.ts';
 export type {
+  AiGenerationOutcome,
+  AiGenerationStatus,
+  AiIntegrationStatus,
+  ContentAiStatus,
+  SocialAiGeneration,
   AutomatedSocialPlatform,
   PublishIntegrationStatus,
   PublishTargetStatus,
@@ -303,6 +310,13 @@ export interface SocialContent {
   /** First verified publication (automation) or the manually recorded one. */
   published_at: string | null;
   published_url: string | null;
+  /**
+   * AI draft state, written only by the server AI service (migration 032).
+   * null/absent: manually written content (normal workflow).
+   */
+  ai_status?: ContentAiStatus | null;
+  /** Latest AI generation request for this content. */
+  ai_generation_id?: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -316,6 +330,8 @@ export interface DmState {
   contents: SocialContent[];
   /** Per brand × platform publishing results. Written only by the server publishing service. */
   publish_targets: SocialPublishTarget[];
+  /** AI generation requests/results (no callback token hashes). Written only by the server AI service. */
+  ai_generations: SocialAiGeneration[];
 }
 
 /** Public-safe directory entry for a Digital Marketing team member. */

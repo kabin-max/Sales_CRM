@@ -1,4 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createMailer } from '../_shared/hrms/mailer.ts';
+import { buildWelcomeEmail, type WelcomeEmailParams } from '../_shared/welcomeEmail.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -28,114 +30,37 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-async function sendWelcomeEmail(params: {
-  personalEmail: string;
-  fullName: string;
-  companyEmail: string;
-  password: string;
-  departmentName: string;
-  loginUrl: string;
-}): Promise<{ status: 'sent' | 'failed' | 'not_sent'; error?: string }> {
-  const resendKey = Deno.env.get('RESEND_API_KEY')?.trim();
-  const fromEmail = Deno.env.get('WELCOME_EMAIL_FROM')?.trim() || 'Digo Solution Admin <onboarding@digosolution.com>';
-
-  const subject = `Welcome to Digo Solution — Your Company Email (${params.companyEmail})`;
-  const textBody = [
-    `Hi ${params.fullName},`,
-    '',
-    'Welcome to Digo Solution! Your company email account has been created.',
-    '',
-    `Department: ${params.departmentName}`,
-    `Company Email: ${params.companyEmail}`,
-    `Temporary Password: ${params.password}`,
-    `Portal URL: ${params.loginUrl}`,
-    '',
-    'Please sign in and update your password as soon as possible.',
-    '',
-    'Best regards,',
-    'Digo Solution IT & Admin Team',
-  ].join('\n');
-
-  const htmlBody = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #0f172a;">
-      <h2 style="margin: 0 0 12px; font-size: 20px;">Welcome to Digo Solution</h2>
-      <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.5; color: #334155;">
-        Hi ${escapeHtml(params.fullName)}, your company email account has been provisioned by the Admin team.
-      </p>
-      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 18px;">
-        <p style="margin: 0 0 8px; font-size: 13px;"><strong>Department:</strong> ${escapeHtml(params.departmentName)}</p>
-        <p style="margin: 0 0 8px; font-size: 13px;"><strong>Company Email:</strong> ${escapeHtml(params.companyEmail)}</p>
-        <p style="margin: 0; font-size: 13px;"><strong>Temporary Password:</strong> <code style="background: #e2e8f0; padding: 2px 6px; border-radius: 4px;">${escapeHtml(params.password)}</code></p>
-      </div>
-      <p style="margin: 0 0 18px; font-size: 13px; color: #475569;">
-        Sign in at <a href="${escapeHtml(params.loginUrl)}" style="color: #2563eb;">${escapeHtml(params.loginUrl)}</a> and change your password after first login.
-      </p>
-      <p style="margin: 0; font-size: 12px; color: #64748b;">Digo Solution IT &amp; Admin Team</p>
-    </div>
-  `;
-
-  if (resendKey) {
-    try {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: [params.personalEmail],
-          subject,
-          text: textBody,
-          html: htmlBody,
-        }),
-      });
-      if (!res.ok) {
-        const errText = await res.text();
-        return { status: 'failed', error: `Resend HTTP ${res.status}: ${errText}` };
-      }
-      return { status: 'sent' };
-    } catch (err) {
-      return { status: 'failed', error: err instanceof Error ? err.message : 'Email delivery error' };
-    }
+async function sendWelcomeEmail(
+  params: WelcomeEmailParams,
+): Promise<{ status: 'sent' | 'failed' | 'not_sent'; error?: string }> {
+  const awsKey = Deno.env.get('AWS_ACCESS_KEY_ID')?.trim();
+  const awsSecret = Deno.env.get('AWS_SECRET_ACCESS_KEY')?.trim();
+  const sesRegion = (Deno.env.get('SES_REGION') || Deno.env.get('AWS_REGION'))?.trim();
+  const mailer = createMailer({
+    resendApiKey: Deno.env.get('RESEND_API_KEY')?.trim() || null,
+    ses: awsKey && awsSecret && sesRegion
+      ? {
+          accessKeyId: awsKey,
+          secretAccessKey: awsSecret,
+          region: sesRegion,
+          configurationSet: Deno.env.get('SES_CONFIGURATION_SET') || null,
+        }
+      : null,
+    webhookUrl: Deno.env.get('EMAIL_WEBHOOK_URL')?.trim() || null,
+    from:
+      Deno.env.get('WELCOME_EMAIL_FROM')?.trim() ||
+      Deno.env.get('SES_FROM_EMAIL')?.trim() ||
+      'Digo Solution Admin <onboarding@digosolution.com>',
+  });
+  const out = await mailer.send(buildWelcomeEmail(params));
+  if (out.status === 'sent') return { status: 'sent' };
+  if (out.status === 'not_configured') {
+    return {
+      status: 'not_sent',
+      error: 'RESEND_API_KEY, Amazon SES (AWS keys + SES_FROM_EMAIL) or EMAIL_WEBHOOK_URL is not configured in Edge Function secrets.',
+    };
   }
-
-  const webhookUrl = Deno.env.get('EMAIL_WEBHOOK_URL')?.trim();
-  if (webhookUrl) {
-    try {
-      const res = await fetch(webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: params.personalEmail,
-          subject,
-          text: textBody,
-          html: htmlBody,
-        }),
-      });
-      if (!res.ok) {
-        const errText = await res.text();
-        return { status: 'failed', error: `Webhook HTTP ${res.status}: ${errText}` };
-      }
-      return { status: 'sent' };
-    } catch (err) {
-      return { status: 'failed', error: err instanceof Error ? err.message : 'Webhook delivery error' };
-    }
-  }
-
-  return {
-    status: 'not_sent',
-    error: 'RESEND_API_KEY or EMAIL_WEBHOOK_URL is not configured in Edge Function secrets.',
-  };
+  return { status: 'failed', error: out.error };
 }
 
 Deno.serve(async (req: Request) => {

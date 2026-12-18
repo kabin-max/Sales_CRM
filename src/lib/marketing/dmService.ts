@@ -28,6 +28,7 @@ import {
   type DmCommand,
   type DmTable,
 } from './dmDomain';
+import { AI_GENERATION_PUBLIC_COLUMNS } from '../../../supabase/functions/_shared/marketing/socialTypes.ts';
 
 const LOCAL_STORAGE_KEY = 'digo_dm_workspace_v1';
 export const DM_DATA_EVENT = 'dm-data-updated';
@@ -158,20 +159,23 @@ const SUPABASE_TABLES: Record<DmTable, string> = {
   activities: 'dm_activities',
   contents: 'social_contents',
   publish_targets: 'social_publish_targets',
+  ai_generations: 'social_ai_generations',
 };
 
 async function loadSupabaseState(): Promise<{ state: DmState; members: DmMember[] }> {
   if (!supabase) throw new Error('Supabase is not configured.');
-  const [projects, tasks, comments, activities, contents, targets, members] = await Promise.all([
+  const [projects, tasks, comments, activities, contents, targets, aiGenerations, members] = await Promise.all([
     supabase.from(SUPABASE_TABLES.projects).select('*').order('created_at', { ascending: false }),
     supabase.from(SUPABASE_TABLES.tasks).select('*').order('created_at', { ascending: false }),
     supabase.from(SUPABASE_TABLES.comments).select('*').order('created_at', { ascending: true }),
     supabase.from(SUPABASE_TABLES.activities).select('*').order('created_at', { ascending: false }).limit(2000),
     supabase.from(SUPABASE_TABLES.contents).select('*').order('created_at', { ascending: false }),
     supabase.from(SUPABASE_TABLES.publish_targets).select('*').order('created_at', { ascending: true }),
+    // Explicit columns: the callback token hash is not readable (migration 032 column grants).
+    supabase.from(SUPABASE_TABLES.ai_generations).select(AI_GENERATION_PUBLIC_COLUMNS).order('created_at', { ascending: true }),
     supabase.rpc('dm_list_members'),
   ]);
-  for (const res of [projects, tasks, comments, activities, contents, targets, members]) {
+  for (const res of [projects, tasks, comments, activities, contents, targets, aiGenerations, members]) {
     if (res.error) throw res.error;
   }
   return {
@@ -182,6 +186,7 @@ async function loadSupabaseState(): Promise<{ state: DmState; members: DmMember[
       activities: activities.data as DmState['activities'],
       contents: contents.data as DmState['contents'],
       publish_targets: targets.data as DmState['publish_targets'],
+      ai_generations: (aiGenerations.data ?? []) as unknown as DmState['ai_generations'],
     }),
     members: (members.data || []) as DmMember[],
   };
@@ -201,6 +206,7 @@ function sortState(state: DmState): DmState {
     activities: byCreatedDesc(state.activities),
     comments: [...state.comments].sort((a, b) => a.created_at.localeCompare(b.created_at)),
     publish_targets: [...state.publish_targets].sort((a, b) => a.created_at.localeCompare(b.created_at)),
+    ai_generations: [...state.ai_generations].sort((a, b) => a.created_at.localeCompare(b.created_at)),
   };
 }
 

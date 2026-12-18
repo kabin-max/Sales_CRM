@@ -50,6 +50,13 @@ export interface SupabaseMediaConfig {
   expiresInSeconds?: number;
   fetch?: FetchLike;
   now?: () => Date;
+  /**
+   * Refuse URLs outside this project's Storage instead of passing them through
+   * (AI generation: the automation must never be sent an arbitrary URL).
+   */
+  rejectExternal?: boolean;
+  /** When set, only objects in these buckets are signed. */
+  allowedBuckets?: string[];
 }
 
 /**
@@ -68,8 +75,14 @@ export function createSupabaseStorageMediaResolver(cfg: SupabaseMediaConfig): Me
   return {
     async resolve(assetUrl, assetName) {
       const m = re.exec(assetUrl);
-      if (!m) return passthrough.resolve(assetUrl, assetName);
+      if (!m) {
+        if (cfg.rejectExternal) throw new PublishError(400, 'MEDIA_UNAVAILABLE', 'The poster must be uploaded to the CRM media storage.');
+        return passthrough.resolve(assetUrl, assetName);
+      }
       const bucket = decodeURIComponent(m[1]);
+      if (cfg.allowedBuckets && !cfg.allowedBuckets.includes(bucket)) {
+        throw new PublishError(400, 'MEDIA_UNAVAILABLE', 'The poster is stored in a location the automation may not read. Re-upload it.');
+      }
       const path = m[2].split('/').map((s) => decodeURIComponent(s));
       if (path.some((s) => s === '..' || s === '')) throw new PublishError(400, 'MEDIA_UNAVAILABLE', 'The poster path is invalid.');
       const encodedPath = path.map(encodeURIComponent).join('/');

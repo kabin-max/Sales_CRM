@@ -48,7 +48,7 @@ describe('HR -> Admin Employee Email Provisioning Workflow', () => {
     expect(result.companyEmail).toBe('nabin.adhikari@digosolution.com');
     expect(result.personalEmail).toBe('nabin.adhikari@gmail.com');
     expect(result.departmentCode).toBe('marketing');
-    expect(result.welcomeEmailStatus).toBe('sent');
+    expect(result.welcomeEmailStatus).toBe('not_sent');
     expect(result.profile.status).toBe('active');
     expect(result.profile.role).toBe('marketing');
 
@@ -57,7 +57,7 @@ describe('HR -> Admin Employee Email Provisioning Workflow', () => {
     const updatedReq = allRequests.find((r) => r.id === req.id);
     expect(updatedReq?.status).toBe('provisioned');
     expect(updatedReq?.provisioned_email).toBe('nabin.adhikari@digosolution.com');
-    expect(updatedReq?.welcome_email_status).toBe('sent');
+    expect(updatedReq?.welcome_email_status).toBe('not_sent');
 
     const profiles = await crmService.listProfiles(TEST_USERS.ADMIN_AARAV);
     expect(profiles.some((p) => p.email === 'nabin.adhikari@digosolution.com' && p.role === 'marketing')).toBe(true);
@@ -185,7 +185,7 @@ describe('HR -> Admin Employee Email Provisioning Workflow', () => {
       departmentCode: 'sales',
       personalEmail: 'suman.personal@gmail.com',
     });
-    expect(addedWithPersonal.welcomeEmailStatus).toBe('sent');
+    expect(addedWithPersonal.welcomeEmailStatus).toBe('not_sent');
 
     await expect(
       crmService.addTeamUser(TEST_USERS.HR_PRAKASH, {

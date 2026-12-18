@@ -48,6 +48,7 @@ import { partnerBillingDevPlugin } from './server/partnerBillingDevPlugin';
 import { hrmsDevPlugin } from './server/hrmsDevPlugin';
 import { blogAiDevPlugin } from './server/blogAiDevPlugin';
 import { readPublishConfig } from './supabase/functions/_shared/marketing/socialPublishing.ts';
+import { readAiConfig } from './supabase/functions/_shared/marketing/socialAi.ts';
 import { readBlogAiConfig } from './supabase/functions/_shared/marketing/blogAi.ts';
 import {
   createPortalPublisher,
@@ -1389,6 +1390,9 @@ export default defineConfig(({ mode, command }) => {
         mediaSupabaseUrl: publicSupabaseUrl || undefined,
         mediaServiceRoleKey: serverServiceRoleKey || undefined,
         publishSchedulerIntervalMs: localEnv.SOCIAL_PUBLISH_DEV_SCHEDULER === 'false' ? 0 : 30_000,
+        // AI content generation through n8n (CRM Social AI Generate) — server-only names.
+        ai: readAiConfig((k) => localEnv[k]),
+        aiMediaBuckets: (localEnv.SOCIAL_AI_MEDIA_BUCKETS || 'blog-images').split(',').map((b) => b.trim()).filter(Boolean),
       }),
       blogAiDevPlugin({
         devPort,
@@ -1501,6 +1505,8 @@ export default defineConfig(({ mode, command }) => {
               }
             : null,
         emailWebhookUrl: localEnv.EMAIL_WEBHOOK_URL || undefined,
+        welcomeEmailFrom: localEnv.WELCOME_EMAIL_FROM || undefined,
+        appLoginUrl: localEnv.APP_LOGIN_URL || undefined,
         supabaseUrl: publicSupabaseUrl || undefined,
         serviceRoleKey: serverServiceRoleKey || undefined,
         syncFromSupabase: String(localEnv.VITE_HRMS_USE_LIVE || '').toLowerCase() === 'true',

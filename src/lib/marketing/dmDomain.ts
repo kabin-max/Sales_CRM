@@ -39,6 +39,7 @@ import {
   type SocialContentStatus,
   type SocialPlatform,
 } from '../../types/marketing';
+import { toPublicAiGeneration } from '../../../supabase/functions/_shared/marketing/socialTypes.ts';
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -225,6 +226,7 @@ export function canReviewContent(actor: DmActor, content: SocialContent): boolea
 }
 
 export function canEditContentBody(actor: DmActor, content: SocialContent): boolean {
+  if (isAiGenerating(content)) return false;
   if (isDmLead(actor)) return true;
   const isOwner = content.creator_id === actor.id || content.created_by === actor.id;
   return isOwner && CONTENT_EDITABLE_STATUSES.includes(content.status);
@@ -233,7 +235,7 @@ export function canEditContentBody(actor: DmActor, content: SocialContent): bool
 /** Returns only the records the actor may read. */
 export function selectVisibleState(state: DmState, actor: DmActor): DmState {
   assertParticipant(actor);
-  if (isDmLead(actor)) return state;
+  if (isDmLead(actor)) return { ...state, ai_generations: (state.ai_generations ?? []).map(toPublicAiGeneration) };
   const projects = state.projects.filter((p) => canViewProject(actor, p));
   const projectById = new Map(state.projects.map((p) => [p.id, p]));
   const tasks = state.tasks.filter((t) => canViewTask(actor, t, projectById.get(t.project_id)));
@@ -256,6 +258,7 @@ export function selectVisibleState(state: DmState, actor: DmActor): DmState {
     comments: state.comments.filter((c) => isEntityVisible(c.entity_type, c.entity_id)),
     activities: state.activities.filter((a) => isEntityVisible(a.entity_type, a.entity_id)),
     publish_targets: (state.publish_targets ?? []).filter((t) => visibleContentIds.has(t.content_id)),
+    ai_generations: (state.ai_generations ?? []).filter((g) => visibleContentIds.has(g.content_id)).map(toPublicAiGeneration),
   };
 }
 
@@ -322,10 +325,44 @@ export function isContentInFlight(content: Pick<SocialContent, 'status'>): boole
   return content.status === 'queued' || content.status === 'publishing';
 }
 
+/** While AI generation runs, the content is locked (mirrors the 032 guard trigger). */
+export function isAiGenerating(content: Pick<SocialContent, 'ai_status'>): boolean {
+  return content.ai_status === 'requested';
+}
+
+/**
+ * An AI draft that has not passed QC and AI review (or was edited afterwards)
+ * cannot be submitted, approved, scheduled or published. Manual content
+ * (ai_status null) is not affected. AI approval is never human approval.
+ */
+export function isAiBlocked(content: Pick<SocialContent, 'ai_status'>): boolean {
+  return Boolean(content.ai_status) && content.ai_status !== 'ai_approved';
+}
+
+const AI_GATED_STATUSES: readonly SocialContentStatus[] = ['internal_review', 'approved', 'scheduled', 'published'];
+
+export function aiBlockReason(content: Pick<SocialContent, 'ai_status'>): string {
+  switch (content.ai_status) {
+    case 'requested':
+      return 'AI generation is in progress for this content. Wait for the result.';
+    case 'qc_failed':
+      return 'This AI draft failed the quality check. Generate it again before it can move forward.';
+    case 'ai_rejected':
+      return 'This AI draft was rejected by the AI review. Generate it again before it can move forward.';
+    case 'generation_failed':
+      return 'AI generation failed for this content. Generate it again before it can move forward.';
+    case 'stale':
+      return 'This AI draft was edited after its AI review. Generate it again so the final text passes QC and AI review.';
+    default:
+      return '';
+  }
+}
+
 export function allowedContentTransitions(actor: DmActor, content: SocialContent): SocialContentStatus[] {
-  if (isContentInFlight(content)) return [];
+  if (isContentInFlight(content) || isAiGenerating(content)) return [];
+  const gated = (s: SocialContentStatus) => isAiBlocked(content) && AI_GATED_STATUSES.includes(s);
   if (isDmLead(actor)) {
-    return SOCIAL_CONTENT_STATUSES.filter((s) => s !== content.status && !SERVER_ONLY_CONTENT_STATUSES.includes(s));
+    return SOCIAL_CONTENT_STATUSES.filter((s) => s !== content.status && !SERVER_ONLY_CONTENT_STATUSES.includes(s) && !gated(s));
   }
   const next = new Set<SocialContentStatus>();
   if (content.creator_id === actor.id || content.created_by === actor.id) {
@@ -334,7 +371,7 @@ export function allowedContentTransitions(actor: DmActor, content: SocialContent
   if (canReviewContent(actor, content)) {
     for (const s of REVIEWER_CONTENT_TRANSITIONS[content.status] ?? []) next.add(s);
   }
-  return SOCIAL_CONTENT_STATUSES.filter((s) => next.has(s) && !SERVER_ONLY_CONTENT_STATUSES.includes(s));
+  return SOCIAL_CONTENT_STATUSES.filter((s) => next.has(s) && !SERVER_ONLY_CONTENT_STATUSES.includes(s) && !gated(s));
 }
 
 // ---------------------------------------------------------------------------
@@ -1046,6 +1083,8 @@ export function executeDmCommand(
         review_note: null,
         published_at: null,
         published_url: null,
+        ai_status: null,
+        ai_generation_id: null,
         created_by: actor.id,
         created_at: ctx.now,
         updated_at: ctx.now,
@@ -1061,6 +1100,7 @@ export function executeDmCommand(
     case 'content.update': {
       const content = getContent(command.id);
       const lead = isDmLead(actor);
+      if (isAiGenerating(content)) invalid(aiBlockReason(content));
       if (!canEditContentBody(actor, content)) {
         forbid(
           CONTENT_EDITABLE_STATUSES.includes(content.status)
@@ -1111,6 +1151,19 @@ export function executeDmCommand(
         log('content', content.id, next.project_id, 'content.reviewer_changed',
           `set ${nameOf(members, next.reviewer_id)} as reviewer of "${next.title}"`, { from: content.reviewer_id, to: next.reviewer_id });
       }
+      if (
+        content.ai_status === 'ai_approved' &&
+        (next.caption !== content.caption ||
+          next.hashtags.join(' ') !== content.hashtags.join(' ') ||
+          next.asset_url !== content.asset_url ||
+          next.brands.join('|') !== (content.brands ?? [content.brand]).join('|') ||
+          next.platforms.join('|') !== (content.platforms ?? [content.platform]).join('|'))
+      ) {
+        // Same rule as the 032 guard trigger: the AI approval no longer covers this text.
+        next.ai_status = 'stale';
+        log('content', content.id, next.project_id, 'content.ai_stale',
+          `edited the AI-approved draft "${next.title}" — it must be generated again before review`);
+      }
       next.updated_at = ctx.now;
       cb.put('contents', next);
       log('content', content.id, next.project_id, 'content.updated', `updated "${next.title}"`);
@@ -1126,6 +1179,9 @@ export function executeDmCommand(
       }
       if (isContentInFlight(content)) {
         invalid('This post is being published right now. Wait for the result before changing it.');
+      }
+      if (isAiGenerating(content) || (isAiBlocked(content) && AI_GATED_STATUSES.includes(to))) {
+        invalid(aiBlockReason(content));
       }
       if (!allowedContentTransitions(actor, content).includes(to)) {
         forbid(
@@ -1176,6 +1232,7 @@ export function executeDmCommand(
       if (content.status !== 'internal_review') invalid('Only content Pending Approval can be approved, sent back or rejected.');
       const decision = oneOf(command.decision, ['approve', 'request_changes', 'reject'] as const, 'Review decision');
       const approve = decision === 'approve';
+      if (approve && isAiBlocked(content)) invalid(aiBlockReason(content));
       const reject = decision === 'reject';
       const note = cleanText(command.note, 'Review note', 5000, !approve);
       const next: SocialContent = {
@@ -1202,8 +1259,10 @@ export function executeDmCommand(
         forbid('Only the Lead Marketer can delete content (creators may delete their own ideas/plans).');
       }
       if (isContentInFlight(content)) invalid('This post is being published right now. Wait for the result before deleting it.');
+      if (isAiGenerating(content)) invalid('AI generation is in progress for this content. Wait for the result before deleting it.');
       cb.drop('contents', content.id);
       for (const t of state.publish_targets ?? []) if (t.content_id === content.id) cb.drop('publish_targets', t.id);
+      for (const g of state.ai_generations ?? []) if (g.content_id === content.id) cb.drop('ai_generations', g.id);
       for (const c of state.comments) if (c.entity_type === 'content' && c.entity_id === content.id) cb.drop('comments', c.id);
       for (const a of state.activities) if (a.entity_type === 'content' && a.entity_id === content.id) cb.drop('activities', a.id);
       return { changes: cb.changes, record: null };
@@ -1225,7 +1284,7 @@ function SOCIAL_PLATFORM_NAME(platform: SocialPlatform): string {
 // ---------------------------------------------------------------------------
 
 export function createEmptyDmState(): DmState {
-  return { projects: [], tasks: [], comments: [], activities: [], contents: [], publish_targets: [] };
+  return { projects: [], tasks: [], comments: [], activities: [], contents: [], publish_targets: [], ai_generations: [] };
 }
 
 /** Fills multi-brand / multi-platform fields for rows saved before they existed. */
@@ -1243,6 +1302,7 @@ export function normalizeDmState(raw: Partial<DmState> | null | undefined): DmSt
     activities: Array.isArray(raw?.activities) ? raw!.activities : [],
     contents: Array.isArray(raw?.contents) ? raw!.contents.map(normalizeContentRow) : [],
     publish_targets: Array.isArray(raw?.publish_targets) ? raw!.publish_targets : [],
+    ai_generations: Array.isArray(raw?.ai_generations) ? raw!.ai_generations : [],
   };
 }
 

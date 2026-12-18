@@ -241,7 +241,11 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
               </label>
               <input
                 id="prov-company-email"
-                type="email"
+                type="text"
+                inputMode="email"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
                 value={companyEmail}
                 onChange={(e) => setCompanyEmail(e.target.value)}
@@ -301,7 +305,11 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
               </label>
               <input
                 id="prov-personal-email"
-                type="email"
+                type="text"
+                inputMode="email"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
                 value={personalEmail}
                 onChange={(e) => setPersonalEmail(e.target.value)}
