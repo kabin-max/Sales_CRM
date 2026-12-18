@@ -34,6 +34,8 @@ import {
   type BlogPendingRevision,
   ALLOWED_CMS_TABLES,
   OVERLAY_ONLY_COLUMNS,
+  INQUIRY_TRANSFER_COLUMNS,
+  validateTeamLeadInquiryAssignment,
   normalizeDeptLocal,
   resolveOrgRoleLocal,
   isDesignatedAdminLocal,
@@ -855,6 +857,18 @@ function digoCmsBridgePlugin(config: {
               });
               return;
             }
+
+            if (table === 'inquiries' && body.payload && typeof body.payload === 'object') {
+              const assignmentError = validateTeamLeadInquiryAssignment(
+                body.payload as Record<string, unknown>,
+                actor,
+                readDevDb().profiles ?? [],
+              );
+              if (assignmentError) {
+                sendJson(res, 403, { error: assignmentError });
+                return;
+              }
+            }
           }
 
           // Employee: check department + ownership
@@ -1141,6 +1155,9 @@ function digoCmsBridgePlugin(config: {
             if (approvesRevision) {
               nextOverlay.pending_revision = null;
               nextOverlay.revision_approved_at = new Date().toISOString();
+            }
+            for (const col of INQUIRY_TRANSFER_COLUMNS) {
+              if (col in payload) nextOverlay[col] = (payload[col] as string | null) ?? null;
             }
             db.cmsAssignments[table][recordId] = nextOverlay;
             writeDevDb(db);

@@ -2,14 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  Check,
   CloudArrowUp,
-  Copy,
   DownloadSimple,
   Eye,
   FilePdf,
-  FileText,
-  MagnifyingGlass,
   PaperPlaneTilt,
   Receipt,
   Sparkle,
@@ -49,11 +45,8 @@ const AwsInvoiceCleanerPage: React.FC = () => {
   const [result, setResult] = useState<AwsCleanerResult | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<string>('consolidated');
 
-  // Table & Preview states
-  const [serviceSearch, setServiceSearch] = useState('');
-  const [hideZeroServices, setHideZeroServices] = useState(true);
+  // Preview state
   const [isFullscreenPreview, setIsFullscreenPreview] = useState(false);
-  const [copiedJson, setCopiedJson] = useState(false);
 
   // Sync to Partner Billing modal
   const [showSyncModal, setShowSyncModal] = useState(false);
@@ -120,13 +113,22 @@ const AwsInvoiceCleanerPage: React.FC = () => {
     [handoffTasks]
   );
 
-  const processBuffer = async (buffer: ArrayBuffer, accountFilter: string, label: string) => {
+  // Only the latest run may update the page: a slow earlier switch must not overwrite a newer one.
+  const runSeq = useRef(0);
+
+  /** Returns true when this run produced the result now on screen. */
+  const processBuffer = async (buffer: ArrayBuffer, accountFilter: string, label: string): Promise<boolean> => {
+    const seq = ++runSeq.current;
     setIsProcessing(true);
     setErrorMsg('');
     try {
       // Pass a detached copy so pdfjs / pdf-lib never exhaust a transferred ArrayBuffer across switches
       const bufferCopy = buffer.slice(0);
       const res = await cleanAwsInvoiceClientSide(bufferCopy, accountFilter);
+      if (seq !== runSeq.current) {
+        if (res?.pdfUrl) URL.revokeObjectURL(res.pdfUrl);
+        return false;
+      }
       if (!res?.success) {
         throw new Error(res?.error || 'Unable to parse AWS PDF invoice.');
       }
@@ -137,12 +139,15 @@ const AwsInvoiceCleanerPage: React.FC = () => {
         return res;
       });
       setFileName(label);
+      return true;
     } catch (err) {
+      if (seq !== runSeq.current) return false;
       const message = err instanceof Error ? err.message : 'Failed to process AWS invoice PDF.';
       setErrorMsg(message);
       showToast(message, 'error');
+      return false;
     } finally {
-      setIsProcessing(false);
+      if (seq === runSeq.current) setIsProcessing(false);
     }
   };
 
@@ -155,8 +160,9 @@ const AwsInvoiceCleanerPage: React.FC = () => {
       const arrayBuffer = await file.arrayBuffer();
       setRawPdfBuffer(arrayBuffer);
       setSelectedAccountId('consolidated');
-      await processBuffer(arrayBuffer, 'consolidated', file.name);
-      showToast(`Cleaned "${file.name}"`, 'success');
+      if (await processBuffer(arrayBuffer, 'consolidated', file.name)) {
+        showToast(`Cleaned "${file.name}"`, 'success');
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to read PDF file', 'error');
     }
@@ -164,11 +170,18 @@ const AwsInvoiceCleanerPage: React.FC = () => {
 
   const handleSelectAccount = async (accountId: string) => {
     if (!rawPdfBuffer || accountId === selectedAccountId) return;
+    const previous = selectedAccountId;
+    const seqBefore = runSeq.current;
     setSelectedAccountId(accountId);
-    await processBuffer(rawPdfBuffer, accountId, fileName);
+    const ok = await processBuffer(rawPdfBuffer, accountId, fileName);
+    // On failure, put the pill back on the account whose PDF is still shown.
+    if (!ok && runSeq.current === seqBefore + 1) setSelectedAccountId(previous);
   };
 
   const handleReset = () => {
+    // Drop any run still in progress so it cannot bring the old invoice back.
+    runSeq.current += 1;
+    setIsProcessing(false);
     if (result?.pdfUrl) {
       URL.revokeObjectURL(result.pdfUrl);
     }
@@ -192,44 +205,6 @@ const AwsInvoiceCleanerPage: React.FC = () => {
     document.body.appendChild(link);
     link.click();
     link.remove();
-  };
-
-  const auditJson = useMemo(() => {
-    if (!result) return '';
-    return JSON.stringify(
-      {
-        metadata: result.data.metadata,
-        summary: result.data.summary,
-        services: result.data.services,
-      },
-      null,
-      2
-    );
-  }, [result]);
-
-  const handleCopyJson = async () => {
-    if (!auditJson) return;
-    try {
-      await navigator.clipboard.writeText(auditJson);
-      setCopiedJson(true);
-      showToast('Audit JSON copied to clipboard', 'success');
-      setTimeout(() => setCopiedJson(false), 1800);
-    } catch {
-      showToast('Clipboard permission denied', 'error');
-    }
-  };
-
-  const handleDownloadJson = () => {
-    if (!auditJson || !result) return;
-    const blob = new Blob([auditJson], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `AWS_Audit_${result.data.metadata.invoiceNum || 'data'}.json`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
   };
 
   const openSyncModal = async () => {
@@ -281,16 +256,6 @@ const AwsInvoiceCleanerPage: React.FC = () => {
       setIsSyncingPartner(false);
     }
   };
-
-  const filteredServices = useMemo(() => {
-    if (!result) return [];
-    const q = serviceSearch.trim().toLowerCase();
-    return result.data.services.filter((svc) => {
-      if (hideZeroServices && svc.charges === 0 && svc.tax === 0) return false;
-      if (q && !svc.name.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [result, serviceSearch, hideZeroServices]);
 
   const usd = (val: number) =>
     `USD ${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -422,6 +387,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={handleDownloadPdf}
+                      disabled={isProcessing}
                       className="crm-btn-primary h-8"
                     >
                       <DownloadSimple aria-hidden="true" weight="bold" size={14} />
@@ -438,6 +404,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void openSyncModal()}
+                      disabled={isProcessing}
                       className="crm-btn-secondary h-8 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
                     >
                       <PaperPlaneTilt aria-hidden="true" weight="bold" size={14} />
@@ -488,185 +455,44 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                 invoice={result}
                 cleanForAccount={cleanForAccount}
                 partners={partners}
+                selectedAccountId={result.scope.accountId}
               />
 
-              {/* 5 Summary KPI Cards */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                <div className="crm-kpi-card">
-                  <span className="crm-kpi-label">Service Subtotal</span>
-                  <div className="mt-1.5 text-lg font-bold tabular-nums text-slate-900">
-                    {usd(result.data.summary.subtotal)}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-slate-500">Gross AWS usage</p>
+              {/* Embedded PDF Preview */}
+              <div className="crm-card overflow-hidden">
+                <div className="crm-section-header">
+                  <h2 className="crm-section-title flex items-center gap-1.5">
+                    <FilePdf aria-hidden="true" weight="duotone" size={16} className="text-rose-600" />
+                    <span>
+                      {result.scope.accountId === 'consolidated'
+                        ? 'Cleaned PDF: Consolidated (all accounts)'
+                        : `Cleaned PDF: ${result.scope.accountName}`}
+                    </span>
+                    <span className="text-xs font-normal text-slate-500">
+                      · {result.scope.pageCount} {result.scope.pageCount === 1 ? 'page' : 'pages'}
+                    </span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setIsFullscreenPreview(true)}
+                    className="crm-btn-secondary h-7 px-2.5 text-xs"
+                  >
+                    Expand
+                  </button>
                 </div>
-
-                <div className="crm-kpi-card">
-                  <span className="crm-kpi-label">Credits Removed</span>
-                  <div className="mt-1.5 text-lg font-bold tabular-nums text-rose-600">
-                    -{usd(result.data.summary.creditsRemoved)}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-slate-500">Excluded from bill</p>
-                </div>
-
-                <div className="crm-kpi-card">
-                  <span className="crm-kpi-label">Discounts Removed</span>
-                  <div className="mt-1.5 text-lg font-bold tabular-nums text-amber-600">
-                    -{usd(result.data.summary.discountsRemoved)}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-slate-500">Reseller margin kept</p>
-                </div>
-
-                <div className="crm-kpi-card">
-                  <span className="crm-kpi-label">Tax Preserved</span>
-                  <div className="mt-1.5 text-lg font-bold tabular-nums text-slate-800">
-                    {usd(result.data.summary.tax)}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-slate-500">VAT / GST intact</p>
-                </div>
-
-                <div className="crm-kpi-card border-emerald-200 bg-emerald-50/40">
-                  <span className="crm-kpi-label text-emerald-700">New Total Due</span>
-                  <div className="mt-1.5 text-lg font-bold tabular-nums text-emerald-700">
-                    {usd(result.data.summary.grandTotal)}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-emerald-700/80">Recalculated invoice total</p>
-                </div>
-              </div>
-
-              {/* PDF Preview + Searchable Line Items */}
-              <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-                {/* Left: Embedded PDF Preview */}
-                <div className="crm-card overflow-hidden xl:col-span-6">
-                  <div className="crm-section-header">
-                    <h2 className="crm-section-title flex items-center gap-1.5">
-                      <FilePdf aria-hidden="true" weight="duotone" size={16} className="text-rose-600" />
-                      <span>Cleaned Vector PDF Preview</span>
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setIsFullscreenPreview(true)}
-                      className="crm-btn-secondary h-7 px-2.5 text-xs"
-                    >
-                      Expand
-                    </button>
-                  </div>
-                  <div className="h-[520px] w-full bg-slate-100">
-                    <iframe
-                      title="Cleaned AWS Invoice Preview"
-                      src={result.pdfUrl}
-                      className="h-full w-full border-0"
-                    />
-                  </div>
-                </div>
-
-                {/* Right: Line Items & Audit JSON */}
-                <div className="space-y-4 xl:col-span-6">
-                  <div className="crm-card overflow-hidden">
-                    <div className="crm-section-header flex-wrap gap-2">
-                      <h2 className="crm-section-title">
-                        Service Line Items ({filteredServices.length})
-                      </h2>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative">
-                          <MagnifyingGlass
-                            aria-hidden="true"
-                            size={13}
-                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                          />
-                          <input
-                            type="text"
-                            value={serviceSearch}
-                            onChange={(e) => setServiceSearch(e.target.value)}
-                            placeholder="Filter service..."
-                            className="crm-input h-8 w-44 pl-7 text-xs"
-                          />
-                        </div>
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
-                          <input
-                            type="checkbox"
-                            checked={hideZeroServices}
-                            onChange={(e) => setHideZeroServices(e.target.checked)}
-                            className="rounded border-slate-300"
-                          />
-                          <span>Hide $0.00</span>
-                        </label>
-                      </div>
+                <div className="relative h-[520px] w-full bg-slate-100" aria-busy={isProcessing}>
+                  <iframe
+                    title="Cleaned AWS Invoice Preview"
+                    src={result.pdfUrl}
+                    className={`h-full w-full border-0 transition-opacity ${isProcessing ? 'opacity-40' : ''}`}
+                  />
+                  {isProcessing && (
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      <span role="status" className="rounded-lg bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow">
+                        Building {result.data.accounts.find((a) => a.id === selectedAccountId)?.name ?? 'account'} PDF…
+                      </span>
                     </div>
-
-                    <div className="max-h-[340px] overflow-auto">
-                      {filteredServices.length === 0 ? (
-                        <div className="crm-empty py-8">
-                          <p className="text-xs text-slate-500">
-                            No matching AWS service line items found.
-                          </p>
-                        </div>
-                      ) : (
-                        <table className="crm-table">
-                          <thead>
-                            <tr>
-                              <th>AWS Service</th>
-                              <th className="text-right">Charges</th>
-                              <th className="text-right">Tax</th>
-                              <th className="text-right">Total</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {filteredServices.map((svc) => (
-                              <tr key={svc.name}>
-                                <td className="font-medium text-slate-900">{svc.name}</td>
-                                <td className="text-right font-mono text-xs tabular-nums text-slate-700">
-                                  {svc.charges.toFixed(2)}
-                                </td>
-                                <td className="text-right font-mono text-xs tabular-nums text-slate-500">
-                                  {svc.tax.toFixed(2)}
-                                </td>
-                                <td className="text-right font-mono text-xs font-semibold tabular-nums text-slate-900">
-                                  {svc.total.toFixed(2)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Audit JSON Export Card */}
-                  <div className="crm-card p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <FileText aria-hidden="true" weight="duotone" size={16} className="text-slate-600" />
-                        <div>
-                          <div className="text-xs font-bold text-slate-900">Audit JSON Breakdown</div>
-                          <div className="text-[11px] text-slate-500">
-                            Metadata, removed credits/discounts, and service totals
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyJson()}
-                          className="crm-btn-secondary h-8"
-                        >
-                          {copiedJson ? (
-                            <Check aria-hidden="true" weight="bold" size={13} className="text-emerald-600" />
-                          ) : (
-                            <Copy aria-hidden="true" weight="bold" size={13} />
-                          )}
-                          <span>{copiedJson ? 'Copied' : 'Copy JSON'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleDownloadJson}
-                          className="crm-btn-secondary h-8"
-                        >
-                          <DownloadSimple aria-hidden="true" weight="bold" size={13} />
-                          <span>Export JSON</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                  )}
                 </div>
               </div>
             </>
@@ -734,7 +560,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
           >
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
               <div className="text-sm font-bold text-slate-900">
-                Cleaned AWS Invoice #{result.data.metadata.invoiceNum}
+                Cleaned AWS Invoice #{result.data.metadata.invoiceNum} · {result.scope.accountName}
               </div>
               <div className="flex items-center gap-2">
                 <button type="button" onClick={handleDownloadPdf} className="crm-btn-primary h-8">
@@ -803,6 +629,9 @@ const AwsInvoiceCleanerPage: React.FC = () => {
               </div>
 
               <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                <div>
+                  <strong>AWS account:</strong> {result.scope.accountName}
+                </div>
                 <div>
                   <strong>Invoice #:</strong> {result.data.metadata.invoiceNum}
                 </div>

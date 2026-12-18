@@ -5,27 +5,7 @@ import { RoleGuard } from './components/auth/RoleGuard';
 import { AdminGuard } from './components/auth/AdminGuard';
 import { EmployeePortalGuard } from './components/auth/EmployeePortalGuard';
 import { AppLayout } from './components/layout/AppLayout';
-import { AdminDepartmentDashboardPage } from './pages/AdminDepartmentDashboardPage';
-import { AdminModulePage } from './pages/admin/AdminModulePage';
 import { isAdminDepartmentSlug } from './lib/adminDepartments';
-import { DashboardPage } from './pages/DashboardPage';
-import { LeadsPipelinePage } from './pages/LeadsPipelinePage';
-import { HandoffTasksPage } from './pages/HandoffTasksPage';
-import { ClientsPage } from './pages/ClientsPage';
-import { TasksPage } from './pages/TasksPage';
-import { DailyProgressPage } from './pages/DailyProgressPage';
-import { TeamPage } from './pages/admin/TeamPage';
-import { AuditSecurityPage } from './pages/admin/AuditSecurityPage';
-import { DepartmentWorkspacePage } from './pages/DepartmentWorkspacePage';
-import { MyProfilePage } from './pages/MyProfilePage';
-import { PartnerOnboardingPage } from './pages/sales/PartnerOnboardingPage';
-import { PartnerAnnouncementsPage } from './pages/PartnerAnnouncementsPage';
-import { TeamLeadWorkspacePage } from './pages/TeamLeadWorkspacePage';
-import { BlogsPage } from './pages/marketing/BlogsPage';
-import { BlogEditorPage } from './pages/marketing/BlogEditorPage';
-import { CareersPage } from './pages/marketing/CareersPage';
-import { CareerEditorPage } from './pages/marketing/CareerEditorPage';
-import { PartnersPage } from './pages/marketing/PartnersPage';
 import { MarketingOverviewPage } from './pages/marketing/MarketingOverviewPage';
 import { ProjectsPage } from './pages/marketing/ProjectsPage';
 import { ProjectDetailPage } from './pages/marketing/ProjectDetailPage';
@@ -52,17 +32,41 @@ import { CareersApplyPage, CareersListPage } from './pages/public/CareersApplyPa
 import { OfferResponsePage } from './pages/public/OfferResponsePage';
 import { OnboardingPortalPage } from './pages/public/OnboardingPortalPage';
 import { OnboardingDetailPage, OnboardingListPage } from './pages/hr/recruitment/OnboardingPages';
-import { BillingPage } from './pages/finance/BillingPage';
-import AwsInvoiceCleanerPage from './pages/finance/AwsInvoiceCleanerPage';
-import { PartnerFieldsPage } from './pages/finance/PartnerFieldsPage';
-import SupportTicketsPage from './pages/support/SupportTicketsPage';
-import SupportTicketDetailPage from './pages/support/SupportTicketDetailPage';
-import InquiriesPage from './pages/support/InquiriesPage';
-import ConsultationsPage from './pages/support/ConsultationsPage';
-import ProductQueriesPage from './pages/support/ProductQueriesPage';
 import { useAuth } from './context/AuthContext';
 import { LoginPage } from './pages/LoginPage';
 import { PERMISSIONS, departmentHomePath } from './lib/rbac';
+import { lazyPage } from './lib/lazyPage';
+
+// Pages are code-split: each route loads its own chunk on first visit.
+const AdminDepartmentDashboardPage = lazyPage(() => import('./pages/AdminDepartmentDashboardPage'), 'AdminDepartmentDashboardPage');
+const AdminModulePage = lazyPage(() => import('./pages/admin/AdminModulePage'), 'AdminModulePage');
+const AdminTeamLeadViewPage = lazyPage(() => import('./pages/admin/AdminTeamLeadViewPage'), 'AdminTeamLeadViewPage');
+const DashboardPage = lazyPage(() => import('./pages/DashboardPage'), 'DashboardPage');
+const LeadsPipelinePage = lazyPage(() => import('./pages/LeadsPipelinePage'), 'LeadsPipelinePage');
+const HandoffTasksPage = lazyPage(() => import('./pages/HandoffTasksPage'), 'HandoffTasksPage');
+const ClientsPage = lazyPage(() => import('./pages/ClientsPage'), 'ClientsPage');
+const TasksPage = lazyPage(() => import('./pages/TasksPage'), 'TasksPage');
+const DailyProgressPage = lazyPage(() => import('./pages/DailyProgressPage'), 'DailyProgressPage');
+const TeamPage = lazyPage(() => import('./pages/admin/TeamPage'), 'TeamPage');
+const AuditSecurityPage = lazyPage(() => import('./pages/admin/AuditSecurityPage'), 'AuditSecurityPage');
+const DepartmentWorkspacePage = lazyPage(() => import('./pages/DepartmentWorkspacePage'), 'DepartmentWorkspacePage');
+const MyProfilePage = lazyPage(() => import('./pages/MyProfilePage'), 'MyProfilePage');
+const PartnerOnboardingPage = lazyPage(() => import('./pages/sales/PartnerOnboardingPage'), 'PartnerOnboardingPage');
+const PartnerAnnouncementsPage = lazyPage(() => import('./pages/PartnerAnnouncementsPage'), 'PartnerAnnouncementsPage');
+const TeamLeadWorkspacePage = lazyPage(() => import('./pages/TeamLeadWorkspacePage'), 'TeamLeadWorkspacePage');
+const BlogsPage = lazyPage(() => import('./pages/marketing/BlogsPage'), 'BlogsPage');
+const BlogEditorPage = lazyPage(() => import('./pages/marketing/BlogEditorPage'), 'BlogEditorPage');
+const CareersPage = lazyPage(() => import('./pages/marketing/CareersPage'), 'CareersPage');
+const CareerEditorPage = lazyPage(() => import('./pages/marketing/CareerEditorPage'), 'CareerEditorPage');
+const PartnersPage = lazyPage(() => import('./pages/marketing/PartnersPage'), 'PartnersPage');
+const BillingPage = lazyPage(() => import('./pages/finance/BillingPage'), 'BillingPage');
+const AwsInvoiceCleanerPage = lazyPage(() => import('./pages/finance/AwsInvoiceCleanerPage'));
+const PartnerFieldsPage = lazyPage(() => import('./pages/finance/PartnerFieldsPage'), 'PartnerFieldsPage');
+const SupportTicketsPage = lazyPage(() => import('./pages/support/SupportTicketsPage'));
+const SupportTicketDetailPage = lazyPage(() => import('./pages/support/SupportTicketDetailPage'));
+const InquiriesPage = lazyPage(() => import('./pages/support/InquiriesPage'));
+const ConsultationsPage = lazyPage(() => import('./pages/support/ConsultationsPage'));
+const ProductQueriesPage = lazyPage(() => import('./pages/support/ProductQueriesPage'));
 
 const DepartmentHomeRedirect: React.FC = () => {
   const { profile } = useAuth();
@@ -143,6 +147,14 @@ export const App: React.FC = () => {
           }
         />
         <Route
+          path="/admin/team-lead-view/:department"
+          element={
+            <AdminGuard>
+              <AdminTeamLeadViewPage />
+            </AdminGuard>
+          }
+        />
+        <Route
           path="/admin/:department/dashboard"
           element={
             <AdminGuard>
@@ -187,14 +199,6 @@ export const App: React.FC = () => {
             <RoleGuard requiredOrgRole={['admin', 'team_lead']}>
               <TeamPage />
             </RoleGuard>
-          }
-        />
-        <Route
-          path="/admin/permissions"
-          element={
-            <AdminGuard>
-              <DepartmentWorkspacePage view="admin-permissions" />
-            </AdminGuard>
           }
         />
         <Route

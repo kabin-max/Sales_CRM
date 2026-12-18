@@ -105,14 +105,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
     showInAdminSidebar: true,
   },
   {
-    id: 'admin-permissions',
-    label: 'Roles & Permissions',
-    path: '/admin/permissions',
-    section: 'admin',
-    anyOf: [PERMISSIONS.PERMISSION_MANAGE],
-    showInAdminSidebar: true,
-  },
-  {
     id: 'admin-audit',
     label: 'Audit & Security',
     path: '/admin/audit-security',

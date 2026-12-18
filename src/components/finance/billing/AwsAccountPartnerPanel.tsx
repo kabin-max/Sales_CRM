@@ -28,6 +28,8 @@ interface Props {
   /** Cleans the uploaded PDF for one account (the account's `id` from the invoice). */
   cleanForAccount: (accountId: string) => Promise<AwsCleanerResult>;
   partners: CmsPartnerProfile[];
+  /** The account picked in "Switch Linked Account Recalculation". 'consolidated' (default) lists every account. */
+  selectedAccountId?: string;
 }
 
 const usd = (v: number) => `USD ${v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -39,7 +41,13 @@ export function billForAccount(bills: BillRow[], invoiceNumber: string, awsAccou
   );
 }
 
-export const AwsAccountPartnerPanel: React.FC<Props> = ({ client, invoice, cleanForAccount, partners }) => {
+export const AwsAccountPartnerPanel: React.FC<Props> = ({
+  client,
+  invoice,
+  cleanForAccount,
+  partners,
+  selectedAccountId = 'consolidated',
+}) => {
   const { showToast } = useToast();
   const [links, setLinks] = useState<AwsAccountLink[]>([]);
   const [bills, setBills] = useState<BillRow[]>([]);
@@ -160,13 +168,19 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({ client, invoice, clean
     }
   };
 
-  const accounts = invoice.data.accounts;
+  // A picked linked account shows only its own billing row; the consolidated view lists every account.
+  const showOnlySelected = selectedAccountId !== 'consolidated';
+  const accounts = showOnlySelected
+    ? invoice.data.accounts.filter((a) => a.id === selectedAccountId)
+    : invoice.data.accounts;
 
   return (
     <section className="crm-card p-4" aria-labelledby="aws-accounts-partners-title">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="aws-accounts-partners-title" className="crm-section-title">
-          Accounts in this invoice
+          {showOnlySelected && accounts[0]
+            ? `Billing for ${accounts[0].name.replace(/\s*\(\d{12}\)$/, '')}`
+            : 'Accounts in this invoice'}
         </h2>
         <p className="text-[11px] text-slate-500">
           Each AWS account is matched to the partner it is linked to. Send gives that partner only their own cleaned bill.

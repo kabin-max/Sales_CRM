@@ -16,6 +16,7 @@ import {
   canViewDepartmentRecords,
   hasPermission,
   resolveDepartmentCode,
+  resolveOrgRole,
   resolvePermissions,
 } from '../lib/rbac';
 import { Client, Profile, LEAD_SOURCE_LABELS, UserRole } from '../types/crm';
@@ -45,7 +46,7 @@ export const ClientsPage: React.FC = () => {
   const [showActionsMenu, setShowActionsMenu] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
 
-  const isAdmin = profile?.role === UserRole.ADMIN;
+  const isAdmin = resolveOrgRole(profile) === 'admin';
   const canManageDepartment = canViewDepartmentRecords(profile, 'sales');
   // Finance can view clients for invoicing but only Sales (or Admin) creates them.
   const canCreateClient = isAdmin || resolveDepartmentCode(profile) === 'sales';

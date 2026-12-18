@@ -21,6 +21,14 @@ import { DailyReportHistory } from '../components/daily-progress/DailyReportHist
 
 const HISTORY_PAGE_SIZE = 5;
 
+/** Kathmandu calendar day of an activity, matching how the server counts it. */
+function activityDayKey(iso?: string | null): string {
+  if (!iso) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  const parsed = new Date(iso);
+  return Number.isNaN(parsed.getTime()) ? iso.slice(0, 10) : getKathmanduDateString(parsed);
+}
+
 export const DailyProgressPage: React.FC = () => {
   const { user, profile } = useAuth();
   const { showToast } = useToast();
@@ -232,7 +240,7 @@ export const DailyProgressPage: React.FC = () => {
   const userTodayMetrics = useMemo(() => {
     const userActs = activities.filter((a) => {
       const isMyAct = a.performedBy === user?.id;
-      const actDate = a.activityDate ? a.activityDate.split('T')[0] : '';
+      const actDate = activityDayKey(a.activityDate);
       return isMyAct && actDate === selectedDate;
     });
 
@@ -287,7 +295,7 @@ export const DailyProgressPage: React.FC = () => {
     return scopedProfiles.map((p) => {
       const repActs = activities.filter((a) => {
         const isRep = a.performedBy === p.id;
-        const actDate = a.activityDate ? a.activityDate.split('T')[0] : '';
+        const actDate = activityDayKey(a.activityDate);
         return isRep && actDate === selectedDate;
       });
 

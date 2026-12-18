@@ -33,7 +33,9 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
   const [leadSource, setLeadSource] = useState('Google / Website');
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
-  const [assignedOwnerId, setAssignedOwnerId] = useState(user?.id || '');
+  // Admins outside Sales can't own sales records, so they must pick a rep.
+  const defaultOwnerId = profile && isAssignableSalesOwner(profile) ? user?.id || '' : '';
+  const [assignedOwnerId, setAssignedOwnerId] = useState(defaultOwnerId);
 
   // Admin and Sales Team Leads may assign the owner; the data layer enforces scope.
   const canAssignOwner = canAssignSalesRecordOwner(profile);
@@ -47,13 +49,13 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
       setAddress('');
       setNotes('');
       setDuplicateWarning(null);
-      setAssignedOwnerId(user?.id || '');
+      setAssignedOwnerId(defaultOwnerId);
 
       if (canAssignOwner) {
         crmStore.getProfiles().then(setProfiles).catch(logLoadError('profiles'));
       }
     }
-  }, [isOpen, user?.id, canAssignOwner]);
+  }, [isOpen, user?.id, canAssignOwner, defaultOwnerId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -273,6 +275,9 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
                   onChange={(e) => setAssignedOwnerId(e.target.value)}
                   className="crm-select w-full"
                 >
+                  <option value="" disabled>
+                    Select a sales person…
+                  </option>
                   {profiles.filter(isAssignableSalesOwner).map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.fullName} ({p.role})

@@ -12,6 +12,12 @@
 import { PDFDocument, PDFName, PDFDict, PDFArray } from 'pdf-lib';
 import * as pako from 'pako';
 import * as pdfjsLib from 'pdfjs-dist/build/pdf.mjs';
+import {
+  buildAccountPageMap,
+  findForeignAccountLeaks,
+  removeForeignRows,
+  selectPagesForAccount,
+} from './awsInvoiceAccountScope';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 // Configure pdfjs worker using locally bundled Vite worker asset (Zero external CDN dependency)
@@ -21,6 +27,12 @@ if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
 
 // 1. Text Extractor via pdfjs-dist (groups by Y baseline to reconstruct horizontal lines)
 export async function extractTextFromPdfInBrowser(pdfBuffer) {
+  const pages = await extractPageLinesFromPdf(pdfBuffer);
+  return pages.flat().join('\n');
+}
+
+/** Text lines per page (top to bottom), grouped by Y baseline. */
+export async function extractPageLinesFromPdf(pdfBuffer) {
   const clonedData = new Uint8Array(pdfBuffer.slice(0));
   const loadingTask = pdfjsLib.getDocument({
     data: clonedData,
@@ -29,9 +41,10 @@ export async function extractTextFromPdfInBrowser(pdfBuffer) {
     useSystemFonts: true
   });
   const pdfDoc = await loadingTask.promise;
-  const allLines = [];
+  const pages = [];
 
   for (let p = 1; p <= pdfDoc.numPages; p++) {
+    const pageLines = [];
     const page = await pdfDoc.getPage(p);
     const textContent = await page.getTextContent();
     const linesMap = new Map();
@@ -44,11 +57,14 @@ export async function extractTextFromPdfInBrowser(pdfBuffer) {
     const sortedYs = Array.from(linesMap.keys()).sort((a, b) => b - a);
     for (const y of sortedYs) {
       const items = linesMap.get(y).sort((a, b) => a.transform[4] - b.transform[4]);
-      allLines.push(items.map(i => i.str).join(' ').trim());
+      pageLines.push(items.map(i => i.str).join(' ').trim());
     }
+    pages.push(pageLines);
   }
 
-  return allLines.join('\n');
+  // pdf.js 6 exposes destroy() on the loading task, not on the document.
+  await loadingTask.destroy();
+  return pages;
 }
 
 // 2. Parse AWS bill text, exclude credits & discounts, and recalculate totals
@@ -112,7 +128,8 @@ export function parseAwsBillFromText(rawText, targetFilter = null) {
       const accName = headerMatch ? headerMatch[1].trim() : 'Linked Account';
       const accId = headerMatch ? headerMatch[2].trim() : '';
 
-      if (accId.includes(filter) || filter.includes(accId) || accName.toLowerCase().includes(filter)) {
+      // Exact match only: a partial name match could pick another company's section.
+      if (accId === filter || accName.toLowerCase() === filter) {
         const detailSplit = sec.split(/Detail for Linked Account/i);
         detailText = detailSplit[1] || sec;
         customerName = accName;
@@ -684,6 +701,39 @@ function processStreamUniversal(stream, charToHex, hexToChar, grandTotalStr, acc
 }
 
 // 4. Main Top-Level Browser Function
+function readPageStream(pdfDoc, page) {
+  const contentsRef = page.node.get(PDFName.of('Contents'));
+  if (!contentsRef) return null;
+
+  const contents = pdfDoc.context.lookup(contentsRef);
+  if (contents instanceof PDFArray) {
+    const parts = [];
+    for (let j = 0; j < contents.size(); j++) {
+      const item = pdfDoc.context.lookup(contents.get(j));
+      if (item && item.getContents) {
+        let bytes = item.getContents();
+        try {
+          bytes = pako.inflate(bytes);
+        } catch (e) {}
+        parts.push(new TextDecoder('latin1').decode(bytes));
+      }
+    }
+    return parts.length > 0 ? parts.join('\n') : null;
+  }
+  if (contents && contents.getContents) {
+    let streamBytes = contents.getContents();
+    try {
+      streamBytes = pako.inflate(streamBytes);
+    } catch (e) {}
+    return new TextDecoder('latin1').decode(streamBytes);
+  }
+  return null;
+}
+
+function toArrayBuffer(bytes) {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
 export async function cleanAwsInvoiceClientSide(fileOrArrayBuffer, targetAccountId = 'consolidated') {
   let arrayBuffer;
   if (fileOrArrayBuffer instanceof ArrayBuffer) {
@@ -699,9 +749,28 @@ export async function cleanAwsInvoiceClientSide(fileOrArrayBuffer, targetAccount
     throw new Error('Invalid PDF file provided.');
   }
 
-  // Extract raw text from PDF
-  const rawText = await extractTextFromPdfInBrowser(arrayBuffer);
+  // Extract text per page, then parse the joined text exactly as before
+  const pageLines = await extractPageLinesFromPdf(arrayBuffer);
+  const rawText = pageLines.flat().join('\n');
   const data = parseAwsBillFromText(rawText, targetAccountId);
+
+  // A linked company gets only its own pages; "consolidated" keeps the whole invoice.
+  const target = String(targetAccountId || 'consolidated').trim();
+  const targetAccount = data.accounts.find(a => a.id === target);
+  const isLinked = target !== 'consolidated' && target !== data.metadata.masterAccount;
+  if (isLinked && !targetAccount) {
+    throw new Error(`Account ${target} was not found in this invoice.`);
+  }
+
+  let selection = null;
+  let pageMap = null;
+  if (isLinked) {
+    pageMap = buildAccountPageMap(pageLines);
+    selection = selectPagesForAccount(pageMap, target);
+    if (!selection) {
+      throw new Error(`No pages were found for ${targetAccount.name} in this invoice.`);
+    }
+  }
 
   // Load in pdf-lib for vector stream transformation
   const pdfDoc = await PDFDocument.load(arrayBuffer);
@@ -712,47 +781,39 @@ export async function cleanAwsInvoiceClientSide(fileOrArrayBuffer, targetAccount
   const pageEntries = [];
   for (let i = 0; i < numPages; i++) {
     const page = pdfDoc.getPage(i);
-    const contentsRef = page.node.get(PDFName.of('Contents'));
-    if (!contentsRef) {
-      pageEntries.push({ page, stream: null });
-      continue;
-    }
-
-    const contents = pdfDoc.context.lookup(contentsRef);
-    let stream = null;
-    if (contents instanceof PDFArray) {
-      const parts = [];
-      for (let j = 0; j < contents.size(); j++) {
-        const item = pdfDoc.context.lookup(contents.get(j));
-        if (item && item.getContents) {
-          let bytes = item.getContents();
-          try {
-            bytes = pako.inflate(bytes);
-          } catch (e) {}
-          parts.push(new TextDecoder('latin1').decode(bytes));
-        }
-      }
-      if (parts.length > 0) stream = parts.join('\n');
-    } else if (contents && contents.getContents) {
-      let streamBytes = contents.getContents();
-      try {
-        streamBytes = pako.inflate(streamBytes);
-      } catch (e) {}
-      stream = new TextDecoder('latin1').decode(streamBytes);
-    }
-
-    pageEntries.push({ page, stream });
+    pageEntries.push({ page, stream: readPageStream(pdfDoc, page) });
   }
 
+  // Account totals come from the whole original invoice
   const accountCharges = extractAccountChargesFromPages(
     pageEntries.map(p => p.stream),
     maps.charToHex,
     maps.hexToChar
   );
 
-  for (let i = 0; i < pageEntries.length; i++) {
-    const { page, stream } = pageEntries[i];
+  const keep = selection ? selection.keep : pageEntries.map((_, i) => i);
+  const mixed = new Set(selection ? selection.mixed : []);
+  const foreignAccountIds = isLinked
+    ? data.accounts
+        .filter(a => a.id !== 'consolidated' && a.id !== target && a.accountId !== data.metadata.masterAccount)
+        .map(a => a.accountId)
+    : [];
+
+  for (const i of keep) {
+    const { page } = pageEntries[i];
+    let stream = pageEntries[i].stream;
     if (!stream) continue;
+
+    if (mixed.has(i)) {
+      stream = removeForeignRows({
+        stream,
+        hexToChar: maps.hexToChar,
+        startOwner: pageMap[i].startOwner,
+        targetAccountId: target,
+        allowCover: i === 0,
+        foreignAccountIds,
+      }).stream;
+    }
 
     const newStream = processStreamUniversal(
       stream,
@@ -768,13 +829,38 @@ export async function cleanAwsInvoiceClientSide(fileOrArrayBuffer, targetAccount
     page.node.set(PDFName.of('Contents'), newRef);
   }
 
-  const outputPdfBytes = await pdfDoc.save();
+  let outputPdfBytes;
+  if (isLinked) {
+    const out = await PDFDocument.create();
+    const copied = await out.copyPages(pdfDoc, keep);
+    copied.forEach(p => out.addPage(p));
+    outputPdfBytes = await out.save();
+
+    // Fail closed: never hand back a PDF that still shows another company.
+    const outText = (await extractPageLinesFromPdf(toArrayBuffer(outputPdfBytes))).flat().join('\n');
+    const leaks = findForeignAccountLeaks(outText, data.accounts, target);
+    if (leaks.length > 0) {
+      throw new Error(
+        `Could not separate ${targetAccount.name} from the other accounts on this invoice ` +
+        `(still shows ${leaks.map(a => a.accountId).join(', ')}). No PDF was created.`
+      );
+    }
+  } else {
+    outputPdfBytes = await pdfDoc.save();
+  }
+
   const pdfBlob = new Blob([outputPdfBytes], { type: 'application/pdf' });
   const pdfUrl = URL.createObjectURL(pdfBlob);
 
   return {
     success: true,
     data,
+    scope: {
+      accountId: isLinked ? target : 'consolidated',
+      accountName: isLinked ? targetAccount.name : (data.accounts[0]?.name || 'Consolidated Account'),
+      pageCount: keep.length,
+      sourcePages: keep.map(i => i + 1),
+    },
     pdfBlob,
     pdfUrl
   };

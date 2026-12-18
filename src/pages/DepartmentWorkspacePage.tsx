@@ -8,7 +8,6 @@ import { crmStore } from '../lib/crmStore';
 import { cmsService } from '../lib/cmsService';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
-  DEFAULT_DEPARTMENT_PERMISSIONS,
   DEPARTMENTS,
   EMPLOYEE_RESTRICTED_PERMISSIONS,
   PERMISSIONS,
@@ -19,13 +18,14 @@ import {
   isAdminProfile,
   normalizeDepartmentCode,
   orgRoleDisplayName,
-  rbacService,
   resolveDepartmentCode,
   resolveOrgRole,
   resolvePermissions,
 } from '../lib/rbac';
 import { RequestEmailModal } from '../components/hr/RequestEmailModal';
 import { AdminGroupedSummarySection } from '../components/admin/AdminDomainSummarySection';
+import { WeeklyReportsSection } from '../components/admin/WeeklyReportsSection';
+import { TeamLeadDepartmentTabs } from '../components/admin/TeamLeadDepartmentTabs';
 import {
   buildAdminOverviewSectionMap,
   type AdminOverviewSectionKey,
@@ -41,11 +41,9 @@ import {
   CurrencyCode,
   type AuditLog,
   type Client,
-  type Department,
   type EmailProvisioningRequest,
   type HandoffTask,
   type Lead,
-  type Permission,
   type Profile,
 } from '../types/crm';
 import type {
@@ -63,7 +61,6 @@ import type {
 
 export type WorkspaceViewKind =
   | 'admin-overview'
-  | 'admin-permissions'
   | 'marketing-home'
   | 'marketing-blogs'
   | 'marketing-careers'
@@ -126,8 +123,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
   const [handoffs, setHandoffs] = useState<HandoffTask[]>([]);
   const [dailyLogs, setDailyLogs] = useState<Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [departments, setDepartments] = useState<Department[]>([]);
-  const [permissions, setPermissions] = useState<Permission[]>([]);
   const [cmsBlogs, setCmsBlogs] = useState<CmsBlogPost[]>([]);
   const [cmsCareers, setCmsCareers] = useState<CmsCareer[]>([]);
   const [cmsApplications, setCmsApplications] = useState<CmsCareerApplication[]>([]);
@@ -305,14 +300,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           const partners = await cmsService.listPartnerLogos();
           if (isCancelled()) return;
           setCmsPartners(partners);
-        } else if (view === 'admin-permissions') {
-          const [depts, perms] = await Promise.all([
-            rbacService.listDepartments(),
-            rbacService.listPermissions(),
-          ]);
-          if (isCancelled()) return;
-          setDepartments(depts);
-          setPermissions(perms);
         } else if (view.startsWith('hr-')) {
           const [p, apps, eReqs] = await Promise.all([
             crmStore.getProfiles(),
@@ -461,12 +448,18 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
     const sectionMap = buildAdminOverviewSectionMap(scopedSummaryInput, {
       viewerProfile: profile,
     });
-    const adminOverviewSections = adminOverviewVisibility.visibleSections.map(
-      (sectionKey: AdminOverviewSectionKey) => ({
-        ...sectionMap[sectionKey],
-        employeeDirectoryVisible: adminOverviewVisibility.canViewEmployeeDirectory,
-      }),
-    );
+    const toOverviewSection = (sectionKey: AdminOverviewSectionKey) => ({
+      ...sectionMap[sectionKey],
+      employeeDirectoryVisible: adminOverviewVisibility.canViewEmployeeDirectory,
+    });
+    // Admins see "My Workspace" directly under the All-Department overview.
+    const workspaceFirst = adminOverviewVisibility.canViewOrgWide;
+    const workspaceSections = workspaceFirst
+      ? adminOverviewVisibility.visibleSections.filter((k) => k === 'workspace').map(toOverviewSection)
+      : [];
+    const adminOverviewSections = adminOverviewVisibility.visibleSections
+      .filter((k) => !workspaceFirst || k !== 'workspace')
+      .map(toOverviewSection);
 
     const operationalDeptCounts = DEPARTMENTS.filter((d) => d.code !== 'admin').map((d) => ({
       ...d,
@@ -789,6 +782,33 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                     ))}
                   </div>
                 </div>
+
+                {workspaceSections.length > 0 && (
+                  <AdminGroupedSummarySection
+                    title={adminOverviewVisibility.title}
+                    sections={workspaceSections}
+                    hideHeader
+                  />
+                )}
+
+                <div className="crm-card overflow-hidden">
+                  <div className="crm-section-header">
+                    <div>
+                      <h2 className="crm-section-title">Team Lead Dashboards</h2>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Choose a department to see its Team Lead dashboard, view-only: every employee and
+                        their tracked tasks.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="p-4">
+                    <TeamLeadDepartmentTabs
+                      counts={Object.fromEntries(operationalDeptCounts.map((d) => [d.code, d.count]))}
+                    />
+                  </div>
+                </div>
+
+                <WeeklyReportsSection />
               </>
             ) : adminOverviewVisibility.orgRole === 'team_lead' ? (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -891,6 +911,8 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
               </div>
             )}
 
+            {adminOverviewVisibility.orgRole === 'team_lead' && <WeeklyReportsSection />}
+
             {/* Role-Scoped Grouped Summary (Admin = all 7 · Team Lead = own dept + workspace · Employee = personal workspace) */}
             <AdminGroupedSummarySection
               title={adminOverviewVisibility.title}
@@ -945,67 +967,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             )}
           </>
         )}
-      </div>
-    );
-  }
-
-  // -------------------------------------------------------------------------
-  // ADMIN PERMISSIONS MATRIX
-  // -------------------------------------------------------------------------
-  if (view === 'admin-permissions') {
-    return (
-      <div className="crm-page">
-        <div className="crm-card overflow-hidden">
-          <div className="crm-section-header">
-            <h2 className="crm-section-title">
-              Permissions Matrix <span className="ml-1 font-normal text-xs text-slate-400 tabular-nums">({permissions.length})</span>
-            </h2>
-          </div>
-
-          {loading ? (
-            <div className="p-4 space-y-2.5">
-              <div className="h-9 crm-skeleton" />
-              <div className="h-9 crm-skeleton" />
-              <div className="h-9 crm-skeleton" />
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="crm-table">
-                <thead>
-                  <tr>
-                    <th>Permission</th>
-                    {departments.map((d) => (
-                      <th key={d.code} className="text-center">
-                        {d.name}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {permissions.map((perm) => (
-                    <tr key={perm.code}>
-                      <td className="font-mono text-[11px] font-medium text-slate-800">{perm.code}</td>
-                      {departments.map((d) => {
-                        const granted = DEFAULT_DEPARTMENT_PERMISSIONS[d.code]?.includes(
-                          perm.code as never,
-                        );
-                        return (
-                          <td key={d.code} className="text-center">
-                            {granted ? (
-                              <span className="crm-badge crm-badge-emerald">Allowed</span>
-                            ) : (
-                              <span className="text-slate-300">—</span>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
       </div>
     );
   }

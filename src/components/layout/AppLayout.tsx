@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, useState, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
@@ -77,7 +77,15 @@ export const AppLayout: React.FC = () => {
         />
 
         <main id="main-content" className="flex-1 overflow-y-auto overflow-x-clip min-w-0">
-          <Outlet />
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center" role="status" aria-label="Loading page">
+                <div className="h-7 w-7 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" />
+              </div>
+            }
+          >
+            <Outlet />
+          </Suspense>
         </main>
       </div>
 

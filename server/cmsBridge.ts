@@ -60,6 +60,55 @@ export interface CmsAssignmentOverlay {
   approved_at?: string | null;
   /** Blogs only: when the Lead last approved a revision (author notification). */
   revision_approved_at?: string | null;
+  transfer_reason?: string | null;
+  transferred_by?: string | null;
+  transferred_by_name?: string | null;
+  transferred_from_department?: string | null;
+  transferred_at?: string | null;
+}
+
+/** Inquiry hand-off metadata; kept in the overlay when the table lacks the columns. */
+export const INQUIRY_TRANSFER_COLUMNS = [
+  'transfer_reason',
+  'transferred_by',
+  'transferred_by_name',
+  'transferred_from_department',
+  'transferred_at',
+] as const;
+
+/** Departments whose team leads can receive inquiries (mirrors src/lib/inquiryAssignment.ts). */
+export const INQUIRY_DEPARTMENTS = ['support', 'sales'];
+
+/**
+ * Team-lead inquiry reassignment rule. Returns an error message, or null when
+ * allowed: own-department members are fine; another department's inquiry
+ * Team Lead needs a transfer_reason; only Support Team Leads may unassign.
+ */
+export function validateTeamLeadInquiryAssignment(
+  payload: Record<string, unknown>,
+  actor: BridgeActorContext,
+  profiles: Array<Record<string, unknown>>,
+): string | null {
+  if (!('assigned_to' in payload)) return null;
+  const targetId = String(payload.assigned_to ?? '').trim();
+  if (!targetId) {
+    return actor.departmentCode === 'support'
+      ? null
+      : 'FORBIDDEN: Reassign the inquiry instead of unassigning it.';
+  }
+  const target = profiles.find((p) => String(p.id ?? '') === targetId);
+  if (!target || String(target.status ?? 'active') !== 'active') {
+    return 'FORBIDDEN: Inquiries can only be assigned to active users.';
+  }
+  const targetDept = normalizeDeptLocal(target.department_code ?? target.role);
+  if (targetDept === actor.departmentCode) return null;
+  if (resolveOrgRoleLocal(target) !== 'team_lead' || !INQUIRY_DEPARTMENTS.includes(targetDept)) {
+    return 'FORBIDDEN: Outside your department, inquiries can only go to the Support or Sales Team Lead.';
+  }
+  if (!String(payload.transfer_reason ?? '').trim()) {
+    return 'VALIDATION: A reason is required to transfer an inquiry to another department.';
+  }
+  return null;
 }
 
 export type BlogRevisionState = 'draft' | 'awaiting_approval' | 'changes_requested';
@@ -251,6 +300,7 @@ export const OVERLAY_ONLY_COLUMNS = [
   'assigned_email',
   'author_email',
   'author_id',
+  ...INQUIRY_TRANSFER_COLUMNS,
 ];
 
 /** Safe column-list pattern: letters, digits, underscores, commas, spaces, * */

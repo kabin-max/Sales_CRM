@@ -134,7 +134,10 @@ describe('Sales Lead-to-Client workflow (Phases 1-5)', () => {
       /USE_CONVERT_ACTION/,
     );
 
-    const disqualified = await crmStore.updateLead(lead.id, { status: 'disqualified' });
+    const disqualified = await crmStore.updateLead(lead.id, {
+      status: 'disqualified',
+      denied_reason: 'Budget not approved',
+    });
     expect(disqualified.status).toBe('disqualified');
   });
 
