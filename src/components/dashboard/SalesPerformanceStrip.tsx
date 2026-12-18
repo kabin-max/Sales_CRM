@@ -53,11 +53,11 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
           const isMe = user?.id === rep.userId;
           const clientPct =
             rep.clientTarget > 0
-              ? Math.min(100, Math.round((rep.onboardedClientsCount / rep.clientTarget) * 100))
+              ? Math.min(100, Math.round((rep.monthOnboardedClientsCount / rep.clientTarget) * 100))
               : 0;
           const earningPct =
             rep.earningTargetNpr > 0
-              ? Math.min(100, Math.round((rep.confirmedEarningNpr / rep.earningTargetNpr) * 100))
+              ? Math.min(100, Math.round((rep.monthConfirmedEarningNpr / rep.earningTargetNpr) * 100))
               : 0;
 
           return (
@@ -80,7 +80,7 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
                   <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
                     <span>Clients</span>
                     <span className="tabular-nums font-semibold text-slate-900">
-                      {rep.onboardedClientsCount}/{rep.clientTarget}
+                      {rep.monthOnboardedClientsCount}/{rep.clientTarget}
                     </span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
@@ -103,7 +103,7 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
                     />
                   </div>
                   <div className="mt-1 text-[11px] tabular-nums text-slate-500 truncate">
-                    {formatCurrency(rep.confirmedEarningNpr, CurrencyCode.NPR)} /{' '}
+                    {formatCurrency(rep.monthConfirmedEarningNpr, CurrencyCode.NPR)} /{' '}
                     {formatCurrency(rep.earningTargetNpr, CurrencyCode.NPR)}
                   </div>
                 </div>

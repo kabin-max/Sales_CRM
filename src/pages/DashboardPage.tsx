@@ -223,6 +223,8 @@ export const DashboardPage: React.FC = () => {
   });
 
   const [selectedPopupDate, setSelectedPopupDate] = useState<string | null>(null);
+  // Date picked on the Schedule Calendar; the side panel then shows only that day.
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
 
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [editStatus, setEditStatus] = useState<CalendarEventStatus>('done');
@@ -451,13 +453,6 @@ export const DashboardPage: React.FC = () => {
     [selectedPopupDate, eventsByDate]
   );
 
-  const upcomingPopupEvents = useMemo(() => {
-    if (!selectedPopupDate) return [];
-    return calendarEvents
-      .filter((e) => e.date > selectedPopupDate && e.status !== 'done' && e.status !== 'cancelled')
-      .slice(0, 8);
-  }, [selectedPopupDate, calendarEvents]);
-
   const calendarHeaderBs = useMemo(
     () =>
       toBikramSambat(
@@ -487,6 +482,15 @@ export const DashboardPage: React.FC = () => {
         .filter((e) => e.status !== 'done' && e.status !== 'cancelled')
         .sort((a, b) => a.date.localeCompare(b.date)),
     [calendarEvents]
+  );
+
+  // Side panel: the picked date's events (any status), else all planned events.
+  const sidePanelEvents = useMemo(
+    () =>
+      selectedCalendarDate
+        ? eventsByDate.get(selectedCalendarDate) || []
+        : plannedCalendarEvents,
+    [selectedCalendarDate, eventsByDate, plannedCalendarEvents]
   );
 
   const nextUpcomingEvent = upcomingEventsFromToday[0] || plannedCalendarEvents[0] || null;
@@ -837,20 +841,25 @@ export const DashboardPage: React.FC = () => {
                   return <div key={`empty-${idx}`} className="h-10" />;
                 }
                 const isToday = cell.dateStr === todayStr;
-                const highlightClass = getDateHighlightClass(cell.dateStr);
+                const isSelected = cell.dateStr === selectedCalendarDate;
+                const highlightClass = isSelected
+                  ? 'bg-blue-600 text-white border-blue-600 font-bold'
+                  : getDateHighlightClass(cell.dateStr);
                 return (
                   <button
                     key={cell.dateStr}
                     type="button"
                     aria-label={`View schedule for ${cell.dateStr}`}
+                    aria-pressed={isSelected}
                     onClick={() => {
-                      setSelectedPopupDate(cell.dateStr);
+                      // Clicking the picked date again goes back to all upcoming events.
+                      setSelectedCalendarDate(isSelected ? null : cell.dateStr);
                       setEditingEventId(null);
                       setEditError('');
                     }}
                     className={`flex h-10 items-center justify-center rounded-lg border text-xs tabular-nums transition-colors ${highlightClass} ${
-                      isToday ? 'ring-2 ring-blue-600 font-bold' : ''
-                    }`}
+                      isToday && !isSelected ? 'ring-2 ring-blue-600 font-bold' : ''
+                    } ${isToday && isSelected ? 'ring-2 ring-blue-300' : ''}`}
                   >
                     {cell.dayNum}
                   </button>
@@ -863,28 +872,57 @@ export const DashboardPage: React.FC = () => {
         {/* Upcoming Events */}
         <div className="lg:col-span-5 xl:col-span-4 crm-card flex flex-col overflow-hidden">
           <div className="crm-section-header">
-            <div className="flex items-center gap-2">
-              <h2 className="crm-section-title">Upcoming</h2>
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="crm-section-title truncate">
+                {selectedCalendarDate
+                  ? new Date(`${selectedCalendarDate}T12:00:00Z`).toLocaleDateString('en-US', {
+                      weekday: 'short',
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                      timeZone: 'UTC',
+                    })
+                  : 'Upcoming'}
+              </h2>
               <span className="crm-badge crm-badge-neutral tabular-nums">
-                {plannedCalendarEvents.length}
+                {sidePanelEvents.length}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('open-ai-briefing'))}
-              className="crm-btn-secondary h-7 px-2.5 text-[11px]"
-            >
-              Daily Briefing
-            </button>
+            {selectedCalendarDate ? (
+              <button
+                type="button"
+                onClick={() => setSelectedCalendarDate(null)}
+                className="crm-btn-secondary h-7 px-2.5 text-[11px] shrink-0"
+              >
+                All upcoming
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('open-ai-briefing'))}
+                className="crm-btn-secondary h-7 px-2.5 text-[11px]"
+              >
+                Daily Briefing
+              </button>
+            )}
           </div>
+          {selectedCalendarDate && (
+            <div className="border-b border-slate-100 bg-blue-50/60 px-4 py-1.5 text-[11px] text-blue-900">
+              {toBikramSambat(new Date(`${selectedCalendarDate}T12:00:00Z`)).topBarDateEn}
+            </div>
+          )}
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[360px]">
-            {plannedCalendarEvents.length === 0 ? (
+            {sidePanelEvents.length === 0 ? (
               <div className="crm-empty py-10">
-                <p className="text-xs text-slate-500">No upcoming events planned.</p>
+                <p className="text-xs text-slate-500">
+                  {selectedCalendarDate
+                    ? 'No events scheduled on this date.'
+                    : 'No upcoming events planned.'}
+                </p>
               </div>
             ) : (
-              plannedCalendarEvents.map((ev) => {
+              sidePanelEvents.map((ev) => {
                 const meta = STATUS_BADGE_META[ev.status] ?? STATUS_BADGE_META.scheduled;
                 const evDateObj = new Date(`${ev.date}T12:00:00Z`);
                 return (
@@ -1029,17 +1067,6 @@ export const DashboardPage: React.FC = () => {
                   </div>
                 )}
               </div>
-
-              {upcomingPopupEvents.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
-                    Next Upcoming ({upcomingPopupEvents.length})
-                  </h4>
-                  <div className="space-y-2">
-                    {upcomingPopupEvents.map((ev) => renderEventCard(ev))}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         </div>

@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowsLeftRight,
   EnvelopeSimple,
   MagnifyingGlass,
   PaperPlaneTilt,
   Trash,
   UserCheck,
+  X,
 } from '@phosphor-icons/react';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { useAuth } from '../../context/AuthContext';
@@ -12,16 +14,23 @@ import { useToast } from '../../context/ToastContext';
 import { cmsService } from '../../lib/cmsService';
 import { crmStore } from '../../lib/crmStore';
 import {
-  isAdminProfile,
-  isEmployeeProfile,
-  isTeamLeadProfile,
+  departmentDisplayName,
   normalizeDepartmentCode,
+  resolveDepartmentCode,
 } from '../../lib/rbac';
+import {
+  INQUIRY_TRANSFER_REASON_MAX,
+  canAssignThisInquiry,
+  canManageAllInquiries,
+  inquiryAssigneeOptions,
+  isCrossDepartmentTransfer,
+} from '../../lib/inquiryAssignment';
 import type { Profile } from '../../types/crm';
 import type { CmsInquiry } from '../../types/cms';
 
 const STATUS_OPTIONS = [
   { value: 'new', label: 'New', badge: 'crm-badge-blue' },
+  { value: 'assigned', label: 'Assigned', badge: 'crm-badge-neutral' },
   { value: 'in_progress', label: 'In Progress', badge: 'crm-badge-amber' },
   { value: 'resolved', label: 'Resolved', badge: 'crm-badge-emerald' },
 ];
@@ -30,10 +39,8 @@ const InquiriesPage: React.FC = () => {
   const { profile } = useAuth();
   const { showToast } = useToast();
 
-  const canManageAll =
-    !isEmployeeProfile(profile) &&
-    (isAdminProfile(profile) ||
-      (isTeamLeadProfile(profile) && normalizeDepartmentCode(profile?.role) === 'support'));
+  // Admin / Support Team Lead: every inquiry. Sales Team Lead: their team's.
+  const canManageAll = canManageAllInquiries(profile);
 
   const [inquiries, setInquiries] = useState<CmsInquiry[]>([]);
   const [teamMembers, setTeamMembers] = useState<Profile[]>([]);
@@ -46,15 +53,22 @@ const InquiriesPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<CmsInquiry | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Cross-department transfer awaiting a reason.
+  const [transferDraft, setTransferDraft] = useState<{ inquiry: CmsInquiry; target: Profile } | null>(
+    null
+  );
+  const [transferReason, setTransferReason] = useState('');
+  const [transferError, setTransferError] = useState('');
+  const [assigning, setAssigning] = useState(false);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [inqList, profiles] = await Promise.all([
-        cmsService.listInquiries(profile),
-        crmStore.getProfiles(),
-      ]);
+      const profiles = (await crmStore.getProfiles()).filter((p) => p.status === 'active');
+      // The directory scopes a Sales Team Lead to inquiries held by their own team.
+      const inqList = await cmsService.listInquiries(profile, { profiles });
       setInquiries(inqList);
-      setTeamMembers(profiles.filter((p) => p.status === 'active'));
+      setTeamMembers(profiles);
       setSelectedId((prev) => {
         if (prev && inqList.some((i) => i.id === prev)) return prev;
         return inqList[0]?.id ?? null;
@@ -114,36 +128,90 @@ const InquiriesPage: React.FC = () => {
     }
   };
 
-  const handleAssigneeChange = async (id: string, assigneeId: string) => {
-    const rep = teamMembers.find((m) => m.id === assigneeId) || null;
+  const assigneeOptions = useMemo(
+    () => inquiryAssigneeOptions(profile, teamMembers),
+    [profile, teamMembers]
+  );
+
+  const memberLabel = (m: Profile) =>
+    `${m.fullName || m.full_name || m.email} (${departmentDisplayName(resolveDepartmentCode(m))}${
+      m.org_role === 'team_lead' ? ' Team Lead' : ''
+    })`;
+
+  /** Persists an assignment; `reason` is required for cross-department transfers. */
+  const submitAssignment = async (
+    inquiry: CmsInquiry,
+    target: Profile | null,
+    reason?: string
+  ): Promise<boolean> => {
+    setAssigning(true);
     try {
-      await cmsService.assignInquiry(
-        id,
-        {
-          assignedTo: rep ? rep.id : null,
-          assignedName: rep ? rep.fullName || rep.full_name : null,
-          assignedEmail: rep ? rep.email : null,
-        },
+      const written = await cmsService.assignInquiry(
+        inquiry,
+        { target, reason, profiles: teamMembers },
         profile
       );
+      const stillVisible =
+        canManageAll ||
+        !target ||
+        resolveDepartmentCode(target) === resolveDepartmentCode(profile);
       setInquiries((prev) =>
-        prev.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                assigned_to: rep ? rep.id : null,
-                assigned_name: rep ? rep.fullName || rep.full_name : null,
-                assigned_email: rep ? rep.email : null,
-              }
-            : item
-        )
+        stillVisible
+          ? prev.map((item) => (item.id === inquiry.id ? { ...item, ...written } : item))
+          : prev.filter((item) => item.id !== inquiry.id)
       );
+      const name = target ? target.fullName || target.full_name || target.email : '';
       showToast(
-        rep ? `Assigned inquiry to ${rep.fullName || rep.full_name}` : 'Unassigned inquiry',
+        !target
+          ? 'Unassigned inquiry'
+          : written.transfer_reason && isCrossDepartmentTransfer(profile, target)
+            ? `Transferred inquiry to ${name} (${departmentDisplayName(resolveDepartmentCode(target))})`
+            : `Assigned inquiry to ${name}`,
         'success'
       );
+      return true;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to assign inquiry', 'error');
+      const message = err instanceof Error ? err.message : 'Failed to assign inquiry';
+      if (target && isCrossDepartmentTransfer(profile, target)) setTransferError(message);
+      else showToast(message, 'error');
+      return false;
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  const handleAssigneeChange = (inquiry: CmsInquiry, assigneeId: string) => {
+    const target = teamMembers.find((m) => m.id === assigneeId) || null;
+    if (target && isCrossDepartmentTransfer(profile, target)) {
+      // Handing it to another department: ask why before saving.
+      setTransferDraft({ inquiry, target });
+      setTransferReason('');
+      setTransferError('');
+      return;
+    }
+    void submitAssignment(inquiry, target);
+  };
+
+  const closeTransferModal = () => {
+    if (assigning) return;
+    setTransferDraft(null);
+    setTransferReason('');
+    setTransferError('');
+  };
+
+  const confirmTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferDraft) return;
+    const reason = transferReason.trim();
+    if (!reason) {
+      setTransferError('Please give a reason for transferring this inquiry.');
+      return;
+    }
+    const ok = await submitAssignment(transferDraft.inquiry, transferDraft.target, reason);
+    if (ok) {
+      setTransferDraft(null);
+      setTransferReason('');
+      setTransferError('');
     }
   };
 
@@ -173,8 +241,10 @@ const InquiriesPage: React.FC = () => {
           <h1 className="text-lg font-bold tracking-tight text-slate-900">Website Inquiries</h1>
           <p className="text-xs text-slate-500">
             {canManageAll
-              ? 'Triage inbound website inquiries, assign sales reps, and track response progress.'
-              : 'Viewing inbound inquiries specifically assigned to you.'}
+              ? 'Triage inbound website inquiries, assign team members, and track response progress.'
+              : assigneeOptions.ownDepartment.length > 0
+                ? 'Inquiries held by you and your team. Assign them within your team or transfer to another department’s Team Lead.'
+                : 'Viewing inbound inquiries specifically assigned to you.'}
           </p>
         </div>
 
@@ -260,6 +330,7 @@ const InquiriesPage: React.FC = () => {
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                       <span className="truncate">
                         {item.subject || 'General Inquiry'}
+                        {item.assigned_name ? ` · ${item.assigned_name}` : ''}
                       </span>
                       <span className="font-mono tabular-nums">
                         {new Date(item.created_at).toLocaleDateString()}
@@ -343,21 +414,55 @@ const InquiriesPage: React.FC = () => {
                   </div>
 
                   <div>
-                    <label className="crm-label">Assigned Team Member</label>
-                    {canManageAll ? (
+                    <label htmlFor="inquiry-assignee" className="crm-label">
+                      Assigned Team Member
+                    </label>
+                    {canAssignThisInquiry(profile, selectedInquiry, teamMembers) ? (
                       <select
+                        id="inquiry-assignee"
                         value={selectedInquiry.assigned_to || ''}
-                        onChange={(e) =>
-                          void handleAssigneeChange(selectedInquiry.id, e.target.value)
-                        }
+                        disabled={assigning}
+                        onChange={(e) => handleAssigneeChange(selectedInquiry, e.target.value)}
                         className="crm-select w-full"
                       >
-                        <option value="">Unassigned</option>
-                        {teamMembers.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.full_name} ({normalizeDepartmentCode(m.role)})
+                        {(canManageAll || !selectedInquiry.assigned_to) && (
+                          <option value="" disabled={!canManageAll}>
+                            Unassigned
                           </option>
-                        ))}
+                        )}
+                        {/* Keep the current holder selectable-looking even if outside the lists. */}
+                        {selectedInquiry.assigned_to &&
+                          !teamMembers.some((m) => m.id === selectedInquiry.assigned_to) && (
+                            <option value={selectedInquiry.assigned_to} disabled>
+                              {selectedInquiry.assigned_name || 'Current assignee'}
+                            </option>
+                          )}
+                        {assigneeOptions.everyone.length > 0 &&
+                          assigneeOptions.everyone.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {memberLabel(m)}
+                            </option>
+                          ))}
+                        {assigneeOptions.ownDepartment.length > 0 && (
+                          <optgroup
+                            label={`My department (${departmentDisplayName(resolveDepartmentCode(profile))})`}
+                          >
+                            {assigneeOptions.ownDepartment.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {memberLabel(m)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {assigneeOptions.otherTeamLeads.length > 0 && (
+                          <optgroup label="Transfer to another department's Team Lead (reason required)">
+                            {assigneeOptions.otherTeamLeads.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {memberLabel(m)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                       </select>
                     ) : (
                       <div className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700">
@@ -368,6 +473,33 @@ const InquiriesPage: React.FC = () => {
                   </div>
                 </div>
 
+                {selectedInquiry.transfer_reason && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-amber-900">
+                      <ArrowsLeftRight aria-hidden="true" weight="bold" size={13} />
+                      <span>
+                        Transferred
+                        {selectedInquiry.transferred_from_department
+                          ? ` from ${departmentDisplayName(
+                              normalizeDepartmentCode(selectedInquiry.transferred_from_department)
+                            )}`
+                          : ''}
+                        {selectedInquiry.transferred_by_name
+                          ? ` by ${selectedInquiry.transferred_by_name}`
+                          : ''}
+                      </span>
+                      {selectedInquiry.transferred_at && (
+                        <span className="font-normal text-amber-700">
+                          · {new Date(selectedInquiry.transferred_at).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-xs text-amber-950">
+                      {selectedInquiry.transfer_reason}
+                    </p>
+                  </div>
+                )}
+
                 {/* Message Body */}
                 <div>
                   <div className="crm-label mb-1.5">Inquiry Message</div>
@@ -377,6 +509,95 @@ const InquiriesPage: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {transferDraft && (
+        <div className="crm-modal-backdrop" onClick={closeTransferModal}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="inquiry-transfer-title"
+            className="crm-modal max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <form onSubmit={confirmTransfer}>
+              <div className="crm-modal-header">
+                <h3 id="inquiry-transfer-title" className="text-sm font-semibold text-slate-900">
+                  Transfer inquiry to another department
+                </h3>
+                <button
+                  type="button"
+                  onClick={closeTransferModal}
+                  className="crm-icon-btn"
+                  aria-label="Cancel transfer"
+                >
+                  <X weight="bold" size={16} />
+                </button>
+              </div>
+              <div className="crm-modal-body space-y-3">
+                <p className="text-xs text-slate-600">
+                  You are handing the inquiry from{' '}
+                  <span className="font-semibold text-slate-900">{transferDraft.inquiry.name}</span>{' '}
+                  to{' '}
+                  <span className="font-semibold text-slate-900">
+                    {transferDraft.target.fullName ||
+                      transferDraft.target.full_name ||
+                      transferDraft.target.email}
+                  </span>
+                  , {departmentDisplayName(resolveDepartmentCode(transferDraft.target))} Team Lead.
+                  It will leave your team’s queue.
+                </p>
+                <div>
+                  <label htmlFor="inquiry-transfer-reason" className="crm-label">
+                    Reason for transfer <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    id="inquiry-transfer-reason"
+                    rows={3}
+                    autoFocus
+                    required
+                    maxLength={INQUIRY_TRANSFER_REASON_MAX}
+                    value={transferReason}
+                    onChange={(e) => {
+                      setTransferReason(e.target.value);
+                      if (transferError) setTransferError('');
+                    }}
+                    placeholder="e.g. Customer is asking for a pricing quote, which Sales handles."
+                    className="crm-textarea"
+                  />
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Shown to the receiving Team Lead on the inquiry.</span>
+                    <span className="tabular-nums">
+                      {transferReason.length}/{INQUIRY_TRANSFER_REASON_MAX}
+                    </span>
+                  </div>
+                </div>
+                {transferError && (
+                  <div role="alert" className="text-xs font-medium text-rose-600">
+                    {transferError}
+                  </div>
+                )}
+              </div>
+              <div className="crm-modal-footer flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeTransferModal}
+                  disabled={assigning}
+                  className="crm-btn-secondary h-8"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={assigning || !transferReason.trim()}
+                  className="crm-btn-primary h-8"
+                >
+                  {assigning ? 'Transferring…' : 'Transfer inquiry'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

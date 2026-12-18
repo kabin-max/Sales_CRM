@@ -21,7 +21,7 @@ describe('Department Sidebar & Individual vs Admin Data Isolation', () => {
     ).map((i) => i.path);
     expect(adminPaths).toContain('/admin');
     expect(adminPaths).toContain('/admin/team');
-    expect(adminPaths).toContain('/admin/permissions');
+    expect(adminPaths).not.toContain('/admin/permissions');
     expect(adminPaths).toContain('/admin/audit-security');
     expect(adminPaths).toContain('/admin/sales/dashboard');
     expect(adminPaths).toContain('/admin/marketing/dashboard');

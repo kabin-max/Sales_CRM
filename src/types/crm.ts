@@ -542,8 +542,12 @@ export interface SalesPersonPerformance {
   clientTarget: number;
   earningTargetNpr: number;
   onboardedClientsCount: number;
+  /** Clients onboarded in the requested month (what the monthly targets measure). */
+  monthOnboardedClientsCount: number;
   activeLeadsCount: number;
   confirmedEarningNpr: number;
+  /** Onboarded value of clients converted in the requested month. */
+  monthConfirmedEarningNpr: number;
   leadsSimulatedNpr: number;
   totalSimulatedEarningNpr: number;
 }
@@ -988,6 +992,37 @@ export type InternalRequestType = 'equipment' | 'document' | 'reimbursement' | '
 export type InternalRequestStatus = 'open' | 'in_review' | 'approved' | 'rejected' | 'closed';
 
 /** Flat internal-request record shared across employee/HR/Team Lead queues. */
+/**
+ * Weekly report a department's Team Lead submits for one Nepal week
+ * (Sunday–Saturday). One report per department per week; the Team Lead may
+ * revise it until the week ends.
+ */
+export interface WeeklyReport {
+  id: string;
+  department_code: Exclude<DepartmentCode, 'admin'>;
+  team_lead_id: string;
+  team_lead_name: string;
+  /** Sunday of the reported week, YYYY-MM-DD (Kathmandu). */
+  week_start: string;
+  /** Saturday of the reported week, YYYY-MM-DD (Kathmandu). */
+  week_end: string;
+  work_completed: string;
+  pending_items: string;
+  comments: string;
+  submitted_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Submission state of one department for a week, as shown to Admin. */
+export interface WeeklyReportStatusRow {
+  department_code: Exclude<DepartmentCode, 'admin'>;
+  department_name: string;
+  team_lead_id: string | null;
+  team_lead_name: string | null;
+  report: WeeklyReport | null;
+}
+
 export interface WorkspaceInternalRequest {
   id: string;
   userId: string;

@@ -16,12 +16,15 @@ import { useToast } from '../context/ToastContext';
 import { crmStore } from '../lib/crmStore';
 import {
   DEPARTMENTS,
+  PERMISSIONS,
   departmentDisplayName,
+  hasPermission,
   isAdminProfile,
   normalizeDepartmentCode,
   orgRoleDisplayName,
   resolveDepartmentCode,
   resolveOrgRole,
+  resolvePermissions,
 } from '../lib/rbac';
 import { formatCurrency } from '../lib/formatters';
 import { CurrencyCode, DepartmentCode, Profile, SalesPersonPerformance, UserStatus } from '../types/crm';
@@ -90,6 +93,11 @@ export const TeamLeadWorkspacePage: React.FC = () => {
   const { showToast } = useToast();
 
   const isAdmin = isAdminProfile(currentUser);
+  // Only HR (and Admin) decide leave; other Team Leads can see it but not approve it.
+  const canDecideLeave =
+    isAdmin ||
+    (hasPermission(resolvePermissions(currentUser), PERMISSIONS.LEAVE_APPROVE) &&
+      resolveDepartmentCode(currentUser) === 'hr');
   const ownDeptCode = resolveDepartmentCode(currentUser);
   const defaultDept: Exclude<DepartmentCode, 'admin'> =
     ownDeptCode === 'admin' ? 'sales' : ownDeptCode;
@@ -411,9 +419,10 @@ export const TeamLeadWorkspacePage: React.FC = () => {
                     const isDeactivated = member.status === UserStatus.DEACTIVATED;
                     const perf = perfByUser.get(member.id);
                     const clientTarget = perf?.clientTarget ?? 5;
-                    const onboardedClients = perf?.onboardedClientsCount ?? 0;
+                    // Monthly targets compare against this month's onboarding.
+                  const onboardedClients = perf?.monthOnboardedClientsCount ?? 0;
                     const earningTarget = perf?.earningTargetNpr ?? 0;
-                    const confirmedEarning = perf?.confirmedEarningNpr ?? 0;
+                    const confirmedEarning = perf?.monthConfirmedEarningNpr ?? 0;
                     const clientPct =
                       clientTarget > 0
                         ? Math.min(100, Math.round((onboardedClients / clientTarget) * 100))
@@ -608,7 +617,12 @@ export const TeamLeadWorkspacePage: React.FC = () => {
                       {item.reason && <p className="text-xs text-slate-600">{item.reason}</p>}
                       {item.status === 'pending' && (
                         <div className="flex items-center gap-2 pt-1">
-                          {isSelf ? (
+                          {!canDecideLeave ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                              <ClockCountdown size={13} />
+                              Awaiting HR decision
+                            </span>
+                          ) : isSelf ? (
                             <span className="inline-flex items-center gap-1 text-[11px] text-amber-700">
                               <ClockCountdown size={13} />
                               Self-approval disabled (requires Admin)

@@ -83,9 +83,12 @@ import {
   type TargetPeriodType,
   type UserInvitation,
   type UserRole,
+  type WeeklyReport,
+  type WeeklyReportStatusRow,
   type WorkspaceInternalRequest,
   type WorkspaceLeaveRequest,
 } from '@/types/crm';
+import { currentWeekStart, isWeekStart, shiftWeek, weekEndFor } from './weeklyReportWeek';
 
 const STORAGE_KEY = 'digo_sales_crm_db_v5';
 const ACTIVE_USER_STORAGE_KEY = 'digo_sales_crm_active_user_v1';
@@ -286,6 +289,85 @@ function ensureDesignatedAdminsPromoted(state: CrmDatabaseState): boolean {
   return promoted;
 }
 
+
+// ---------------------------------------------------------------------------
+// Team Lead weekly reports
+// ---------------------------------------------------------------------------
+
+type ReportDepartment = Exclude<DepartmentCode, 'admin'>;
+
+const WEEKLY_REPORT_DEPARTMENTS: readonly ReportDepartment[] = DEPARTMENTS.map((d) => d.code).filter(
+  (code): code is ReportDepartment => code !== 'admin'
+);
+const WEEKLY_REPORT_FIELD_MAX = 4000;
+
+/**
+ * Admins read every department's reports; a Team Lead reads only their own
+ * department's. Returns the departments the actor may read, or throws.
+ */
+function weeklyReportReadScope(actor: Profile): readonly ReportDepartment[] {
+  const orgRole = resolveOrgRole(actor);
+  if (orgRole === 'admin') return WEEKLY_REPORT_DEPARTMENTS;
+  const dept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+  if (orgRole === 'team_lead' && dept !== 'admin') return [dept];
+  throw new Error('FORBIDDEN: Weekly reports are available to Team Leads and Administrators only.');
+}
+
+/** Validates and normalises a weekly report submission; returns the clean fields. */
+function validateWeeklyReportInput(input: {
+  week_start?: string;
+  work_completed: string;
+  pending_items?: string;
+  comments?: string;
+}): { weekStart: string; workCompleted: string; pendingItems: string; comments: string } {
+  const thisWeek = currentWeekStart();
+  const weekStart = (input.week_start || thisWeek).trim();
+  if (!isWeekStart(weekStart)) {
+    throw new Error('VALIDATION: The report week must start on a Sunday (YYYY-MM-DD).');
+  }
+  // The current week, or last week if the Team Lead is filing late.
+  if (weekStart !== thisWeek && weekStart !== shiftWeek(thisWeek, -1)) {
+    throw new Error('REPORT_LOCKED: Weekly reports can be submitted for this week or last week only.');
+  }
+  const workCompleted = (input.work_completed || '').trim();
+  const pendingItems = (input.pending_items || '').trim();
+  const comments = (input.comments || '').trim();
+  if (workCompleted.length < 10) {
+    throw new Error('VALIDATION: Summarise the work completed (at least 10 characters).');
+  }
+  for (const [label, value] of [
+    ['Work completed', workCompleted],
+    ['Pending or blocked items', pendingItems],
+    ['Comments', comments],
+  ] as const) {
+    if (value.length > WEEKLY_REPORT_FIELD_MAX) {
+      throw new Error(`VALIDATION: ${label} must be ${WEEKLY_REPORT_FIELD_MAX} characters or fewer.`);
+    }
+  }
+  return { weekStart, workCompleted, pendingItems, comments };
+}
+
+/** Active profile for weekly-report actions, from the local directory or Supabase. */
+async function resolveWeeklyReportActor(actorId: string): Promise<Profile> {
+  const db = loadLocalDb();
+  const local = db.profiles.find((p) => p.id === actorId);
+  if (local) return requireActiveActor(db, actorId);
+  if (isSupabaseConfigured && supabase) {
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', actorId).maybeSingle();
+    if (error) throw error;
+    if (data && (data as Profile).status === 'active') return data as Profile;
+  }
+  throw new Error('UNAUTHORIZED: Active CRM session required.');
+}
+
+function sortWeeklyReports(list: WeeklyReport[]): WeeklyReport[] {
+  return [...list].sort(
+    (a, b) =>
+      b.week_start.localeCompare(a.week_start) ||
+      a.department_code.localeCompare(b.department_code)
+  );
+}
+
 function getTeamLeadForDepartment(state: CrmDatabaseState, dept: DepartmentCode): Profile | undefined {
   return state.profiles.find(
     (p) =>
@@ -424,6 +506,7 @@ export function loadLocalDb(): CrmDatabaseState {
           internalRequests: parsed.internalRequests ?? [],
           workspaceLeaveRequests: parsed.workspaceLeaveRequests ?? [],
           workspaceInternalRequests: parsed.workspaceInternalRequests ?? [],
+          weeklyReports: parsed.weeklyReports ?? [],
         };
         if (ensureDesignatedAdminsPromoted(normalized)) {
           memoryFallbackState = structuredClone(normalized);
@@ -645,6 +728,7 @@ async function syncFromDevServerDb(forceInTest = false): Promise<void> {
       'leaveBalances',
       'leaveRequests',
       'internalRequests',
+      'weeklyReports',
     ] as const;
 
     for (const key of collectionsToMerge) {
@@ -862,8 +946,17 @@ function resolveSalesRecordOwner(
   actor: Profile,
   requestedOwnerId: string | null | undefined
 ): string {
-  if (!requestedOwnerId || requestedOwnerId === actor.id) return actor.id;
   const orgRole = resolveOrgRole(actor);
+  if (!requestedOwnerId || requestedOwnerId === actor.id) {
+    // An Admin outside Sales would own a record that no Sales pipeline shows.
+    if (
+      orgRole === 'admin' &&
+      normalizeDepartmentCode(actor.department_code ?? actor.role) !== 'sales'
+    ) {
+      throw new Error('OWNER_REQUIRED: Choose the Sales team member who will own this record.');
+    }
+    return actor.id;
+  }
   if (orgRole === 'employee') return actor.id;
   const owner = db.profiles.find((p) => p.id === requestedOwnerId);
   const ownerIsActiveSales =
@@ -960,6 +1053,77 @@ function canManageClientRecord(db: CrmDatabaseState, actor: Profile, client: Cli
     return Boolean(scopedIds?.has(client.owner_id));
   }
   return false;
+}
+
+/**
+ * Validates moving a lead/client to a new owner: only Admin or a Team Lead,
+ * only to an active Sales member, and a Team Lead only within their team.
+ * Shared by the reassign actions and by owner changes made through edits.
+ */
+function requireSalesReassignTarget(
+  db: CrmDatabaseState,
+  actor: Profile,
+  newOwnerId: string,
+  recordLabel: 'Leads' | 'Clients'
+): Profile {
+  const orgRole = resolveOrgRole(actor);
+  if (orgRole !== 'admin' && orgRole !== 'team_lead') {
+    throw new Error(
+      `FORBIDDEN: Only a Team Lead or Administrator can reassign ${recordLabel.toLowerCase()}.`
+    );
+  }
+  const nextOwner = db.profiles.find((p) => p.id === newOwnerId && p.status === 'active');
+  if (!nextOwner) throw new Error('Target owner not found or inactive.');
+  if (normalizeDepartmentCode(nextOwner.department_code ?? nextOwner.role) !== 'sales') {
+    throw new Error(`${recordLabel} can only be reassigned to Sales team members.`);
+  }
+  if (orgRole === 'team_lead' && !getScopedUserIdsForActor(db, actor)?.has(nextOwner.id)) {
+    throw new Error('FORBIDDEN: You can only reassign within your Sales team.');
+  }
+  return nextOwner;
+}
+
+/** Hands a record's open follow-ups to its new owner so they show in their queue. */
+function moveOpenActivitiesToOwner(
+  db: CrmDatabaseState,
+  field: 'lead_id' | 'client_id',
+  recordId: string,
+  ownerId: string,
+  nowIso: string
+): void {
+  for (const activity of db.activities || []) {
+    if (activity[field] === recordId && !activity.is_deleted && !activity.completed_at) {
+      activity.user_id = ownerId;
+      activity.updated_at = nowIso;
+    }
+  }
+}
+
+/** Whether the actor may act on an activity owned by `ownerId` (Sales scope). */
+function canManageSalesActivity(db: CrmDatabaseState, actor: Profile, ownerId: string): boolean {
+  const orgRole = resolveOrgRole(actor);
+  if (orgRole === 'admin') return true;
+  if (normalizeDepartmentCode(actor.department_code ?? actor.role) !== 'sales') return false;
+  if (ownerId === actor.id) return true;
+  return orgRole === 'team_lead' && Boolean(getScopedUserIdsForActor(db, actor)?.has(ownerId));
+}
+
+/** Calls and meetings a user logged on a Kathmandu calendar day. */
+function countCallsAndMeetings(
+  activities: ReadonlyArray<Pick<Activity, 'user_id' | 'type' | 'is_task' | 'due_at' | 'occurred_at' | 'created_at' | 'is_deleted'>>,
+  userId: string,
+  dateKey: string
+): { calls: number; meetings: number } {
+  let calls = 0;
+  let meetings = 0;
+  for (const a of activities) {
+    if (a.is_deleted || a.user_id !== userId) continue;
+    const when = a.is_task && a.due_at ? a.due_at : a.occurred_at || a.created_at;
+    if (!when || toKathmanduDateKey(when) !== dateKey) continue;
+    if (a.type === 'call') calls += 1;
+    else if (a.type === 'meeting') meetings += 1;
+  }
+  return { calls, meetings };
 }
 
 function syncLeadFollowupDate(db: CrmDatabaseState, leadId: string): void {
@@ -1145,6 +1309,17 @@ function appendLeadActivity(
   };
   db.leadActivities = db.leadActivities || [];
   db.leadActivities.unshift(entry);
+}
+
+/**
+ * Kathmandu calendar day (YYYY-MM-DD) for a stored date or timestamp.
+ * Plain date strings are returned as-is; timestamps are converted so events
+ * due between 00:00 and 05:45 NPT don't land on the previous UTC day.
+ */
+function toKathmanduDateKey(raw: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? raw.slice(0, 10) : getKathmanduDateString(parsed);
 }
 
 function addDaysDateString(days: number): string {
@@ -2660,8 +2835,10 @@ export const crmService = {
     if (!canEdit) {
       throw new Error('FORBIDDEN: You can only edit clients assigned to you.');
     }
-    if (patch.owner_id && patch.owner_id !== client.owner_id && orgRole !== 'admin' && orgRole !== 'team_lead') {
-      throw new Error('FORBIDDEN: Only a Team Lead or Administrator can reassign client ownership.');
+    const isOwnerChange = Boolean(patch.owner_id && patch.owner_id !== client.owner_id);
+    if (isOwnerChange) {
+      // Same rules as reassignClientOwner: active Sales member, own team for a Team Lead.
+      requireSalesReassignTarget(db, actor, patch.owner_id as string, 'Clients');
     }
 
     const nextEmail = patch.email !== undefined ? patch.email : client.email;
@@ -2684,14 +2861,18 @@ export const crmService = {
     }
 
     const oldData = structuredClone(client);
-    const isReassign = Boolean(patch.owner_id && patch.owner_id !== client.owner_id);
+    const isReassign = isOwnerChange;
+    const updatedAt = new Date().toISOString();
 
     Object.assign(client, {
       ...patch,
       phone_normalized: normPhone,
       email_normalized: normEmail,
-      updated_at: new Date().toISOString(),
+      updated_at: updatedAt,
     });
+    if (isReassign) {
+      moveOpenActivitiesToOwner(db, 'client_id', client.id, client.owner_id, updatedAt);
+    }
 
     appendAudit(db, {
       table_name: 'clients',
@@ -3062,24 +3243,12 @@ export const crmService = {
     if (!canManageLeadRecord(db, actor, lead)) {
       throw new Error('FORBIDDEN: You can only reassign Sales leads.');
     }
-    const nextOwner = db.profiles.find((p) => p.id === newOwnerId && p.status === 'active');
-    if (!nextOwner) throw new Error('Target owner not found or inactive.');
-    if (normalizeDepartmentCode(nextOwner.department_code ?? nextOwner.role) !== 'sales') {
-      throw new Error('Leads can only be reassigned to Sales team members.');
-    }
-    if (orgRole === 'team_lead' && !getScopedUserIdsForActor(db, actor)?.has(nextOwner.id)) {
-      throw new Error('FORBIDDEN: You can only reassign within your Sales team.');
-    }
+    const nextOwner = requireSalesReassignTarget(db, actor, newOwnerId, 'Leads');
 
     const oldOwner = lead.owner_id;
     lead.owner_id = nextOwner.id;
     lead.updated_at = new Date().toISOString();
-    for (const activity of db.activities || []) {
-      if (activity.lead_id === lead.id && !activity.is_deleted && !activity.completed_at) {
-        activity.user_id = nextOwner.id;
-        activity.updated_at = lead.updated_at;
-      }
-    }
+    moveOpenActivitiesToOwner(db, 'lead_id', lead.id, nextOwner.id, lead.updated_at);
     appendLeadActivity(db, {
       leadId: lead.id,
       actorId: actor.id,
@@ -3115,24 +3284,12 @@ export const crmService = {
     if (!canManageClientRecord(db, actor, client)) {
       throw new Error('FORBIDDEN: You can only reassign Sales clients.');
     }
-    const nextOwner = db.profiles.find((p) => p.id === newOwnerId && p.status === 'active');
-    if (!nextOwner) throw new Error('Target owner not found or inactive.');
-    if (normalizeDepartmentCode(nextOwner.department_code ?? nextOwner.role) !== 'sales') {
-      throw new Error('Clients can only be reassigned to Sales team members.');
-    }
-    if (orgRole === 'team_lead' && !getScopedUserIdsForActor(db, actor)?.has(nextOwner.id)) {
-      throw new Error('FORBIDDEN: You can only reassign within your Sales team.');
-    }
+    const nextOwner = requireSalesReassignTarget(db, actor, newOwnerId, 'Clients');
 
     const oldOwner = client.owner_id;
     client.owner_id = nextOwner.id;
     client.updated_at = new Date().toISOString();
-    for (const activity of db.activities || []) {
-      if (activity.client_id === client.id && !activity.is_deleted && !activity.completed_at) {
-        activity.user_id = nextOwner.id;
-        activity.updated_at = client.updated_at;
-      }
-    }
+    moveOpenActivitiesToOwner(db, 'client_id', client.id, nextOwner.id, client.updated_at);
     appendAudit(db, {
       table_name: 'clients',
       record_id: client.id,
@@ -3322,16 +3479,33 @@ async listDailyProgressReports(
     if (!input.summary_note || input.summary_note.trim().length < 5) {
       throw new Error('Write at least a short daily summary note.');
     }
+    // Past reports are read-only: only today's (Kathmandu) report can be saved.
+    if (input.log_date !== getKathmanduDateString()) {
+      throw new Error("REPORT_LOCKED: Only today's daily report can be submitted or edited.");
+    }
 
     if (isSupabaseConfigured && supabase) {
+      // Count calls/meetings from the user's own activities, not the client's numbers.
+      const { data: actRows, error: actError } = await supabase
+        .from('activities')
+        .select('user_id, type, is_task, due_at, occurred_at, created_at, is_deleted')
+        .eq('user_id', actorId)
+        .eq('is_deleted', false)
+        .in('type', ['call', 'meeting']);
+      if (actError) throw actError;
+      const remoteCounts = countCallsAndMeetings(
+        (actRows || []) as Activity[],
+        actorId,
+        input.log_date
+      );
       const { data, error } = await supabase
         .from('daily_progress_logs')
         .upsert(
           {
             user_id: actorId,
             log_date: input.log_date,
-            calls_count: input.calls_count,
-            meetings_count: input.meetings_count,
+            calls_count: remoteCounts.calls,
+            meetings_count: remoteCounts.meetings,
             followups_completed: input.followups_completed,
             summary_note: input.summary_note.trim(),
             blockers: input.blockers?.trim() || null,
@@ -3349,13 +3523,14 @@ async listDailyProgressReports(
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const nowIso = new Date().toISOString();
+    const counts = countCallsAndMeetings(db.activities || [], actor.id, input.log_date);
     const existing = db.dailyLogs.find((l) => l.user_id === actor.id && l.log_date === input.log_date);
 
     if (existing) {
       const oldData = structuredClone(existing);
       Object.assign(existing, {
-        calls_count: Math.max(0, Number(input.calls_count) || 0),
-        meetings_count: Math.max(0, Number(input.meetings_count) || 0),
+        calls_count: counts.calls,
+        meetings_count: counts.meetings,
         followups_completed: Math.max(0, Number(input.followups_completed) || 0),
         summary_note: input.summary_note.trim(),
         blockers: input.blockers?.trim() || null,
@@ -3378,8 +3553,8 @@ async listDailyProgressReports(
       id: uid('dlog'),
       user_id: actor.id,
       log_date: input.log_date,
-      calls_count: Math.max(0, Number(input.calls_count) || 0),
-      meetings_count: Math.max(0, Number(input.meetings_count) || 0),
+      calls_count: counts.calls,
+      meetings_count: counts.meetings,
       followups_completed: Math.max(0, Number(input.followups_completed) || 0),
       summary_note: input.summary_note.trim(),
       blockers: input.blockers?.trim() || null,
@@ -3391,6 +3566,143 @@ async listDailyProgressReports(
     db.dailyLogs.unshift(created);
     appendAudit(db, {
       table_name: 'daily_progress_logs',
+      record_id: created.id,
+      action: 'INSERT',
+      actor_id: actor.id,
+      new_data: created as unknown as Record<string, unknown>,
+    });
+    saveLocalDb(db);
+    return structuredClone(created);
+  },
+
+  // 7b. Team Lead weekly reports
+  /** Weekly reports the actor may read, newest week first. */
+  async listWeeklyReports(
+    actorId: string,
+    filters?: { department?: ReportDepartment; weekStart?: string }
+  ): Promise<WeeklyReport[]> {
+    const actor = await resolveWeeklyReportActor(actorId);
+    const scope = weeklyReportReadScope(actor);
+    if (filters?.department && !scope.includes(filters.department)) {
+      throw new Error("FORBIDDEN: You can only view your own department's weekly reports.");
+    }
+    const departments = filters?.department ? [filters.department] : scope;
+
+    if (isSupabaseConfigured && supabase) {
+      let query = supabase
+        .from('weekly_reports')
+        .select('*')
+        .in('department_code', departments as string[])
+        .order('week_start', { ascending: false });
+      if (filters?.weekStart) query = query.eq('week_start', filters.weekStart);
+      const { data, error } = await query;
+      if (error) throw error;
+      return sortWeeklyReports((data || []) as WeeklyReport[]);
+    }
+
+    const db = loadLocalDb();
+    return sortWeeklyReports(
+      (db.weeklyReports || []).filter(
+        (r) =>
+          departments.includes(r.department_code) &&
+          (!filters?.weekStart || r.week_start === filters.weekStart)
+      )
+    ).map((r) => structuredClone(r));
+  },
+
+  /**
+   * Per-department submission state for a week (default: this week). Admins
+   * get every department; a Team Lead gets their own.
+   */
+  async getWeeklyReportStatus(actorId: string, weekStart?: string): Promise<WeeklyReportStatusRow[]> {
+    const actor = await resolveWeeklyReportActor(actorId);
+    const scope = weeklyReportReadScope(actor);
+    const week = weekStart || currentWeekStart();
+    if (!isWeekStart(week)) {
+      throw new Error('VALIDATION: The report week must start on a Sunday (YYYY-MM-DD).');
+    }
+    const [reports, profiles] = await Promise.all([
+      this.listWeeklyReports(actorId, { weekStart: week }),
+      this.listProfiles(actorId).catch(() => loadLocalDb().profiles),
+    ]);
+    return scope.map((dept) => {
+      const lead = profiles.find(
+        (p) =>
+          p.status === 'active' &&
+          normalizeDepartmentCode(p.department_code ?? p.role) === dept &&
+          resolveOrgRole(p) === 'team_lead'
+      );
+      return {
+        department_code: dept,
+        department_name: departmentDisplayName(dept),
+        team_lead_id: lead?.id ?? null,
+        team_lead_name: lead ? lead.full_name || lead.email : null,
+        report: reports.find((r) => r.department_code === dept) ?? null,
+      };
+    });
+  },
+
+  /**
+   * A Team Lead submits (or revises) their own department's report for this
+   * week or last week. Admins and employees cannot submit.
+   */
+  async submitWeeklyReport(
+    actorId: string,
+    input: { week_start?: string; work_completed: string; pending_items?: string; comments?: string }
+  ): Promise<WeeklyReport> {
+    const actor = await resolveWeeklyReportActor(actorId);
+    const dept = normalizeDepartmentCode(actor.department_code ?? actor.role);
+    if (resolveOrgRole(actor) !== 'team_lead' || dept === 'admin') {
+      throw new Error('FORBIDDEN: Only a department Team Lead can submit its weekly report.');
+    }
+    const clean = validateWeeklyReportInput(input);
+    const nowIso = new Date().toISOString();
+    const fields = {
+      department_code: dept as ReportDepartment,
+      team_lead_id: actor.id,
+      team_lead_name: actor.full_name || actor.email,
+      week_start: clean.weekStart,
+      week_end: weekEndFor(clean.weekStart),
+      work_completed: clean.workCompleted,
+      pending_items: clean.pendingItems,
+      comments: clean.comments,
+      submitted_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase
+        .from('weekly_reports')
+        .upsert(fields, { onConflict: 'department_code,week_start' })
+        .select('*')
+        .single();
+      if (error) throw error;
+      return data as WeeklyReport;
+    }
+
+    const db = loadLocalDb();
+    db.weeklyReports = db.weeklyReports || [];
+    const existing = db.weeklyReports.find(
+      (r) => r.department_code === fields.department_code && r.week_start === fields.week_start
+    );
+    if (existing) {
+      const oldData = structuredClone(existing);
+      Object.assign(existing, fields);
+      appendAudit(db, {
+        table_name: 'weekly_reports',
+        record_id: existing.id,
+        action: 'UPDATE',
+        actor_id: actor.id,
+        old_data: oldData as unknown as Record<string, unknown>,
+        new_data: existing as unknown as Record<string, unknown>,
+      });
+      saveLocalDb(db);
+      return structuredClone(existing);
+    }
+    const created: WeeklyReport = { id: uid('wrep'), ...fields, created_at: nowIso };
+    db.weeklyReports.unshift(created);
+    appendAudit(db, {
+      table_name: 'weekly_reports',
       record_id: created.id,
       action: 'INSERT',
       actor_id: actor.id,
@@ -4378,6 +4690,19 @@ async listDailyProgressReports(
     if (!quote || !visibleQuotes.some((q) => q.id === quotationId)) {
       throw new Error('Quotation not found.');
     }
+    if (resolveOrgRole(actor) !== 'admin') {
+      // Acceptance comes from the customer link (acceptQuotationByToken) or an Admin.
+      if (status === 'accepted') {
+        throw new Error('FORBIDDEN: Only the customer or an Administrator can accept a quotation.');
+      }
+      // A quote awaiting or refused MD approval can't be released by status edits.
+      if (
+        status === 'sent' &&
+        (quote.approval_status === 'pending' || quote.approval_status === 'rejected')
+      ) {
+        throw new Error('APPROVAL_REQUIRED: This quotation must be approved by an Administrator before sending.');
+      }
+    }
 
     const oldStatus = quote.status;
     quote.status = status;
@@ -4646,7 +4971,9 @@ async listDailyProgressReports(
     params: { phone?: string; email?: string; pan?: string; excludeLeadId?: string }
   ): Promise<DuplicateCheckResult> {
     const db = loadLocalDb();
-    requireActiveActor(db, actorId);
+    const actor = requireSalesOrAdminActor(db, actorId);
+    // Only reveal a client id the actor could open anyway (mirrors checkDuplicateClient).
+    const canOpenClient = (ownerId: string) => canManageSalesActivity(db, actor, ownerId);
     const normPhone = normalizePhone(params.phone);
     const normEmail = normalizeEmail(params.email);
     const cleanPan = params.pan ? params.pan.replace(/\s+/g, '').toUpperCase() : null;
@@ -4711,8 +5038,8 @@ async listDailyProgressReports(
           owner_name: owner?.full_name || 'Another Representative',
           ownerName: owner?.full_name || 'Another Representative',
           matched_name: client.contact_name,
-          client_id: client.id,
-          clientId: client.id,
+          client_id: canOpenClient(client.owner_id) ? client.id : null,
+          clientId: canOpenClient(client.owner_id) ? client.id : null,
         };
       }
 
@@ -4726,8 +5053,8 @@ async listDailyProgressReports(
           owner_name: owner?.full_name || 'Another Representative',
           ownerName: owner?.full_name || 'Another Representative',
           matched_name: client.contact_name,
-          client_id: client.id,
-          clientId: client.id,
+          client_id: canOpenClient(client.owner_id) ? client.id : null,
+          clientId: canOpenClient(client.owner_id) ? client.id : null,
         };
       }
     }
@@ -4943,6 +5270,8 @@ async listDailyProgressReports(
     const orgRole = resolveOrgRole(actor);
     const actorDept = normalizeDepartmentCode(actor.department_code ?? actor.role);
     const scopedIds = getScopedUserIdsForActor(db, actor);
+    // Leads are Sales data: other departments see none (same as listLeads).
+    if (orgRole !== 'admin' && actorDept !== 'sales') return null;
     const lead = (db.leads || []).find((l) => l.id === leadId && !l.is_deleted);
     if (!lead) return null;
     const copy = structuredClone(lead);
@@ -5236,6 +5565,8 @@ async listDailyProgressReports(
       rows: Array<Record<string, unknown>>;
       columnMapping: Record<string, string>;
       skipDuplicates?: boolean;
+      /** Owner of every imported lead; required when an Admin imports. */
+      ownerId?: string;
     }
   ): Promise<{
     importedCount: number;
@@ -5245,6 +5576,7 @@ async listDailyProgressReports(
   }> {
     const db = loadLocalDb();
     const actor = requireSalesOrAdminActor(db, actorId);
+    const importOwnerId = resolveSalesRecordOwner(db, actor, payload.ownerId);
 
     const { rows, columnMapping, skipDuplicates = true } = payload;
     let importedCount = 0;
@@ -5253,6 +5585,11 @@ async listDailyProgressReports(
     const addedLeads: Lead[] = [];
     const nowIso = new Date().toISOString();
     db.leads = db.leads || [];
+    // Rows already taken from this file. checkDuplicateLead reads saved data,
+    // which doesn't include them until the batch is saved at the end.
+    const batchPhones = new Set<string>();
+    const batchEmails = new Set<string>();
+    const batchPans = new Set<string>();
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -5274,6 +5611,25 @@ async listDailyProgressReports(
 
       const normPhone = normalizePhone(phone);
       const normEmail = normalizeEmail(email);
+
+      const cleanPan = pan ? pan.replace(/\s+/g, '').toUpperCase() : '';
+      const inBatchField =
+        cleanPan && batchPans.has(cleanPan)
+          ? 'pan'
+          : normPhone && batchPhones.has(normPhone)
+            ? 'phone'
+            : normEmail && batchEmails.has(normEmail)
+              ? 'email'
+              : null;
+      if (inBatchField && skipDuplicates) {
+        skippedCount++;
+        duplicateDetails.push({
+          row: i + 1,
+          reason: `Duplicate ${inBatchField} (repeated earlier in this file)`,
+          name,
+        });
+        continue;
+      }
 
       const dup = await this.checkDuplicateLead(actorId, { phone, email, pan });
       if (dup.is_duplicate && skipDuplicates) {
@@ -5332,7 +5688,7 @@ async listDailyProgressReports(
         marketing_consent: true,
         notes,
         status: 'new',
-        owner_id: actor.id,
+        owner_id: importOwnerId,
         first_contacted_at: null,
         is_deleted: false,
         created_at: nowIso,
@@ -5342,6 +5698,9 @@ async listDailyProgressReports(
       db.leads.unshift(newLead);
       addedLeads.push(newLead);
       importedCount++;
+      if (normPhone) batchPhones.add(normPhone);
+      if (normEmail) batchEmails.add(normEmail);
+      if (cleanPan) batchPans.add(cleanPan);
     }
 
     if (importedCount > 0) {
@@ -5580,20 +5939,30 @@ async listDailyProgressReports(
     if (patch.status && !isLeadManualStatus(patch.status)) {
       throw new Error(`INVALID_STATUS: ${patch.status} is not a valid lead status.`);
     }
-    if (patch.status && patch.status !== lead.status) {
-      if (!isValidLeadStatusTransition(lead.status, patch.status)) {
+    const isStatusChange = Boolean(patch.status && patch.status !== lead.status);
+    let deniedReason = '';
+    if (isStatusChange) {
+      if (!isValidLeadStatusTransition(lead.status, patch.status as LeadStatus)) {
         throw new Error(
           `INVALID_TRANSITION: ${lead.status} → ${patch.status} is not allowed.`
         );
       }
+      // Leaving Not Interested needs a logged reason: use Reopen.
+      if (lead.status === 'disqualified') {
+        throw new Error('USE_REOPEN_ACTION: Use Reopen to move a denied lead back into the pipeline.');
+      }
+      // Marking Not Interested needs a reason, same as denyLead.
+      if (patch.status === 'disqualified') {
+        deniedReason = (patch.denied_reason || '').trim();
+        if (deniedReason.length < 3) {
+          throw new Error('REASON_REQUIRED: Provide a reason (at least 3 characters).');
+        }
+      }
     }
-    if (
-      patch.owner_id &&
-      patch.owner_id !== lead.owner_id &&
-      orgRole !== 'admin' &&
-      orgRole !== 'team_lead'
-    ) {
-      throw new Error('FORBIDDEN: Only a Team Lead or Administrator can reassign leads.');
+    const isOwnerChange = Boolean(patch.owner_id && patch.owner_id !== lead.owner_id);
+    if (isOwnerChange) {
+      // Same rules as reassignLeadOwner: active Sales member, own team for a Team Lead.
+      requireSalesReassignTarget(db, actor, patch.owner_id as string, 'Leads');
     }
 
     const oldData = structuredClone(lead);
@@ -5627,9 +5996,15 @@ async listDailyProgressReports(
       ) {
         lead.first_contacted_at = nowIso;
       }
+      if (isStatusChange && patch.status === 'disqualified') {
+        lead.denied_reason = deniedReason;
+        lead.denied_at = nowIso;
+        lead.denied_by = actor.id;
+      }
     }
-    if (patch.owner_id && (orgRole === 'admin' || orgRole === 'team_lead')) {
-      lead.owner_id = patch.owner_id;
+    if (isOwnerChange) {
+      lead.owner_id = patch.owner_id as string;
+      moveOpenActivitiesToOwner(db, 'lead_id', lead.id, lead.owner_id, nowIso);
     }
     lead.updated_at = nowIso;
 
@@ -5653,7 +6028,15 @@ async listDailyProgressReports(
         changedFields.push(String(field));
       }
     }
-    if (patch.status && oldData.status !== patch.status) {
+    if (isStatusChange && patch.status === 'disqualified') {
+      appendLeadActivity(db, {
+        leadId: lead.id,
+        actorId: actor.id,
+        type: 'denied',
+        body: `Marked Not Interested: ${deniedReason}`,
+        metadata: { from: oldData.status, reason: deniedReason },
+      });
+    } else if (patch.status && oldData.status !== patch.status) {
       appendLeadActivity(db, {
         leadId: lead.id,
         actorId: actor.id,
@@ -6469,6 +6852,25 @@ export const crmStore = {
     }));
   },
 
+  async getWeeklyReports(filters?: { department?: Exclude<DepartmentCode, 'admin'>; weekStart?: string }) {
+    return crmService.listWeeklyReports(getCurrentActorId(), filters);
+  },
+
+  async getWeeklyReportStatus(weekStart?: string) {
+    return crmService.getWeeklyReportStatus(getCurrentActorId(), weekStart);
+  },
+
+  async submitWeeklyReport(input: {
+    week_start?: string;
+    work_completed: string;
+    pending_items?: string;
+    comments?: string;
+  }) {
+    const report = await crmService.submitWeeklyReport(getCurrentActorId(), input);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('crm-data-updated'));
+    return report;
+  },
+
   async saveDailyProgressLog(payload: {
     userId: string;
     logDate: string;
@@ -6554,6 +6956,7 @@ export const crmStore = {
       this.getSalesTargets(year, month).catch(() => []),
     ]);
 
+    const targetMonthKey = `${year}-${String(month).padStart(2, '0')}`;
     const leadStatusWeights: Record<LeadStatus, number> = {
       new: 0.2,
       contacted: 0.35,
@@ -6574,6 +6977,10 @@ export const crmStore = {
       const earningTargetNpr = target?.revenue_target_npr ?? 0;
 
       const userClients = activeClients.filter((c) => c.owner_id === p.id);
+      // Monthly targets are measured against clients onboarded in that month.
+      const monthClients = userClients.filter(
+        (c) => toKathmanduDateKey(c.converted_at || c.created_at || '').slice(0, 7) === targetMonthKey
+      );
       const userOpenLeads = activeLeads.filter(
         (l) => l.owner_id === p.id && l.status !== 'converted' && l.status !== 'disqualified'
       );
@@ -6586,7 +6993,8 @@ export const crmStore = {
 
       let leadsSimulatedNpr = 0;
       for (const l of userOpenLeads) {
-        const baseVal = l.estimated_value_npr ?? 0;
+        // The lead editor saves expected_value_npr; older data uses estimated_value_npr.
+        const baseVal = l.estimated_value_npr ?? l.expected_value_npr ?? 0;
         const weight = leadStatusWeights[l.status] ?? 0.2;
         leadsSimulatedNpr += Math.round(baseVal * weight);
       }
@@ -6602,8 +7010,13 @@ export const crmStore = {
         clientTarget,
         earningTargetNpr,
         onboardedClientsCount: userClients.length,
+        monthOnboardedClientsCount: monthClients.length,
         activeLeadsCount: userOpenLeads.length,
         confirmedEarningNpr,
+        monthConfirmedEarningNpr: monthClients.reduce(
+          (sum, c) => sum + Math.round(Number(c.onboarded_value_npr) || 0),
+          0
+        ),
         leadsSimulatedNpr,
         totalSimulatedEarningNpr,
       };
@@ -6771,7 +7184,7 @@ export const crmStore = {
         sourceType: act.type === 'follow_up' ? 'followup' : 'task',
         recordId: act.id,
         leadId: act.lead_id ?? null,
-        date: rawDate.slice(0, 10),
+        date: toKathmanduDateKey(rawDate),
         title: act.summary,
         clientOrCompany: client?.company_name || client?.contact_name || 'General Task',
         ownerId: act.user_id,
@@ -6785,7 +7198,7 @@ export const crmStore = {
 
     for (const lead of leadsList) {
       if (lead.is_deleted || lead.status === 'converted' || lead.status === 'disqualified') continue;
-      const dateStr = (lead.followup_date || lead.created_at).slice(0, 10);
+      const dateStr = toKathmanduDateKey(lead.followup_date || lead.created_at);
       const owner = profileMap.get(lead.owner_id);
       const status: CalendarEventStatus = lead.calendar_status || 'scheduled';
       events.push({
@@ -6915,12 +7328,17 @@ export const crmStore = {
 
     const db = loadLocalDb();
     const actorId = getCurrentActorId();
+    // Same scope as the calendar feed: the owner, their Sales Team Lead, or Admin.
+    const actor = requireActiveActor(db, actorId);
     const nowIso = new Date().toISOString();
     const [kind, recordId] = payload.eventId.split(':');
 
     if (kind === 'task') {
       const act = (db.activities || []).find((a) => a.id === recordId && !a.is_deleted);
       if (!act) throw new Error('Scheduled task not found.');
+      if (!canManageSalesActivity(db, actor, act.user_id)) {
+        throw new Error('FORBIDDEN: You can only update scheduled events assigned to you or your team.');
+      }
       act.calendar_status = payload.status;
       act.calendar_description = desc;
       act.outcome = desc;
@@ -6936,6 +7354,12 @@ export const crmStore = {
     } else if (kind === 'lead') {
       const lead = (db.leads || []).find((l) => l.id === recordId && !l.is_deleted);
       if (!lead) throw new Error('Scheduled lead follow-up not found.');
+      if (!canManageLeadRecord(db, actor, lead)) {
+        throw new Error('FORBIDDEN: You can only update follow-ups for your own or your team’s leads.');
+      }
+      if (lead.status === 'converted') {
+        throw new Error('LEAD_ALREADY_CONVERTED: Converted leads are read-only.');
+      }
       lead.calendar_status = payload.status;
       lead.calendar_description = desc;
       lead.calendar_lead_text = payload.status === 'lead' ? payload.leadText?.trim() || '' : null;
@@ -6960,7 +7384,7 @@ export const crmStore = {
       table_name: 'calendar_events',
       record_id: payload.eventId,
       action: 'UPDATE',
-      actor_id: actorId,
+      actor_id: actor.id,
       new_data: {
         status: payload.status,
         postponedDate: payload.postponedDate || null,

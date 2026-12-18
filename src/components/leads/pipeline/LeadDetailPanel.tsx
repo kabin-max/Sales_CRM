@@ -139,8 +139,12 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
       setError('A phone number or email is required.');
       return;
     }
-    if (draft.status === 'disqualified' && !draft.denied_reason?.trim() && lead.status !== 'disqualified') {
-      setError('A reason is required to mark this lead Not Interested.');
+    if (
+      draft.status === 'disqualified' &&
+      (draft.denied_reason?.trim().length ?? 0) < 3 &&
+      lead.status !== 'disqualified'
+    ) {
+      setError('A reason (at least 3 characters) is required to mark this lead Not Interested.');
       return;
     }
     try {
@@ -155,6 +159,10 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
         source: draft.source,
         interests: draft.interests,
         status: draft.status,
+        // The service needs a reason to mark a lead Not Interested.
+        ...(draft.status === 'disqualified' && lead.status !== 'disqualified'
+          ? { denied_reason: draft.denied_reason?.trim() || '' }
+          : {}),
         priority: draft.priority,
         expected_value_npr: draft.expected_value_npr,
         tags: draft.tags,
@@ -377,7 +385,8 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                   <select
                     className={inputClass}
                     value={draft.status}
-                    disabled={fieldsDisabled}
+                    disabled={fieldsDisabled || isDenied}
+                    title={isDenied ? 'Use Reopen lead to move it back into the pipeline' : undefined}
                     onChange={(event) => setField('status', event.target.value as LeadStatus)}
                   >
                     {LEAD_MANUAL_STATUSES.map((status) => (
@@ -390,6 +399,22 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                     )}
                   </select>
                 </div>
+                {draft.status === 'disqualified' && !isDenied && (
+                  <div className="col-span-2">
+                    <label htmlFor="lead-denied-reason" className={labelClass}>
+                      Reason for Not Interested <span className="text-rose-500">*</span>
+                    </label>
+                    <textarea
+                      id="lead-denied-reason"
+                      rows={2}
+                      className="crm-textarea text-xs"
+                      value={draft.denied_reason ?? ''}
+                      disabled={fieldsDisabled}
+                      onChange={(event) => setField('denied_reason', event.target.value)}
+                      placeholder="e.g. Budget not approved this year"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className={labelClass}>Priority</label>
                   <select

@@ -31,6 +31,7 @@ vi.mock('@/context/AuthContext', () => ({
 }));
 
 import { App } from '../../App';
+import { preloadAllPages } from '@/lib/lazyPage';
 import { ToastProvider } from '@/context/ToastContext';
 import { setAuthenticatedActorProfile } from '@/lib/crmStore';
 import { seedCrmTestState, seedCmsTestState, TEST_USERS } from './testFixtures';
@@ -40,7 +41,8 @@ import { resolveOrgRole } from '@/lib/rbac/permissions';
 const ROUTES = [
   '/', '/admin', '/admin/sales/dashboard', '/admin/hr/dashboard', '/admin/marketing/dashboard',
   '/admin/finance/dashboard', '/admin/support/dashboard', '/admin/workspace/dashboard',
-  '/admin/operations/dashboard', '/admin/sales', '/admin/team', '/admin/permissions',
+  '/admin/operations/dashboard', '/admin/sales', '/admin/team',
+  '/admin/team-lead-view/sales', '/admin/team-lead-view/support', '/admin/team-lead-view/hr',
   '/admin/audit-security', '/admin/sales/leads', '/admin/sales/clients', '/admin/sales/follow-ups',
   '/admin/sales/deals', '/admin/sales/partners', '/admin/sales/inquiries', '/admin/support/tickets',
   '/admin/support/inquiries', '/admin/support/consultations', '/admin/support/ops-handoffs',
@@ -159,7 +161,10 @@ async function renderRoute(path: string | { pathname: string; state?: unknown })
   }
 }
 
-beforeAll(() => {
+beforeAll(async () => {
+  // Pages are lazy; load them up front so each route renders its real page,
+  // not the Suspense fallback, within the per-route wait.
+  await preloadAllPages();
   window.scrollTo = () => {};
   Element.prototype.scrollIntoView ??= function scrollIntoView() {};
   if (!window.matchMedia) {
@@ -169,7 +174,7 @@ beforeAll(() => {
   }
   (globalThis as any).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
   (globalThis as any).IntersectionObserver ??= class { observe() {} unobserve() {} disconnect() {} };
-});
+}, 120_000);
 
 beforeEach(async () => {
   await seedCrmTestState();

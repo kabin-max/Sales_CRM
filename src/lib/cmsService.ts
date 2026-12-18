@@ -35,6 +35,12 @@ import type {
   CmsSupportTicketStatus,
 } from '@/types/cms';
 import { getKathmanduDateString } from './formatters';
+import {
+  canAssignThisInquiry,
+  evaluateInquiryAssignment,
+  isInquiryTeamLead,
+  teamLeadInquiryScopeIds,
+} from './inquiryAssignment';
 
 const CMS_STORAGE_KEY = 'digo_sales_crm_cms_v2';
 const LEGACY_CMS_STORAGE_KEY = 'digo_sales_crm_cms_v1';
@@ -2359,7 +2365,14 @@ export const cmsService = {
   // -------------------------------------------------------------------------
   // INQUIRIES, CONSULTATIONS & PRODUCT QUERIES
   // -------------------------------------------------------------------------
-  async listInquiries(actor?: Partial<CmsActorLike> | null): Promise<CmsInquiry[]> {
+  /**
+   * @param options.profiles Active directory, used to scope a non-manage Team
+   *   Lead (e.g. Sales TL) to inquiries held by themselves or their own team.
+   */
+  async listInquiries(
+    actor?: Partial<CmsActorLike> | null,
+    options?: { profiles?: Profile[] }
+  ): Promise<CmsInquiry[]> {
     const resolvedActor = resolveCurrentActor(actor);
     const granted = resolvePermissions(resolvedActor as Profile);
     const isAdmin = resolveDepartmentCode(resolvedActor as Profile) === 'admin';
@@ -2368,17 +2381,32 @@ export const cmsService = {
 
     if (!canManageAll && !canViewAssigned) return [];
 
+    // Who a scoped viewer may see: just themselves, or (team lead) their team.
+    // Employees stay on their own queue even when their department manages inquiries.
+    const viewsAll = canManageAll && !isStrictEmployee(resolvedActor);
+    const scopeIds: string[] | null =
+      viewsAll || !resolvedActor?.id
+        ? null
+        : isInquiryTeamLead(resolvedActor as Profile)
+          ? teamLeadInquiryScopeIds(resolvedActor as Profile, options?.profiles || [])
+          : [resolvedActor.id];
+    const inScope = (inq: CmsInquiry) =>
+      !scopeIds ||
+      (Boolean(inq.assigned_to) && scopeIds.includes(String(inq.assigned_to))) ||
+      (resolvedActor ? isAssignedToEmployee(inq, resolvedActor) : false);
+
     if (isCmsBridgeEnabled) {
-      return bridgeQuery<CmsInquiry[]>(
+      const rows = await bridgeQuery<CmsInquiry[]>(
         { table: 'inquiries', order: { column: 'created_at', ascending: false } },
         resolvedActor
       );
+      return rows.filter(inScope);
     }
 
     if (isSupabaseConfigured && supabase) {
       let query = supabase.from('inquiries').select('*').order('created_at', { ascending: false });
-      if (!canManageAll && resolvedActor?.id) {
-        query = query.eq('assigned_to', resolvedActor.id);
+      if (scopeIds) {
+        query = query.in('assigned_to', scopeIds);
       }
       const { data, error } = await query;
       if (error) throw error;
@@ -2386,11 +2414,8 @@ export const cmsService = {
     }
 
     const db = loadCmsDb();
-    const scopedToAssigned = isStrictEmployee(resolvedActor) || !canManageAll;
     return db.inquiries
-      .filter((inq) =>
-        scopedToAssigned && resolvedActor ? isAssignedToEmployee(inq, resolvedActor) : true
-      )
+      .filter(inScope)
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   },
 
@@ -2401,10 +2426,15 @@ export const cmsService = {
       assigned_to?: string | null;
       assigned_name?: string | null;
       assigned_email?: string | null;
+      transfer_reason?: string | null;
+      transferred_by?: string | null;
+      transferred_by_name?: string | null;
+      transferred_from_department?: string | null;
+      transferred_at?: string | null;
     },
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
-    if ('assigned_to' in updates || 'assigned_email' in updates) {
+    if ('assigned_to' in updates || 'assigned_email' in updates || 'transfer_reason' in updates) {
       assertCanAssign(actor);
     }
     if (isCmsBridgeEnabled) {
@@ -2430,21 +2460,45 @@ export const cmsService = {
     saveCmsDb(db);
   },
 
+  /**
+   * Assigns an inquiry. Team Leads may pick anyone in their own department, or
+   * hand it to another inquiry department's Team Lead with a reason (stored on
+   * the inquiry). Returns the fields written so callers can update local state.
+   */
   async assignInquiry(
-    id: string,
-    params: { assignedTo: string | null; assignedName?: string | null; assignedEmail?: string | null },
+    inquiry: Pick<CmsInquiry, 'id' | 'assigned_to'>,
+    params: { target: Profile | null; reason?: string | null; profiles?: Profile[] },
     actor?: Partial<CmsActorLike> | null
-  ): Promise<void> {
-    return this.updateInquiry(
-      id,
-      {
-        assigned_to: params.assignedTo,
-        assigned_name: params.assignedName ?? null,
-        assigned_email: params.assignedEmail ?? null,
-        status: params.assignedTo ? 'assigned' : 'new',
-      },
-      actor
-    );
+  ): Promise<Partial<CmsInquiry>> {
+    const resolvedActor = resolveCurrentActor(actor) as Profile | null;
+    if (!resolvedActor) {
+      throw new Error('FORBIDDEN: Sign in to assign inquiries.');
+    }
+    if (!canAssignThisInquiry(resolvedActor, inquiry, params.profiles || [])) {
+      throw new Error('FORBIDDEN: You can only reassign inquiries held by you or your team.');
+    }
+    const decision = evaluateInquiryAssignment(resolvedActor, params.target, params.reason);
+    const target = params.target;
+
+    const updates: Partial<CmsInquiry> = {
+      assigned_to: target ? target.id : null,
+      assigned_name: target ? target.fullName || target.full_name || null : null,
+      assigned_email: target ? target.email : null,
+      status: target ? 'assigned' : 'new',
+    };
+    const reason = (params.reason || '').trim();
+    if (decision.kind === 'transfer' || (decision.kind === 'admin' && reason)) {
+      updates.transfer_reason = reason;
+      updates.transferred_by = resolvedActor.id;
+      updates.transferred_by_name =
+        resolvedActor.fullName || resolvedActor.full_name || resolvedActor.email || null;
+      updates.transferred_from_department =
+        decision.fromDepartment ?? resolveDepartmentCode(resolvedActor);
+      updates.transferred_at = new Date().toISOString();
+    }
+
+    await this.updateInquiry(inquiry.id, updates, resolvedActor);
+    return updates;
   },
 
   async deleteInquiry(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {

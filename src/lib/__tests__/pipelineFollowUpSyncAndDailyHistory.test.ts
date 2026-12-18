@@ -93,20 +93,41 @@ describe('Daily progress history', () => {
     await seedCrmTestState();
   });
 
-  it('reads and saves a report for a past date within 30 days', async () => {
+  it('keeps past reports read-only and separate from today', async () => {
     setActor(TEST_USERS.SALES_SITA);
     const today = getKathmanduDateString();
     const past = getKathmanduDateString(new Date(Date.now() - 5 * 86400000));
 
-    await crmStore.saveDailyProgressLog({
-      userId: TEST_USERS.SALES_SITA,
-      logDate: past,
-      callsCount: 3,
-      meetingsCount: 1,
-      highlights: 'Past report',
+    // Past reports can't be submitted or rewritten through the service.
+    await expect(
+      crmStore.saveDailyProgressLog({
+        userId: TEST_USERS.SALES_SITA,
+        logDate: past,
+        callsCount: 3,
+        meetingsCount: 1,
+        highlights: 'Past report',
+        blockers: 'None',
+        tomorrowPriorities: 'Follow up',
+      })
+    ).rejects.toThrow(/REPORT_LOCKED/);
+
+    // A report saved on that day is still readable.
+    const db = loadLocalDb();
+    db.dailyLogs.unshift({
+      id: 'dlog-past-sita',
+      user_id: TEST_USERS.SALES_SITA,
+      log_date: past,
+      calls_count: 3,
+      meetings_count: 1,
+      followups_completed: 0,
+      summary_note: 'Past report',
       blockers: 'None',
-      tomorrowPriorities: 'Follow up',
+      priorities: 'Follow up',
+      submitted_at: `${past}T12:00:00.000Z`,
+      created_at: `${past}T12:00:00.000Z`,
+      updated_at: `${past}T12:00:00.000Z`,
     });
+    saveLocalDb(db);
 
     const pastLogs = await crmStore.getDailyProgressLogs(past);
     const pastLog = pastLogs.find((log) => (log.userId || log.user_id) === TEST_USERS.SALES_SITA);

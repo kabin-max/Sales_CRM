@@ -1,11 +1,5 @@
 {
-  "settings": {
-    "id": 1,
-    "company_name": "Digo Solution",
-    "default_usd_to_npr": 135.5,
-    "timezone": "Asia/Kathmandu",
-    "updated_at": "2026-12-04T06:22:56.636Z"
-  },
+  "settings": [],
   "profiles": [
     {
       "id": "08ffb20c-a817-4604-a80d-1605dc25eb24",
@@ -38,7 +32,8 @@
       "org_role": "team_lead",
       "manager_id": null,
       "deactivated_at": null,
-      "deactivated_by": null
+      "deactivated_by": null,
+      "avatar_url": null
     },
     {
       "id": "e07079ab-d571-437a-a5c1-e094314fdb75",
@@ -57,7 +52,8 @@
       "org_role": "employee",
       "manager_id": null,
       "deactivated_at": null,
-      "deactivated_by": null
+      "deactivated_by": null,
+      "avatar_url": null
     },
     {
       "id": "usr-1796556103086-dhz7j5z",
@@ -96,7 +92,8 @@
       "created_at": "2026-12-06T11:23:07.675Z",
       "updated_at": "2026-12-07T09:47:37.401Z",
       "deactivated_at": "2026-12-07T09:47:37.401Z",
-      "deactivated_by": "08ffb20c-a817-4604-a80d-1605dc25eb24"
+      "deactivated_by": "08ffb20c-a817-4604-a80d-1605dc25eb24",
+      "avatar_url": null
     },
     {
       "id": "dev-seed-a",
@@ -569,6 +566,37 @@
       "created_by": "dev-seed-b",
       "created_at": "2026-12-08T11:21:13.491Z",
       "updated_at": "2026-12-08T11:21:13.491Z"
+    },
+    {
+      "id": "222ad703-5e74-4071-906a-815a96b3ddc2",
+      "owner_id": "dev-seed-b",
+      "contact_name": "kaka",
+      "company_name": "kaka",
+      "phone": "+977-789645854",
+      "phone_normalized": "789645854",
+      "email": "k@k.c",
+      "email_normalized": "k@k.c",
+      "address": "Lalitpur",
+      "city": "Lalitpur",
+      "services": [
+        "AWS resale/billing",
+        "HulakZen"
+      ],
+      "pan": "987452",
+      "source": "phone_call",
+      "tags": [
+        "AWS resale/billing",
+        "HulakZen"
+      ],
+      "notes": "Converted from Lead (1c24616a-ef62-4c24-a314-f75e66960617). for hulakzen",
+      "source_lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "converted_at": "2026-12-18T04:49:05.448Z",
+      "onboarded_value_npr": 12000,
+      "last_contacted_at": "2026-12-18T04:47:31.832Z",
+      "is_deleted": false,
+      "created_by": "dev-seed-b",
+      "created_at": "2026-12-18T04:49:05.448Z",
+      "updated_at": "2026-12-18T04:49:05.448Z"
     }
   ],
   "deals": [
@@ -771,16 +799,50 @@
       "deal_id": null,
       "user_id": "dev-seed-b",
       "type": "call",
-      "outcome": null,
+      "outcome": "Completed",
       "notes": "plan",
       "summary": "Call: ttt",
-      "occurred_at": "2026-12-10T06:20:59.351Z",
+      "occurred_at": "2026-12-18T04:50:29.317Z",
       "is_task": true,
       "due_at": "2026-12-12T12:05:00+05:45",
-      "completed_at": null,
+      "completed_at": "2026-12-18T04:50:29.317Z",
       "is_deleted": false,
       "created_at": "2026-12-10T06:20:59.351Z",
-      "updated_at": "2026-12-10T06:20:59.351Z"
+      "updated_at": "2026-12-18T04:50:29.317Z"
+    },
+    {
+      "id": "d6549bc9-bb7f-48f9-83a1-066f07629f96",
+      "client_id": null,
+      "lead_id": "b7a3a24c-cab1-46fe-8883-f0b6a79c8f19",
+      "user_id": "dev-seed-b",
+      "type": "call",
+      "outcome": null,
+      "notes": "regarding the cost",
+      "summary": "Call: ttt",
+      "occurred_at": "2026-12-18T04:48:01.848Z",
+      "is_task": true,
+      "due_at": "2026-12-30T10:32:00+05:45",
+      "completed_at": null,
+      "is_deleted": false,
+      "created_at": "2026-12-18T04:48:01.848Z",
+      "updated_at": "2026-12-18T04:48:01.848Z"
+    },
+    {
+      "id": "b8efca2f-1abf-4167-a94d-5c2aa8d4a392",
+      "client_id": "222ad703-5e74-4071-906a-815a96b3ddc2",
+      "lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "user_id": "dev-seed-b",
+      "type": "call",
+      "outcome": null,
+      "notes": "reagrding the call",
+      "summary": "Call: kaka",
+      "occurred_at": "2026-12-18T04:48:27.802Z",
+      "is_task": true,
+      "due_at": "2026-12-23T10:33:00+05:45",
+      "completed_at": null,
+      "is_deleted": false,
+      "created_at": "2026-12-18T04:48:27.802Z",
+      "updated_at": "2026-12-18T04:49:05.448Z"
     }
   ],
   "dailyLogs": [
@@ -850,6 +912,209 @@
     }
   ],
   "auditLogs": [
+    {
+      "id": 1059,
+      "table_name": "activities",
+      "record_id": "2fe70a63-6ec4-4af6-a1c1-4ec5cdf40bd6",
+      "action": "UPDATE",
+      "actor_id": "dev-seed-b",
+      "old_data": {
+        "id": "2fe70a63-6ec4-4af6-a1c1-4ec5cdf40bd6",
+        "client_id": null,
+        "lead_id": "b7a3a24c-cab1-46fe-8883-f0b6a79c8f19",
+        "deal_id": null,
+        "user_id": "dev-seed-b",
+        "type": "call",
+        "outcome": null,
+        "notes": "plan",
+        "summary": "Call: ttt",
+        "occurred_at": "2026-12-10T06:20:59.351Z",
+        "is_task": true,
+        "due_at": "2026-12-12T12:05:00+05:45",
+        "completed_at": null,
+        "is_deleted": false,
+        "created_at": "2026-12-10T06:20:59.351Z",
+        "updated_at": "2026-12-10T06:20:59.351Z"
+      },
+      "new_data": {
+        "id": "2fe70a63-6ec4-4af6-a1c1-4ec5cdf40bd6",
+        "client_id": null,
+        "lead_id": "b7a3a24c-cab1-46fe-8883-f0b6a79c8f19",
+        "deal_id": null,
+        "user_id": "dev-seed-b",
+        "type": "call",
+        "outcome": "Completed",
+        "notes": "plan",
+        "summary": "Call: ttt",
+        "occurred_at": "2026-12-18T04:50:29.317Z",
+        "is_task": true,
+        "due_at": "2026-12-12T12:05:00+05:45",
+        "completed_at": "2026-12-18T04:50:29.317Z",
+        "is_deleted": false,
+        "created_at": "2026-12-10T06:20:59.351Z",
+        "updated_at": "2026-12-18T04:50:29.317Z"
+      },
+      "changed_fields": [
+        "outcome",
+        "occurred_at",
+        "completed_at"
+      ],
+      "created_at": "2026-12-18T04:50:29.317Z"
+    },
+    {
+      "id": 1058,
+      "table_name": "leads",
+      "record_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "action": "UPDATE",
+      "actor_id": "dev-seed-b",
+      "old_data": null,
+      "new_data": {
+        "status": "converted",
+        "converted_client_id": "222ad703-5e74-4071-906a-815a96b3ddc2"
+      },
+      "changed_fields": null,
+      "created_at": "2026-12-18T04:49:05.451Z"
+    },
+    {
+      "id": 1057,
+      "table_name": "clients",
+      "record_id": "222ad703-5e74-4071-906a-815a96b3ddc2",
+      "action": "INSERT",
+      "actor_id": "dev-seed-b",
+      "old_data": null,
+      "new_data": {
+        "id": "222ad703-5e74-4071-906a-815a96b3ddc2",
+        "source_lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+        "owner_id": "dev-seed-b"
+      },
+      "changed_fields": null,
+      "created_at": "2026-12-18T04:49:05.451Z"
+    },
+    {
+      "id": 1056,
+      "table_name": "leads",
+      "record_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "action": "UPDATE",
+      "actor_id": "dev-seed-b",
+      "old_data": {
+        "status": "contacted"
+      },
+      "new_data": {
+        "status": "qualified"
+      },
+      "changed_fields": [
+        "status"
+      ],
+      "created_at": "2026-12-18T04:48:51.602Z"
+    },
+    {
+      "id": 1055,
+      "table_name": "activities",
+      "record_id": "b8efca2f-1abf-4167-a94d-5c2aa8d4a392",
+      "action": "INSERT",
+      "actor_id": "dev-seed-b",
+      "old_data": null,
+      "new_data": {
+        "id": "b8efca2f-1abf-4167-a94d-5c2aa8d4a392",
+        "client_id": null,
+        "lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+        "user_id": "dev-seed-b",
+        "type": "call",
+        "outcome": null,
+        "notes": "reagrding the call",
+        "summary": "Call: kaka",
+        "occurred_at": "2026-12-18T04:48:27.802Z",
+        "is_task": true,
+        "due_at": "2026-12-23T10:33:00+05:45",
+        "completed_at": null,
+        "is_deleted": false,
+        "created_at": "2026-12-18T04:48:27.802Z",
+        "updated_at": "2026-12-18T04:48:27.802Z"
+      },
+      "changed_fields": null,
+      "created_at": "2026-12-18T04:48:27.802Z"
+    },
+    {
+      "id": 1054,
+      "table_name": "activities",
+      "record_id": "d6549bc9-bb7f-48f9-83a1-066f07629f96",
+      "action": "INSERT",
+      "actor_id": "dev-seed-b",
+      "old_data": null,
+      "new_data": {
+        "id": "d6549bc9-bb7f-48f9-83a1-066f07629f96",
+        "client_id": null,
+        "lead_id": "b7a3a24c-cab1-46fe-8883-f0b6a79c8f19",
+        "user_id": "dev-seed-b",
+        "type": "call",
+        "outcome": null,
+        "notes": "regarding the cost",
+        "summary": "Call: ttt",
+        "occurred_at": "2026-12-18T04:48:01.848Z",
+        "is_task": true,
+        "due_at": "2026-12-30T10:32:00+05:45",
+        "completed_at": null,
+        "is_deleted": false,
+        "created_at": "2026-12-18T04:48:01.848Z",
+        "updated_at": "2026-12-18T04:48:01.848Z"
+      },
+      "changed_fields": null,
+      "created_at": "2026-12-18T04:48:01.849Z"
+    },
+    {
+      "id": 1053,
+      "table_name": "leads",
+      "record_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "action": "UPDATE",
+      "actor_id": "dev-seed-b",
+      "old_data": {
+        "status": "new"
+      },
+      "new_data": {
+        "status": "contacted"
+      },
+      "changed_fields": [
+        "status"
+      ],
+      "created_at": "2026-12-18T04:47:31.832Z"
+    },
+    {
+      "id": 1052,
+      "table_name": "leads",
+      "record_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "action": "INSERT",
+      "actor_id": "dev-seed-b",
+      "old_data": null,
+      "new_data": {
+        "id": "1c24616a-ef62-4c24-a314-f75e66960617",
+        "name": "kaka",
+        "company_name": "kaka",
+        "phone": "+977-789645854",
+        "phone_normalized": "789645854",
+        "email": "k@k.c",
+        "email_normalized": "k@k.c",
+        "city": "Lalitpur",
+        "pan": "987452",
+        "source": "phone_call",
+        "interests": [
+          "AWS resale/billing",
+          "HulakZen"
+        ],
+        "marketing_consent": true,
+        "notes": "for hulakzen",
+        "status": "new",
+        "priority": "medium",
+        "tags": [],
+        "board_position": 0,
+        "owner_id": "dev-seed-b",
+        "first_contacted_at": null,
+        "is_deleted": false,
+        "created_at": "2026-12-18T04:47:09.581Z",
+        "updated_at": "2026-12-18T04:47:09.581Z"
+      },
+      "changed_fields": null,
+      "created_at": "2026-12-18T04:47:09.582Z"
+    },
     {
       "id": 1051,
       "table_name": "daily_progress_logs",
@@ -2551,8 +2816,8 @@
     "validity_days_aws": 7,
     "nrb_selling_rate": 135.5,
     "quote_terms_text": "1. Validity: 15 days from issuance (7 days for AWS lines subject to USD FX fluctuations).\n2. Payment Terms: 100% advance for AWS resale credits and SaaS subscriptions; 50% advance for DevOps and consulting milestones.\n3. Tax: Prices quoted are subject to 13% Nepal Value Added Tax (VAT) unless statutory exemption certificate is provided.\n4. Currency & Exchange: AWS consumption is denominated in USD and invoiced in NPR at the prevailing NRB selling rate on date of invoice.\n5. Acceptance: Acceptance of this quotation via digital signature or written confirmation forms a binding agreement.",
-    "effective_from": "2026-12-04",
-    "updated_at": "2026-12-04T06:22:56.636Z",
+    "effective_from": "2026-12-07",
+    "updated_at": "2026-12-07T11:24:15.592Z",
     "updated_by": ""
   },
   "quotations": [],
@@ -2728,13 +2993,159 @@
       "first_contacted_at": "2026-12-09T10:06:42.413Z",
       "is_deleted": false,
       "created_at": "2026-12-09T06:23:36.678Z",
-      "updated_at": "2026-12-10T06:20:59.352Z",
-      "followup_date": "2026-12-12"
+      "updated_at": "2026-12-18T04:50:29.317Z",
+      "followup_date": "2026-12-30"
+    },
+    {
+      "id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "name": "kaka",
+      "company_name": "kaka",
+      "phone": "+977-789645854",
+      "phone_normalized": "789645854",
+      "email": "k@k.c",
+      "email_normalized": "k@k.c",
+      "city": "Lalitpur",
+      "pan": "987452",
+      "source": "phone_call",
+      "interests": [
+        "AWS resale/billing",
+        "HulakZen"
+      ],
+      "marketing_consent": true,
+      "notes": "for hulakzen",
+      "status": "converted",
+      "priority": "medium",
+      "tags": [],
+      "board_position": 0,
+      "owner_id": "dev-seed-b",
+      "first_contacted_at": "2026-12-18T04:47:31.832Z",
+      "is_deleted": false,
+      "created_at": "2026-12-18T04:47:09.581Z",
+      "updated_at": "2026-12-18T04:49:05.448Z",
+      "followup_date": "2026-12-23",
+      "converted_client_id": "222ad703-5e74-4071-906a-815a96b3ddc2",
+      "converted_at": "2026-12-18T04:49:05.448Z"
     }
   ],
   "leadNotes": [],
-  "leadActivities": [],
-  "handoffTasks": [],
+  "leadActivities": [
+    {
+      "id": "837ee5be-e467-4858-b27e-0005d28d98f1",
+      "lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "actor_id": "dev-seed-b",
+      "type": "created",
+      "body": "Lead created for kaka",
+      "metadata": {
+        "source": "phone_call"
+      },
+      "created_at": "2026-12-18T04:47:09.582Z"
+    },
+    {
+      "id": "87b98e8f-afb9-4a4e-8cde-a8a0f1a82534",
+      "lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "actor_id": "dev-seed-b",
+      "type": "status_changed",
+      "body": "Status changed from new to contacted",
+      "metadata": {
+        "from": "new",
+        "to": "contacted"
+      },
+      "created_at": "2026-12-18T04:47:31.832Z"
+    },
+    {
+      "id": "480de8d1-751d-41f4-9028-b1633a89c20d",
+      "lead_id": "b7a3a24c-cab1-46fe-8883-f0b6a79c8f19",
+      "actor_id": "dev-seed-b",
+      "type": "followup_added",
+      "body": "Call: ttt on 2026-12-30",
+      "metadata": {
+        "activity_id": "d6549bc9-bb7f-48f9-83a1-066f07629f96",
+        "type": "call",
+        "due_at": "2026-12-30T10:32:00+05:45"
+      },
+      "created_at": "2026-12-18T04:48:01.859Z"
+    },
+    {
+      "id": "c12d66cb-20c3-4a8c-9e1f-67bc59908d7d",
+      "lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "actor_id": "dev-seed-b",
+      "type": "followup_added",
+      "body": "Call: kaka on 2026-12-23",
+      "metadata": {
+        "activity_id": "b8efca2f-1abf-4167-a94d-5c2aa8d4a392",
+        "type": "call",
+        "due_at": "2026-12-23T10:33:00+05:45"
+      },
+      "created_at": "2026-12-18T04:48:27.809Z"
+    },
+    {
+      "id": "669b41e8-9212-4972-bf60-fc06477d81e6",
+      "lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "actor_id": "dev-seed-b",
+      "type": "status_changed",
+      "body": "Status changed from contacted to qualified",
+      "metadata": {
+        "from": "contacted",
+        "to": "qualified"
+      },
+      "created_at": "2026-12-18T04:48:51.602Z"
+    },
+    {
+      "id": "59d4c72a-06fa-4910-a5f6-2df12c293f87",
+      "lead_id": "1c24616a-ef62-4c24-a314-f75e66960617",
+      "actor_id": "dev-seed-b",
+      "type": "converted",
+      "body": "Converted to client kaka",
+      "metadata": {
+        "client_id": "222ad703-5e74-4071-906a-815a96b3ddc2",
+        "onboarded_value_npr": 12000
+      },
+      "created_at": "2026-12-18T04:49:05.451Z"
+    }
+  ],
+  "handoffTasks": [
+    {
+      "client_id": "222ad703-5e74-4071-906a-815a96b3ddc2",
+      "client_name": "kaka",
+      "company_name": "kaka",
+      "value_npr": 12000,
+      "business_line": "HulakZen",
+      "status": "pending",
+      "due_date": "2026-12-21",
+      "notes": "Auto-generated when the client was onboarded.",
+      "created_at": "2026-12-18T04:49:05.449Z",
+      "updated_at": "2026-12-18T04:49:05.449Z",
+      "id": "838bf606-00a4-4675-a5e7-854bbfeae5e5",
+      "department": "accounts",
+      "task_type": "invoice_issuance",
+      "title": "Issue 13% VAT Tax Invoice & TDS Notice - kaka - AWS resale/billing",
+      "description": "Generate IRD tax invoice for NPR 12,000 + 13% VAT (Total NPR 13,560). Request 1.5% TDS deposit slip (approx NPR 180).",
+      "assigned_to": "dev-seed-j",
+      "assigned_name": "Jeevan Test",
+      "invoice_amount_npr": 13560,
+      "tds_amount_npr": 180,
+      "payment_status": "unbilled"
+    },
+    {
+      "client_id": "222ad703-5e74-4071-906a-815a96b3ddc2",
+      "client_name": "kaka",
+      "company_name": "kaka",
+      "value_npr": 12000,
+      "business_line": "HulakZen",
+      "status": "pending",
+      "due_date": "2026-12-21",
+      "notes": "Auto-generated when the client was onboarded.",
+      "created_at": "2026-12-18T04:49:05.449Z",
+      "updated_at": "2026-12-18T04:49:05.449Z",
+      "id": "fce8308e-56c9-4b95-b7df-dab0a8a113ce",
+      "department": "ops",
+      "task_type": "project_kickoff",
+      "title": "HulakZen SaaS & Cloud API Provisioning - kaka - AWS resale/billing",
+      "description": "Provision HulakZen SaaS tenant, configure WhatsApp Business Cloud API webhooks and delivery credits.",
+      "assigned_to": "dev-seed-m",
+      "assigned_name": "Milan Test"
+    }
+  ],
   "employeeDocuments": [],
   "employeeContracts": [],
   "employeeTargets": [],
@@ -2827,5 +3238,6 @@
       "handledBy": null,
       "updatedAt": "2026-12-08T08:17:48.243Z"
     }
-  ]
+  ],
+  "cmsAssignments": {}
 }

@@ -209,7 +209,7 @@ describe('QA Audit: Sales Employee + Sales Team Lead + Admin', () => {
       source: 'referral',
       interests: ['AWS resale/billing'],
     });
-    await crmStore.updateLead(disqLead.id, { status: 'disqualified' });
+    await crmStore.updateLead(disqLead.id, { status: 'disqualified', denied_reason: 'Not a fit' });
     let disqConvertBlocked = false;
     try {
       await crmStore.convertLead(disqLead.id);

@@ -248,6 +248,12 @@ export interface CmsInquiry {
   assigned_to?: string | null;
   assigned_name?: string | null;
   assigned_email?: string | null;
+  /** Set when a Team Lead hands the inquiry to another department's Team Lead. */
+  transfer_reason?: string | null;
+  transferred_by?: string | null;
+  transferred_by_name?: string | null;
+  transferred_from_department?: string | null;
+  transferred_at?: string | null;
   created_at: string;
 }
 

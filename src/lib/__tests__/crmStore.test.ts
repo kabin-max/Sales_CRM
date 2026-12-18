@@ -309,6 +309,8 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
         source: 'phone_call',
         interests: ['AWS resale/billing', 'DevOps/migration'],
         notes: 'Inquired via phone call about AWS billing consolidation in NPR with VAT.',
+        // The default actor is Admin, who must hand new leads to a Sales owner.
+        owner_id: TEST_USERS.SALES_SITA,
       });
 
       expect(created.id).toBeDefined();
@@ -362,6 +364,7 @@ describe('Sales CRM Core Data Layer & Business Logic', () => {
           notes: 'Notes',
         },
         skipDuplicates: true,
+        ownerId: TEST_USERS.SALES_SITA,
       });
 
       expect(importResult.importedCount).toBe(1);

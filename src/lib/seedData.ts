@@ -27,6 +27,7 @@ import type {
   SalesTarget,
   UserInvitation,
   WorkspaceInternalRequest,
+  WeeklyReport,
   WorkspaceLeaveRequest,
 } from '@/types/crm';
 
@@ -60,6 +61,7 @@ export interface CrmDatabaseState {
   internalRequests: InternalRequest[];
   workspaceLeaveRequests: WorkspaceLeaveRequest[];
   workspaceInternalRequests: WorkspaceInternalRequest[];
+  weeklyReports: WeeklyReport[];
 }
 
 export function createEmptyDatabaseState(): CrmDatabaseState {
@@ -156,5 +158,6 @@ export function createEmptyDatabaseState(): CrmDatabaseState {
     internalRequests: [],
     workspaceLeaveRequests: [],
     workspaceInternalRequests: [],
+    weeklyReports: [],
   };
 }

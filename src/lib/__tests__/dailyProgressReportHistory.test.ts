@@ -24,6 +24,27 @@ function dateDaysAgo(days: number): string {
 
 async function submitReport(userId: string, logDate: string, note: string) {
   setActor(userId);
+  if (logDate !== getKathmanduDateString()) {
+    // Only today's report can be submitted now; seed past ones as saved records.
+    const db = loadLocalDb();
+    const stamp = `${logDate}T12:00:00.000Z`;
+    db.dailyLogs.unshift({
+      id: `dlog-${userId}-${logDate}`,
+      user_id: userId,
+      log_date: logDate,
+      calls_count: 2,
+      meetings_count: 1,
+      followups_completed: 0,
+      summary_note: note,
+      blockers: null,
+      priorities: 'Next step',
+      submitted_at: stamp,
+      created_at: stamp,
+      updated_at: stamp,
+    });
+    saveLocalDb(db);
+    return;
+  }
   await crmStore.saveDailyProgressLog({
     userId,
     logDate,

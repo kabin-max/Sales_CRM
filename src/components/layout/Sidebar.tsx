@@ -6,7 +6,6 @@ import {
   CheckSquare,
   ChartBar,
   ShieldCheck,
-  LockKey,
   FileText,
   UserPlus,
   ClipboardText,
@@ -58,7 +57,6 @@ type IconComponent = React.ComponentType<IconProps>;
 const NAV_ICON_MAP: Record<string, IconComponent> = {
   'admin-overview': ShieldCheck,
   'admin-employees': Users,
-  'admin-permissions': LockKey,
   'admin-audit': FileText,
   'admin-sales-dashboard': SquaresFour,
   'admin-marketing-dashboard': Sparkle,

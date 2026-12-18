@@ -705,9 +705,10 @@ export const TeamPage: React.FC = () => {
                     (perf?.earningTargetNpr ?? 0) > 0;
 
                   const clientTarget = perf?.clientTarget ?? 5;
-                  const onboardedClients = perf?.onboardedClientsCount ?? 0;
+                  // Monthly targets compare against this month's onboarding.
+                  const onboardedClients = perf?.monthOnboardedClientsCount ?? 0;
                   const earningTarget = perf?.earningTargetNpr ?? 0;
-                  const confirmedEarning = perf?.confirmedEarningNpr ?? 0;
+                  const confirmedEarning = perf?.monthConfirmedEarningNpr ?? 0;
                   const totalSim = perf?.totalSimulatedEarningNpr ?? 0;
 
                   const clientPct =
