@@ -9,6 +9,8 @@
  * 2. Resolve the employee through the read-only RPC `lookup_login_profile`
  *    (migration 024). Inactive accounts are refused.
  */
+import { verifyTestLoginRequest } from '../testLogin.ts';
+
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface MarketingActor {
@@ -24,6 +26,8 @@ export interface IdentityConfig {
   allowedDomains: string[];
   supabaseUrl: string;
   supabaseAnonKey: string;
+  /** TEST_LOGIN_EMAILS secret (see ../testLogin.ts). */
+  testLoginEmails?: string;
   fetch?: FetchLike;
   now?: () => number;
 }
@@ -79,6 +83,24 @@ export async function resolveMarketingActor(token: string, cfg: IdentityConfig):
     tokenCache.set(token, { email, expiresAt: Math.min(exp, now() + 300_000) });
   }
 
+  return lookupMarketingActor(email, cfg);
+}
+
+/** Google token, or an allowed test account's Supabase session. */
+export async function resolveMarketingRequest(req: Request, cfg: IdentityConfig): Promise<MarketingActor> {
+  const testEmail = await verifyTestLoginRequest(req, {
+    supabaseUrl: cfg.supabaseUrl,
+    supabaseAnonKey: cfg.supabaseAnonKey,
+    emails: cfg.testLoginEmails,
+    fetch: cfg.fetch,
+  });
+  if (testEmail) return lookupMarketingActor(testEmail, cfg);
+  return resolveMarketingActor(req.headers.get('x-google-access-token') ?? '', cfg);
+}
+
+async function lookupMarketingActor(email: string, cfg: IdentityConfig): Promise<MarketingActor> {
+  const now = cfg.now ?? Date.now;
+  const f = cfg.fetch ?? ((i: string, init?: RequestInit) => fetch(i, init));
   const cached = actorCache.get(email);
   if (cached && cached.expiresAt > now()) return cached.actor;
   let rows: unknown;

@@ -10,6 +10,7 @@
  */
 import { HrError, type Actor, type OrgRole } from './types.ts';
 import { normalizeDept } from './policy.ts';
+import { verifyTestLoginRequest } from '../testLogin.ts';
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -18,6 +19,8 @@ export interface IdentityConfig {
   allowedDomains: string[];
   sharedSupabaseUrl: string;
   sharedSupabaseAnonKey: string;
+  /** TEST_LOGIN_EMAILS secret (see ../testLogin.ts). */
+  testLoginEmails?: string;
   fetch?: FetchLike;
   now?: () => number;
 }
@@ -71,6 +74,17 @@ export async function verifyGoogleAccessToken(token: string, cfg: IdentityConfig
   if (exp <= now()) throw unauthorized('Your session has expired. Sign in again.');
   remember(tokenCache, token, email, Math.min(exp, now() + TOKEN_CACHE_MS));
   return email;
+}
+
+/** Google token, or an allowed test account's Supabase session. */
+export async function resolveHrRequest(req: Request, cfg: IdentityConfig): Promise<Actor> {
+  const testEmail = await verifyTestLoginRequest(req, {
+    supabaseUrl: cfg.sharedSupabaseUrl,
+    supabaseAnonKey: cfg.sharedSupabaseAnonKey,
+    emails: cfg.testLoginEmails,
+    fetch: cfg.fetch,
+  });
+  return lookupActor(testEmail ?? (await verifyGoogleAccessToken(req.headers.get('x-google-access-token') ?? '', cfg)), cfg);
 }
 
 function orgRole(dept: string, raw: string | null): OrgRole {

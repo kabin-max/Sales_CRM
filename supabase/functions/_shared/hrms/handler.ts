@@ -9,7 +9,7 @@
  * everything else only the CRM origins (CORS_ALLOWED_ORIGINS).
  */
 import { HrContext } from './context.ts';
-import { lookupActor, verifyGoogleAccessToken, type IdentityConfig } from './identity.ts';
+import { resolveHrRequest, type IdentityConfig } from './identity.ts';
 import type { AtsProvider, FileStore, HrRepo, Mailer } from './repo.ts';
 import { hrErrorResponse, isMutation, isPublicPath, routeHr, routePublic, runScheduled } from './router.ts';
 import { HrError, PUBLIC_ACTOR, SYSTEM_ACTOR, type Actor } from './types.ts';
@@ -42,6 +42,7 @@ export function readHrmsEnv(get: (k: string) => string | undefined): HrmsEnv {
       allowedDomains: list(get('ALLOWED_EMAIL_DOMAINS')).map((d) => d.replace(/^@/, '').toLowerCase()),
       sharedSupabaseUrl: get('SUPABASE_URL') ?? '',
       sharedSupabaseAnonKey: get('SUPABASE_ANON_KEY') ?? '',
+      testLoginEmails: get('TEST_LOGIN_EMAILS'),
     },
     cronSecret: get('HRMS_CRON_SECRET') || null,
     applyRateLimit: Number(get('HRMS_APPLY_RATE_LIMIT') || 10),
@@ -159,7 +160,7 @@ export function createHrmsHandler(env: HrmsEnv, deps: HrmsDeps): (req: Request) 
 
       const actor = deps.resolveActor
         ? await deps.resolveActor(req)
-        : await lookupActor(await verifyGoogleAccessToken(req.headers.get('x-google-access-token') ?? '', env.identity), env.identity);
+        : await resolveHrRequest(req, env.identity);
       const run = (r: HrRepo) => routeHr(make(actor, r), { method: req.method, path, query: url.searchParams, body });
       const res = isMutation(req.method) ? await repo.transaction(run) : await run(repo);
       return json(res.status, res.body, headers);

@@ -10,6 +10,7 @@
  */
 import { isSupabaseConfigured } from '../supabase';
 import { loadSavedGoogleSession } from '../googleAuth';
+import { testLoginHeaders } from '../testLogin';
 
 export class MarketingServerError extends Error {
   readonly status: number;
@@ -45,6 +46,7 @@ export async function marketingServerCall<T>(
     url = `${String(import.meta.env.VITE_SUPABASE_URL).replace(/\/+$/, '')}/functions/v1/${target.fn}`;
     headers.apikey = String(import.meta.env.VITE_SUPABASE_ANON_KEY ?? '');
     if (session?.accessToken) headers['x-google-access-token'] = session.accessToken;
+    else Object.assign(headers, await testLoginHeaders());
   } else {
     url = target.devPath;
     if (session?.accessToken) headers.Authorization = `Bearer ${session.accessToken}`;

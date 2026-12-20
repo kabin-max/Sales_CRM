@@ -15,7 +15,7 @@
  */
 import { BlogAiService, readBlogAiConfig } from '../_shared/marketing/blogAi.ts';
 import { createBlogAiHandler } from '../_shared/marketing/blogAiHandler.ts';
-import { resolveMarketingActor, splitList } from '../_shared/marketing/identity.ts';
+import { resolveMarketingRequest, splitList } from '../_shared/marketing/identity.ts';
 
 const get = (k: string) => Deno.env.get(k);
 const supabaseUrl = get('SUPABASE_URL');
@@ -25,12 +25,13 @@ if (!supabaseUrl || !anonKey) throw new Error('SUPABASE_URL and SUPABASE_ANON_KE
 const handler = createBlogAiHandler({
   service: new BlogAiService({ config: readBlogAiConfig(get) }),
   corsOrigins: splitList(get('CORS_ALLOWED_ORIGINS')),
-  resolveActor: (token) =>
-    resolveMarketingActor(token, {
+  resolveActor: (_token, req) =>
+    resolveMarketingRequest(req, {
       googleClientId: get('GOOGLE_CLIENT_ID') ?? '',
       allowedDomains: splitList(get('ALLOWED_EMAIL_DOMAINS') ?? 'digosolution.com'),
       supabaseUrl,
       supabaseAnonKey: anonKey,
+      testLoginEmails: get('TEST_LOGIN_EMAILS'),
     }),
 });
 

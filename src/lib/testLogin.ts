@@ -6,7 +6,7 @@
  * bundle. Accounts come from scripts/supabaseTestUsers.mjs.
  */
 import { loginDirectoryClient, supabase } from './supabase';
-import { GOOGLE_SESSION_STORAGE_KEY, TEST_LOGIN_SUB_PREFIX, type VerifiedGoogleUser } from './googleAuth';
+import { GOOGLE_SESSION_STORAGE_KEY, loadSavedGoogleSession, TEST_LOGIN_SUB_PREFIX, type VerifiedGoogleUser } from './googleAuth';
 
 export const isTestLoginEnabled = import.meta.env.VITE_ENABLE_TEST_LOGIN === 'true';
 
@@ -41,6 +41,13 @@ export async function verifyTestLogin(email: string, password: string): Promise<
   };
   window.localStorage.setItem(GOOGLE_SESSION_STORAGE_KEY, JSON.stringify(session));
   return session;
+}
+
+/** Identity header for the Edge Functions: a test account's Supabase session (refreshed when needed). */
+export async function testLoginHeaders(): Promise<Record<string, string>> {
+  if (!supabase || !loadSavedGoogleSession()?.sub?.startsWith(TEST_LOGIN_SUB_PREFIX)) return {};
+  const { data } = await supabase.auth.getSession();
+  return data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {};
 }
 
 /** Drop the Supabase session a test sign-in left behind, if any. */

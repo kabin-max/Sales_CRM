@@ -200,4 +200,6 @@ export interface AiIntegrationStatus {
   missing: string[];
   provider: 'n8n';
   timeout_minutes: number;
+  /** Browser only: why the status could not be read (e.g. sign-in refused). */
+  error?: string;
 }

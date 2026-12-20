@@ -61,7 +61,7 @@ export function useAiIntegration(): { status: AiIntegrationStatus; loading: bool
         cachedAiStatus = s;
         if (alive) setStatus(s);
       })
-      .catch(() => alive && setStatus(AI_NOT_CONFIGURED_STATUS))
+      .catch((err) => alive && setStatus({ ...AI_NOT_CONFIGURED_STATUS, error: friendlyError(err) }))
       .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
@@ -73,10 +73,16 @@ export function useAiIntegration(): { status: AiIntegrationStatus; loading: bool
 const NotConfigured: React.FC<{ status: AiIntegrationStatus }> = ({ status }) => (
   <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
     <WarningCircle size={15} weight="bold" className="mt-0.5 shrink-0" />
+    {status.error ? (
+      <p>
+        <strong>AI generation is unavailable.</strong> {status.error}
+      </p>
+    ) : (
     <p>
       <strong>AI generation is not configured.</strong> An administrator must connect the n8n AI workflow on the server
       {status.missing.length ? ` (missing: ${status.missing.join(', ')})` : ''}. Nothing is sent until then.
     </p>
+    )}
   </div>
 );
 

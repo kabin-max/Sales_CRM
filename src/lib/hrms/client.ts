@@ -10,6 +10,7 @@
  * All permission checks happen on the server; the UI only mirrors them.
  */
 import { loadSavedGoogleSession } from '@/lib/googleAuth';
+import { testLoginHeaders } from '@/lib/testLogin';
 import type { Profile } from '@/types/crm';
 // Type-only: the core itself is loaded lazily, and only by the in-process
 // (test) transport, so production bundles never include it or pdf-lib.
@@ -185,7 +186,10 @@ export async function hrRequest<T>(method: string, path: string, body?: unknown,
     );
   }
   const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(isPublicPath(path) ? {} : authHeaders()) };
-  if (transport === 'function') headers.apikey = String(import.meta.env.VITE_SUPABASE_ANON_KEY ?? '');
+  if (transport === 'function') {
+    headers.apikey = String(import.meta.env.VITE_SUPABASE_ANON_KEY ?? '');
+    if (session && !session.accessToken) Object.assign(headers, await testLoginHeaders());
+  }
   let resp: Response;
   try {
     resp = await fetch(`${base}${path}${qs(query)}`, {

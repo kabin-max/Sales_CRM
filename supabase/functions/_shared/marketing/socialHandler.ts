@@ -12,7 +12,7 @@ import { PublishError, SIGNATURE_HEADER, type SocialPublishingService } from './
 
 export interface SocialHandlerDeps {
   service: SocialPublishingService;
-  resolveActor: (token: string) => Promise<MarketingActor>;
+  resolveActor: (token: string, req: Request) => Promise<MarketingActor>;
   corsOrigins: string[];
   cronSecret: string | null;
   enabled?: boolean;
@@ -55,7 +55,7 @@ export function createSocialPublishHandler(deps: SocialHandlerDeps): (req: Reque
 
       // Browser calls: only from the CRM origins.
       if (origin && !Object.keys(cors).length) return json(403, { error: 'FORBIDDEN: Origin not allowed.' });
-      const actor = await deps.resolveActor(req.headers.get('x-google-access-token') ?? '');
+      const actor = await deps.resolveActor(req.headers.get('x-google-access-token') ?? '', req);
       if (!isMarketingParticipant(actor)) {
         return json(403, { error: 'FORBIDDEN: The Digital Marketing workspace is only available to the Marketing department and Admins.' });
       }

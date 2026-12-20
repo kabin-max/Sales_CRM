@@ -18,7 +18,7 @@
  * Posters: only objects in this project's Storage (allowed buckets) are sent,
  * as signed URLs valid for 15 minutes; any other URL is refused.
  */
-import { resolveMarketingActor, splitList } from '../_shared/marketing/identity.ts';
+import { resolveMarketingRequest, splitList } from '../_shared/marketing/identity.ts';
 import { createSupabaseStorageMediaResolver } from '../_shared/marketing/socialMedia.ts';
 import { readAiConfig, SocialAiGenerationService } from '../_shared/marketing/socialAi.ts';
 import { createPostgrestAiRepo } from '../_shared/marketing/socialAiRepos.ts';
@@ -48,12 +48,13 @@ Deno.serve(
     enabled: get('SOCIAL_AI_ENABLED') !== 'false',
     corsOrigins: splitList(get('CORS_ALLOWED_ORIGINS')),
     cronSecret: get('SOCIAL_AI_CRON_SECRET') || null,
-    resolveActor: (token) =>
-      resolveMarketingActor(token, {
+    resolveActor: (_token, req) =>
+      resolveMarketingRequest(req, {
         googleClientId: get('GOOGLE_CLIENT_ID') ?? '',
         allowedDomains: splitList(get('ALLOWED_EMAIL_DOMAINS') ?? 'digosolution.com'),
         supabaseUrl,
         supabaseAnonKey: anonKey,
+        testLoginEmails: get('TEST_LOGIN_EMAILS'),
       }),
   })
 );

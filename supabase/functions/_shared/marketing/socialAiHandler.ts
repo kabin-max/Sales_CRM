@@ -16,7 +16,7 @@ import { AI_CALLBACK_TOKEN_HEADER, type SocialAiGenerationService } from './soci
 
 export interface SocialAiHandlerDeps {
   service: SocialAiGenerationService;
-  resolveActor: (token: string) => Promise<MarketingActor>;
+  resolveActor: (token: string, req: Request) => Promise<MarketingActor>;
   corsOrigins: string[];
   cronSecret: string | null;
   enabled?: boolean;
@@ -57,7 +57,7 @@ export function createSocialAiHandler(deps: SocialAiHandlerDeps): (req: Request)
       }
 
       if (origin && !Object.keys(cors).length) return json(403, { error: 'FORBIDDEN: Origin not allowed.' });
-      const actor = await deps.resolveActor(req.headers.get('x-google-access-token') ?? '');
+      const actor = await deps.resolveActor(req.headers.get('x-google-access-token') ?? '', req);
       if (!isMarketingParticipant(actor)) {
         return json(403, { error: 'FORBIDDEN: The Digital Marketing workspace is only available to the Marketing department and Admins.' });
       }

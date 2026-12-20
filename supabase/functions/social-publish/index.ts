@@ -18,7 +18,7 @@
  * media to MinIO/S3, swap createSupabaseStorageMediaResolver for a resolver that
  * returns presigned GET URLs (see docs/social-media-automation.md).
  */
-import { resolveMarketingActor, splitList } from '../_shared/marketing/identity.ts';
+import { resolveMarketingRequest, splitList } from '../_shared/marketing/identity.ts';
 import { createSupabaseStorageMediaResolver } from '../_shared/marketing/socialMedia.ts';
 import { readPublishConfig, SocialPublishingService } from '../_shared/marketing/socialPublishing.ts';
 import { createPostgrestPublishRepo } from '../_shared/marketing/socialRepos.ts';
@@ -41,12 +41,13 @@ const handler = createSocialPublishHandler({
   enabled: get('SOCIAL_PUBLISH_ENABLED') !== 'false',
   corsOrigins: splitList(get('CORS_ALLOWED_ORIGINS')),
   cronSecret: get('SOCIAL_PUBLISH_CRON_SECRET') || null,
-  resolveActor: (token) =>
-    resolveMarketingActor(token, {
+  resolveActor: (_token, req) =>
+    resolveMarketingRequest(req, {
       googleClientId: get('GOOGLE_CLIENT_ID') ?? '',
       allowedDomains: splitList(get('ALLOWED_EMAIL_DOMAINS') ?? 'digosolution.com'),
       supabaseUrl,
       supabaseAnonKey: anonKey,
+      testLoginEmails: get('TEST_LOGIN_EMAILS'),
     }),
 });
 

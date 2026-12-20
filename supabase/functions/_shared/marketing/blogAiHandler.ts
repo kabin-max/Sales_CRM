@@ -8,7 +8,7 @@ import { corsHeaders, IdentityError, type MarketingActor } from './identity.ts';
 
 export interface BlogAiHandlerDeps {
   service: BlogAiService;
-  resolveActor: (token: string) => Promise<MarketingActor>;
+  resolveActor: (token: string, req: Request) => Promise<MarketingActor>;
   corsOrigins: string[];
 }
 
@@ -26,7 +26,7 @@ export function createBlogAiHandler(deps: BlogAiHandlerDeps): (req: Request) => 
     const raw = await req.text();
     if (raw.length > MAX_BODY) return json(413, { error: 'Request body is too large.' });
     try {
-      const actor = await deps.resolveActor(req.headers.get('x-google-access-token') ?? '');
+      const actor = await deps.resolveActor(req.headers.get('x-google-access-token') ?? '', req);
       let body: Record<string, unknown>;
       try {
         body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
