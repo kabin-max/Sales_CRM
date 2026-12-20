@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { getPrimaryAllowedDomain } from '../lib/supabase';
 import { departmentHomePath } from '../lib/rbac';
 import { preloadGoogleIdentityScript } from '../lib/googleAuth';
+import { TestLoginForm } from '../components/auth/TestLoginForm';
 import { DevQuickLoginPanel, isDevQuickLoginAvailable } from '@dev-quick-login';
 
 const showDevQuickLogin =
@@ -112,6 +113,8 @@ export const LoginPage: React.FC = () => {
             )}
             <span>{loading ? 'Signing in with Google...' : 'Continue with Google'}</span>
           </button>
+
+          {import.meta.env.VITE_ENABLE_TEST_LOGIN === 'true' && <TestLoginForm />}
 
           {showDevQuickLogin && (
             <>

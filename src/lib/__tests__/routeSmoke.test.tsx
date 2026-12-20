@@ -24,6 +24,7 @@ vi.mock('@/context/AuthContext', () => ({
     authError: null,
     signInWithGoogle: async () => authState.profile,
     signInWithDevTestUser: async () => authState.profile,
+    signInWithTestPassword: async () => authState.profile,
     signOut: async () => {},
     clearAuthError: () => {},
     refreshCurrentUser: async () => {},

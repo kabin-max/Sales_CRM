@@ -6,6 +6,8 @@ import {
 } from './supabase';
 
 export const GOOGLE_SESSION_STORAGE_KEY = 'digo_google_auth_session_v1';
+/** Marks sessions from the test-site password login (no Google token behind them). */
+export const TEST_LOGIN_SUB_PREFIX = 'test-login:';
 const GOOGLE_GSI_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -291,6 +293,7 @@ export async function signInWithGooglePopup(): Promise<VerifiedGoogleUser> {
 export async function reacquireGoogleToken(): Promise<boolean> {
   const saved = loadSavedGoogleSession();
   if (!saved || saved.devToken) return false; // dev sessions can't re-acquire
+  if (saved.sub?.startsWith(TEST_LOGIN_SUB_PREFIX)) return false;
 
   if (!window.google?.accounts?.oauth2) return false;
   const oauth2 = window.google.accounts.oauth2;

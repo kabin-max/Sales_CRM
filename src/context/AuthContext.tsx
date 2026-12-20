@@ -11,6 +11,7 @@ import {
 import { crmService, crmStore, setAuthenticatedActorProfile } from '@/lib/crmStore';
 import { resolveDepartmentCode } from '@/lib/rbac';
 import { isDevQuickLoginAvailable, verifyDevTestCredentials } from '@dev-quick-login';
+import { endTestLogin, isTestLoginEnabled, verifyTestLogin } from '@/lib/testLogin';
 import type { Profile } from '@/types/crm';
 
 interface AuthContextValue {
@@ -21,6 +22,7 @@ interface AuthContextValue {
   authError: string | null;
   signInWithGoogle: () => Promise<Profile>;
   signInWithDevTestUser: (email: string, password: string) => Promise<Profile>;
+  signInWithTestPassword: (email: string, password: string) => Promise<Profile>;
   signOut: () => Promise<void>;
   clearAuthError: () => void;
   refreshCurrentUser: () => Promise<void>;
@@ -219,7 +221,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const signInWithTestPassword = async (email: string, password: string): Promise<Profile> => {
+    if (!isTestLoginEnabled) throw new Error('Test login is unavailable.');
+    setAuthError(null);
+    try {
+      const prof = await activateVerifiedGoogleUser(await verifyTestLogin(email, password));
+      queryClient.clear();
+      return prof;
+    } catch (err) {
+      await endTestLogin().catch(() => undefined);
+      clearGoogleSession();
+      setAuthenticatedActorProfile(null);
+      setUser(null);
+      queryClient.clear();
+      setAuthError(formatAuthError(err));
+      throw err;
+    }
+  };
+
   const signOut = async () => {
+    if (isTestLoginEnabled) await endTestLogin().catch(() => undefined);
     clearGoogleSession();
     setAuthenticatedActorProfile(null);
     setUser(null);
@@ -250,6 +271,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authError,
         signInWithGoogle,
         signInWithDevTestUser,
+        signInWithTestPassword,
         signOut,
         clearAuthError: () => setAuthError(null),
         refreshCurrentUser,

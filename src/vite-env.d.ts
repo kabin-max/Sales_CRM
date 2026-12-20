@@ -10,6 +10,8 @@ interface ImportMetaEnv {
   readonly VITE_DEFAULT_USD_TO_NPR?: string;
   /** Dev-only quick login. Ignored in production builds. */
   readonly VITE_DEV_QUICK_LOGIN?: string;
+  /** "true" on the deployed TEST site only: password login for the seeded test people. */
+  readonly VITE_ENABLE_TEST_LOGIN?: string;
   /** Dedicated CRM Supabase project (partner custom fields). NOT the shared CMS project. */
   readonly VITE_CRM_SUPABASE_URL?: string;
   readonly VITE_CRM_SUPABASE_PUBLISHABLE_KEY?: string;
