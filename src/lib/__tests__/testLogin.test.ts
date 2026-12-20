@@ -20,8 +20,8 @@ describe('test-site password login', () => {
   });
 
   it('accepts only the seeded non-admin addresses', () => {
-    expect(isTestLoginEmail(' A@digosolution.com ')).toBe(true);
-    for (const email of ['p@digosolution.com', 'admin@digosolution.com', 'a@example.com', 'aa@digosolution.com']) {
+    expect(isTestLoginEmail(' Sales@digosolution.com ')).toBe(true);
+    for (const email of ['p@digosolution.com', 'a@digosolution.com', 'admin@digosolution.com', 'a@example.com', 'aa@digosolution.com']) {
       expect(isTestLoginEmail(email)).toBe(false);
     }
   });
@@ -33,13 +33,13 @@ describe('test-site password login', () => {
 
   it('saves no session when the password is wrong', async () => {
     auth.signInWithPassword.mockResolvedValue({ data: { user: null }, error: { message: 'Invalid login credentials' } });
-    await expect(verifyTestLogin('a@digosolution.com', 'bad')).rejects.toThrow(/Invalid login/);
+    await expect(verifyTestLogin('sales@digosolution.com', 'bad')).rejects.toThrow(/Invalid login/);
     expect(loadSavedGoogleSession('digosolution.com')).toBeNull();
   });
 
   it('saves a session when the password is right', async () => {
     auth.signInWithPassword.mockResolvedValue({ data: { user: { id: 'u1', user_metadata: {} } }, error: null });
-    await verifyTestLogin('a@digosolution.com', 'good');
-    expect(loadSavedGoogleSession('digosolution.com')).toMatchObject({ email: 'a@digosolution.com', sub: 'test-login:u1' });
+    await verifyTestLogin('sales@digosolution.com', 'good');
+    expect(loadSavedGoogleSession('digosolution.com')).toMatchObject({ email: 'sales@digosolution.com', sub: 'test-login:u1' });
   });
 });

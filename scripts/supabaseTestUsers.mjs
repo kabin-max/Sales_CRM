@@ -17,7 +17,8 @@ import { randomBytes } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
 const SEED_PREFIX = 'digo-dev-seed:';
-// Same people as scripts/devTestUsers.mjs. Leads come first in each department.
+// Same people as scripts/devTestUsers.mjs, except that leads sign in as <department>@.
+// Leads come first in each department.
 const USERS = [
   ['a', 'sales', 'team_lead', 'Aarav Test', 'Sales Team Lead'],
   ['b', 'sales', 'employee', 'Bina Test', 'Sales Executive'],
@@ -36,7 +37,7 @@ const USERS = [
   ['o', 'support', 'employee', 'Om Test', 'Support Specialist'],
 ].map(([letter, department, orgRole, name, title]) => ({
   department, orgRole, name, title,
-  email: `${letter}@digosolution.com`,
+  email: `${orgRole === 'team_lead' ? department : letter}@digosolution.com`,
   seedId: `${SEED_PREFIX}${letter}`,
 }));
 

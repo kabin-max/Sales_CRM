@@ -28,7 +28,7 @@ export const TestLoginForm: React.FC = () => {
         type="email"
         required
         aria-label="Test account email"
-        placeholder="a@digosolution.com"
+        placeholder="sales@digosolution.com"
         autoComplete="username"
         value={email}
         onChange={(event) => setEmail(event.target.value)}

@@ -10,8 +10,8 @@ import { GOOGLE_SESSION_STORAGE_KEY, TEST_LOGIN_SUB_PREFIX, type VerifiedGoogleU
 
 export const isTestLoginEnabled = import.meta.env.VITE_ENABLE_TEST_LOGIN === 'true';
 
-/** a@ to o@digosolution.com: the seeded non-admin people. */
-const TEST_EMAIL = /^[a-o]@digosolution\.com$/;
+/** Seeded non-admin people: leads use their department name, employees a letter. */
+const TEST_EMAIL = /^(?:sales|marketing|hr|finance|support|[bcefhiklno])@digosolution\.com$/;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 export function isTestLoginEmail(email: string): boolean {
