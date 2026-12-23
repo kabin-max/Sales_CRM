@@ -447,8 +447,9 @@ export async function decideLeave(ctx: HrContext, id: string, body: unknown): Pr
       await sendLeaveDecisionNotification(ctx, req, emp, lt, 'rejected', note);
       return (await listLeaveRequests(ctx, { profile_id: req.user_id })).find((x) => x.id === id)!;
     }
-    // Manager approves -> if HR verification required, forward to HR; else finalize
-    if (lt.requires_hr_verification) {
+    // Manager approves -> forward to HR. Only HR finalises leave, even for
+    // leave types that skip HR verification (HR-only approval rule).
+    if (lt.requires_hr_verification || !isHrApprover) {
       await ctx.repo.update<HrLeaveRequest>('leave_requests', id, {
         manager_status: 'approved',
         manager_note: note,
@@ -461,7 +462,7 @@ export async function decideLeave(ctx: HrContext, id: string, body: unknown): Pr
   }
 
   // Stage 2: Final HR verification & approval/rejection
-  ensure(isHrApprover || (!lt.requires_hr_verification && isMgr), 'Only HR can finalize leave requests.');
+  ensure(isHrApprover, 'Only HR can finalize leave requests.');
 
   if (decision === 'reject') {
     await ctx.repo.update<HrLeaveRequest>('leave_requests', id, {

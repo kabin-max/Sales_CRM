@@ -154,9 +154,9 @@ describe('sales hardening', () => {
     it('hides leads from other departments', async () => {
       setActor(HR);
       expect(await crmStore.getLeadById('lead-001')).toBeNull();
+      // A colleague cannot open another rep's lead by id (same as RLS and getLeadForActor).
       setActor(BIKASH);
-      const masked = await crmStore.getLeadById('lead-001');
-      expect(masked?.is_contact_hidden).toBe(true);
+      expect(await crmStore.getLeadById('lead-001')).toBeNull();
     });
 
     it("doesn't reveal another rep's client id, and is Sales-only", async () => {

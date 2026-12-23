@@ -3,7 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   CircleNotch,
   ArrowUpRight,
+  Plus,
   Users,
+  X,
 } from '@phosphor-icons/react';
 import { crmStore } from '../lib/crmStore';
 import { useAuth } from '../context/AuthContext';
@@ -39,6 +41,7 @@ export const DailyProgressPage: React.FC = () => {
   const [dailyLogs, setDailyLogs] = useState<DailyProgressLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingLog, setSavingLog] = useState(false);
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
 
   const [highlights, setHighlights] = useState('');
   const [blockers, setBlockers] = useState('');
@@ -273,6 +276,7 @@ export const DailyProgressPage: React.FC = () => {
       });
 
       showToast('Daily report saved', 'success');
+      setSummaryModalOpen(false);
       loadData();
       void loadMyReports(1, 'replace');
     } catch (err: unknown) {
@@ -319,14 +323,11 @@ export const DailyProgressPage: React.FC = () => {
     <div className="crm-page">
       {/* Date selector: view reports for today or up to 30 days in the past */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">Daily Progress</h1>
-          <p className="text-xs text-slate-500">
-            {isToday
-              ? 'Today’s activity and end-of-day report'
-              : `Viewing report for ${selectedDate}`}
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          {isToday
+            ? 'Today’s activity and end-of-day report'
+            : `Viewing report for ${selectedDate}`}
+        </p>
         <div className="flex items-center gap-2">
           <label htmlFor="daily-report-date" className="text-xs font-medium text-slate-600">
             Report date
@@ -400,81 +401,113 @@ export const DailyProgressPage: React.FC = () => {
         </Link>
       </div>
 
-      {/* 2. End-of-Day Summary Form */}
-      <div className="crm-card overflow-hidden">
-        <div className="crm-section-header">
-          <h2 className="crm-section-title">
-            {isToday ? 'End-of-Day Summary' : `Report for ${selectedDate}`}
-          </h2>
-          <span className="crm-badge crm-badge-neutral tabular-nums">
-            {isToday ? todayKathmandu : selectedDate}
-          </span>
-        </div>
-
-        <form onSubmit={handleSubmitCheckIn} className="p-4 sm:p-5 space-y-4">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="daily-highlights" className="crm-label">
-                Wins &amp; Highlights
-              </label>
-              <textarea
-                id="daily-highlights"
-                rows={3}
-                value={highlights}
-                onChange={(e) => setHighlights(e.target.value)}
-                  readOnly={!isToday}
-                placeholder="Sent revised quote, confirmed kickoff..."
-                className="crm-textarea"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="daily-blockers" className="crm-label">
-                Blockers
-              </label>
-              <textarea
-                id="daily-blockers"
-                rows={3}
-                value={blockers}
-                onChange={(e) => setBlockers(e.target.value)}
-                  readOnly={!isToday}
-                placeholder="Waiting on legal review or pricing approval..."
-                className="crm-textarea"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="daily-tomorrow" className="crm-label">
-                Tomorrow&apos;s Focus
-              </label>
-              <textarea
-                id="daily-tomorrow"
-                rows={3}
-                value={tomorrowPriorities}
-                onChange={(e) => setTomorrowPriorities(e.target.value)}
-                  readOnly={!isToday}
-                placeholder="Follow up on pending quotes..."
-                className="crm-textarea"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end pt-3 border-t border-slate-100">
-            {isToday ? (
-              <button type="submit" disabled={savingLog} className="crm-btn-primary">
-                {savingLog && (
-                  <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />
-                )}
-                <span>{savingLog ? 'Saving...' : 'Save Report'}</span>
+      {/* 2. End-of-Day Summary Modal (opened via "Add Today Log") */}
+      {summaryModalOpen && (
+        <div
+          className="crm-modal-backdrop"
+          onClick={() => !savingLog && setSummaryModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="eod-summary-title"
+            className="crm-modal max-w-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="crm-modal-header">
+              <div className="flex items-center gap-2">
+                <h2 id="eod-summary-title" className="text-sm font-semibold text-slate-900">
+                  {isToday ? 'End-of-Day Summary' : `Report for ${selectedDate}`}
+                </h2>
+                <span className="crm-badge crm-badge-neutral tabular-nums">
+                  {isToday ? todayKathmandu : selectedDate}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSummaryModalOpen(false)}
+                disabled={savingLog}
+                aria-label="Close modal"
+                className="crm-icon-btn"
+              >
+                <X weight="bold" size={16} />
               </button>
-            ) : (
-              <span className="text-xs text-slate-500">
-                This report is read-only. Only today&apos;s report can be edited.
-              </span>
-            )}
+            </div>
+
+            <form onSubmit={handleSubmitCheckIn} className="flex flex-col flex-1 min-h-0">
+              <div className="crm-modal-body space-y-4">
+                <div>
+                  <label htmlFor="daily-highlights" className="crm-label">
+                    Wins &amp; Highlights
+                  </label>
+                  <textarea
+                    id="daily-highlights"
+                    rows={3}
+                    value={highlights}
+                    onChange={(e) => setHighlights(e.target.value)}
+                    readOnly={!isToday}
+                    placeholder="Sent revised quote, confirmed kickoff..."
+                    className="crm-textarea"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="daily-blockers" className="crm-label">
+                    Blockers
+                  </label>
+                  <textarea
+                    id="daily-blockers"
+                    rows={3}
+                    value={blockers}
+                    onChange={(e) => setBlockers(e.target.value)}
+                    readOnly={!isToday}
+                    placeholder="Waiting on legal review or pricing approval..."
+                    className="crm-textarea"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="daily-tomorrow" className="crm-label">
+                    Tomorrow&apos;s Focus
+                  </label>
+                  <textarea
+                    id="daily-tomorrow"
+                    rows={3}
+                    value={tomorrowPriorities}
+                    onChange={(e) => setTomorrowPriorities(e.target.value)}
+                    readOnly={!isToday}
+                    placeholder="Follow up on pending quotes..."
+                    className="crm-textarea"
+                  />
+                </div>
+              </div>
+
+              <div className="crm-modal-footer">
+                <button
+                  type="button"
+                  onClick={() => setSummaryModalOpen(false)}
+                  disabled={savingLog}
+                  className="crm-btn-secondary"
+                >
+                  Cancel
+                </button>
+                {isToday ? (
+                  <button type="submit" disabled={savingLog} className="crm-btn-primary">
+                    {savingLog && (
+                      <CircleNotch aria-hidden="true" weight="bold" className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    <span>{savingLog ? 'Saving...' : 'Save Report'}</span>
+                  </button>
+                ) : (
+                  <span className="text-xs text-slate-500">
+                    This report is read-only. Only today&apos;s report can be edited.
+                  </span>
+                )}
+              </div>
+            </form>
           </div>
-        </form>
-      </div>
+        </div>
+      )}
 
       {/* 3. Admin (anyone) / Team Lead (own team): a member's reports */}
       {canViewMemberReports && (
@@ -610,6 +643,19 @@ export const DailyProgressPage: React.FC = () => {
         onLoadMore={() => void loadMyReports(myPage + 1, 'append')}
         emptyTitle="No past reports yet"
         emptyDescription="Your submitted daily reports will appear here, newest first."
+        headerAction={
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDate(todayKathmandu);
+              setSummaryModalOpen(true);
+            }}
+            className="crm-btn-primary h-8 text-xs"
+          >
+            <Plus aria-hidden="true" weight="bold" size={14} />
+            <span>Add Today Log</span>
+          </button>
+        }
       />
 
       {/* 5. Admin Team Daily Summary */}

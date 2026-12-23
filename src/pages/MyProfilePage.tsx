@@ -6,6 +6,8 @@ import {
   MAX_EMPLOYEE_FILE_SIZE_BYTES,
   employeeProfileService,
 } from '../lib/employeeProfileService';
+import { hrApi } from '../lib/hrms/api';
+import { hrmsAvailable } from '../lib/hrms/availability';
 import {
   formatShortDate,
   getInitials,
@@ -74,6 +76,31 @@ function kpiStatusBadge(status: EmployeeKpiStatus | null): { label: string; clas
     default:
       return { label: 'Not Started', className: 'bg-slate-100 text-slate-600' };
   }
+}
+
+/** The same leave figures as My Leave, so the two pages agree. */
+async function hrLeaveSummary(earlier: EmployeeWorkSummary['leave']): Promise<EmployeeWorkSummary['leave']> {
+  const { year } = earlier;
+  const [balances, requests] = await Promise.all([
+    hrApi.leaveBalances({ mine: true, year }),
+    hrApi.leaveRequests({ mine: true, year }),
+  ]);
+  const counted = balances.filter((b) => b.requires_balance);
+  return {
+    year,
+    leaveTakenDays: requests.filter((r) => r.status === 'approved').reduce((sum, r) => sum + r.effective_days, 0),
+    leaveRemainingDays: counted.length ? counted.reduce((sum, b) => sum + b.remaining_days, 0) : null,
+    hasBalanceAllocation: counted.length > 0,
+    requests: requests.map((r) => ({
+      id: r.id,
+      leaveTypeName: r.leave_type_name,
+      startDate: r.start_date,
+      endDate: r.end_date,
+      days: r.effective_days,
+      status: r.status as LeaveRequestStatus,
+      reason: r.reason ?? undefined,
+    })),
+  };
 }
 
 function leaveStatusBadge(status: LeaveRequestStatus): { label: string; className: string } {
@@ -236,7 +263,8 @@ export const MyProfilePage: React.FC = () => {
         actorId: user.id,
         month: selectedMonth,
       });
-      setWorkSummary(summary);
+      // Leave balances and requests are kept by the HR module when it is on.
+      setWorkSummary(hrmsAvailable() ? { ...summary, leave: await hrLeaveSummary(summary.leave) } : summary);
     } catch (err) {
       setWorkError(err instanceof Error ? err.message : 'Unable to load work summary.');
     } finally {

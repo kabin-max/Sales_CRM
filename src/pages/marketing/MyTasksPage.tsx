@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { CheckSquareOffset, Kanban, ListBullets, MagnifyingGlass, Plus } from '@phosphor-icons/react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ChatCircle, CheckSquareOffset, Kanban, ListBullets, MagnifyingGlass, Paperclip, Plus } from '@phosphor-icons/react';
 import { useAuth } from '@/context/AuthContext';
 import {
   DM_PRIORITIES,
@@ -22,6 +22,7 @@ import {
   MemberChip,
   PriorityBadge,
   ProgressBar,
+  ProjectStatusBadge,
   TaskStatusBadge,
   todayStr,
   useDmWorkspace,
@@ -41,8 +42,9 @@ export const MyTasksPage: React.FC = () => {
   const openTaskId = params.get('task');
   const [view, setView] = useState<'list' | 'board'>('list');
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('pending');
+  const [status, setStatus] = useState('all');
   const [priority, setPriority] = useState('all');
+  const [projectFilter, setProjectFilter] = useState('all');
   const [assignee, setAssignee] = useState('all');
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -88,6 +90,7 @@ export const MyTasksPage: React.FC = () => {
         if (status === 'overdue' && !isTaskOverdue(t, today)) return false;
         if (status !== 'all' && status !== 'pending' && status !== 'overdue' && t.status !== status) return false;
         if (priority !== 'all' && t.priority !== priority) return false;
+        if (projectFilter !== 'all' && t.project_id !== projectFilter) return false;
         if (assignee !== 'all' && (assignee === 'unassigned' ? Boolean(t.assignee_id) : t.assignee_id !== assignee)) return false;
         if (q && !`${t.key} ${t.title} ${projectById.get(t.project_id)?.name ?? ''}`.toLowerCase().includes(q)) return false;
         return true;
@@ -98,7 +101,21 @@ export const MyTasksPage: React.FC = () => {
         if (la !== lb) return la - lb;
         return (a.due_date || '9999').localeCompare(b.due_date || '9999');
       });
-  }, [scoped, search, status, priority, assignee, today, projectById]);
+  }, [scoped, search, status, priority, projectFilter, assignee, today, projectById]);
+
+  const groupedByProject = useMemo(() => {
+    const groups = new Map<string, DmTask[]>();
+    for (const t of rows) {
+      const list = groups.get(t.project_id) ?? [];
+      list.push(t);
+      groups.set(t.project_id, list);
+    }
+    return Array.from(groups.entries()).map(([projectId, projectTasks]) => ({
+      projectId,
+      project: projectById.get(projectId),
+      tasks: projectTasks,
+    }));
+  }, [rows, projectById]);
 
   const commentCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -134,10 +151,7 @@ export const MyTasksPage: React.FC = () => {
   return (
     <div className="crm-page">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">My Tasks</h2>
-          <p className="text-xs text-slate-500 mt-0.5">Your assigned work, deadlines and review feedback.</p>
-        </div>
+        <p className="text-xs text-slate-500">Your assigned work, deadlines and review feedback.</p>
         {managedProjects.length > 0 && (
           <button type="button" className="crm-btn-primary self-start sm:self-auto" onClick={() => setCreateOpen(true)}>
             <Plus weight="bold" size={16} /> Create Task
@@ -157,27 +171,30 @@ export const MyTasksPage: React.FC = () => {
       <div className="crm-card overflow-hidden">
         <div className="crm-toolbar">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-              {([
-                ['mine', 'Assigned to me', null],
-                ...(isManager ? [['review', 'Review queue', reviewCount] as const, ['team', data.capabilities.isLead ? 'All team tasks' : 'My projects', null] as const] : []),
-              ] as ReadonlyArray<readonly [Scope, string, number | null]>).map(([key, label, count]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => {
-                    setParam('scope', key === 'mine' ? null : key);
-                    setStatus(key === 'review' ? 'all' : 'pending');
-                  }}
-                  className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                    scope === key ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  {label}
-                  {count ? <span className="ml-1.5 crm-badge crm-badge-amber">{count}</span> : null}
-                </button>
-              ))}
-            </div>
+            {isManager && (
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                {([
+                  ['mine', 'Assigned to me', null],
+                  ['review', 'Review queue', reviewCount],
+                  ['team', data.capabilities.isLead ? 'All team tasks' : 'My projects', null],
+                ] as ReadonlyArray<readonly [Scope, string, number | null]>).map(([key, label, count]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setParam('scope', key === 'mine' ? null : key);
+                      setStatus(key === 'review' ? 'all' : 'pending');
+                    }}
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
+                      scope === key ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                    {count ? <span className="ml-1.5 crm-badge crm-badge-amber">{count}</span> : null}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="relative">
               <MagnifyingGlass size={14} weight="bold" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input className="crm-input pl-8 w-52" placeholder="Search tasks..." value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search tasks" />
@@ -196,6 +213,14 @@ export const MyTasksPage: React.FC = () => {
                 <option key={p} value={p}>{DM_PRIORITY_LABELS[p]}</option>
               ))}
             </select>
+            {data.projects.length > 0 && (
+              <select className="crm-select max-w-[180px]" value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} aria-label="Filter by project">
+                <option value="all">All projects</option>
+                {data.projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.key} · {p.name}</option>
+                ))}
+              </select>
+            )}
             {scope === 'team' && (
               <select className="crm-select" value={assignee} onChange={(e) => setAssignee(e.target.value)} aria-label="Filter by assignee">
                 <option value="all">All assignees</option>
@@ -241,46 +266,100 @@ export const MyTasksPage: React.FC = () => {
             />
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="crm-table">
-              <thead>
-                <tr>
-                  <th>Task</th>
-                  <th>Project</th>
-                  {scope !== 'mine' && <th>Assignee</th>}
-                  <th>Status</th>
-                  <th>Priority</th>
-                  <th>Due</th>
-                  <th>Progress</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((t) => {
-                  const late = isTaskOverdue(t, today);
-                  const p = projectById.get(t.project_id);
-                  return (
-                    <tr key={t.id} className="cursor-pointer" onClick={() => setParam('task', t.id)}>
-                      <td>
-                        <span className="font-mono text-[10px] font-semibold text-slate-500">{t.key}</span>
-                        <p className="font-semibold text-slate-900">{t.title}</p>
-                        {t.status === 'changes_requested' && t.review_note && (
-                          <p className="mt-0.5 max-w-xs truncate text-[11px] text-rose-600">Feedback: {t.review_note}</p>
-                        )}
-                      </td>
-                      <td className="text-xs text-slate-600">{p?.name ?? '—'}</td>
-                      {scope !== 'mine' && <td><MemberChip member={t.assignee_id ? ws.membersById.get(t.assignee_id) : null} /></td>}
-                      <td><TaskStatusBadge status={t.status} /></td>
-                      <td><PriorityBadge priority={t.priority} /></td>
-                      <td className={late ? 'text-xs font-semibold text-rose-600' : 'text-xs text-slate-600'}>
-                        {formatDate(t.due_date)}
-                        {late && <span className="block text-[10px] uppercase tracking-wide">Overdue</span>}
-                      </td>
-                      <td className="min-w-[100px]"><ProgressBar percent={t.status === 'completed' ? 100 : t.progress} /></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="divide-y divide-slate-200">
+            {groupedByProject.map(({ projectId, project, tasks: pTasks }) => {
+              const doneCount = pTasks.filter((t) => t.status === 'completed').length;
+              const pct = pTasks.length > 0 ? Math.round((doneCount / pTasks.length) * 100) : 0;
+              return (
+                <div key={projectId}>
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50/80 px-4 py-2.5 border-b border-slate-100">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <Link
+                        to={`/marketing/projects/${projectId}`}
+                        className="text-xs font-semibold text-slate-900 hover:text-blue-600 hover:underline truncate"
+                      >
+                        {project ? `${project.key} · ${project.name}` : 'Project'}
+                      </Link>
+                      {project && <ProjectStatusBadge status={project.status} />}
+                      {project?.due_date && (
+                        <span className="text-[11px] text-slate-500">
+                          Due {formatDate(project.due_date)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="text-[11px] tabular-nums text-slate-600">
+                        {doneCount}/{pTasks.length} completed
+                      </span>
+                      <div className="w-20">
+                        <ProgressBar percent={pct} />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="crm-table">
+                      <thead>
+                        <tr>
+                          <th>Task</th>
+                          {scope !== 'mine' && <th>Assignee</th>}
+                          <th>Status</th>
+                          <th>Priority</th>
+                          <th>Due</th>
+                          <th>Progress</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pTasks.map((t) => {
+                          const late = isTaskOverdue(t, today);
+                          const comments = commentCounts.get(t.id) ?? 0;
+                          const pctVal = t.status === 'completed' ? 100 : t.progress;
+                          return (
+                            <tr key={t.id} className="cursor-pointer" onClick={() => setParam('task', t.id)}>
+                              <td>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-[10px] font-semibold text-slate-500">{t.key}</span>
+                                  {t.attachments.length > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
+                                      <Paperclip size={11} /> {t.attachments.length}
+                                    </span>
+                                  )}
+                                  {comments > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
+                                      <ChatCircle size={11} /> {comments}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="font-semibold text-slate-900">{t.title}</p>
+                                {t.description && (
+                                  <p className="mt-0.5 max-w-md truncate text-[11px] text-slate-500">{t.description}</p>
+                                )}
+                                {t.status === 'changes_requested' && t.review_note && (
+                                  <p className="mt-0.5 max-w-md truncate text-[11px] text-rose-600">Feedback: {t.review_note}</p>
+                                )}
+                              </td>
+                              {scope !== 'mine' && <td><MemberChip member={t.assignee_id ? ws.membersById.get(t.assignee_id) : null} /></td>}
+                              <td><TaskStatusBadge status={t.status} /></td>
+                              <td><PriorityBadge priority={t.priority} /></td>
+                              <td className={late ? 'text-xs font-semibold text-rose-600' : 'text-xs text-slate-600'}>
+                                {formatDate(t.due_date)}
+                                {late && <span className="block text-[10px] uppercase tracking-wide">Overdue</span>}
+                              </td>
+                              <td className="min-w-[110px]">
+                                <div className="flex items-center gap-2">
+                                  <div className="flex-1"><ProgressBar percent={pctVal} /></div>
+                                  <span className="text-[11px] tabular-nums text-slate-500">{pctVal}%</span>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

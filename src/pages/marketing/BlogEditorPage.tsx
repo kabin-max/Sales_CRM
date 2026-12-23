@@ -29,7 +29,7 @@ import {
   X,
   CaretDown,
   Trash,
-  Sparkle,
+  Lightning,
 } from '@phosphor-icons/react';
 import { cmsService } from '../../lib/cmsService';
 import { useAuth } from '../../context/AuthContext';
@@ -849,7 +849,7 @@ export const BlogEditorPage: React.FC = () => {
               className="crm-btn-primary h-8 px-3"
               title="Generate a draft article with AI"
             >
-              <Sparkle weight="fill" size={14} />
+              <Lightning weight="fill" size={14} />
               <span>Blog Automation</span>
             </button>
           )}

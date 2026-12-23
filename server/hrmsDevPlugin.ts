@@ -34,6 +34,10 @@ export interface HrmsDevPluginConfig {
   devPort: number;
   resolveActor: (authHeader: string, devTokenHeader: string) => Promise<BridgeActorContext>;
   readDevDb: () => DevDbRecord;
+  /** Lets Admin see the company-account requests HR files (one table in Supabase). */
+  writeDevDb?: (db: DevDbRecord) => void;
+  /** Domains a company email may use. */
+  allowedDomains?: string[];
   rejectCrossOrigin: (req: IncomingMessage, res: ServerResponse, devPort: number) => boolean;
   readJsonBody: (req: IncomingMessage, maxBytes?: number) => Promise<Record<string, unknown>>;
   sendJson: (res: ServerResponse, status: number, data: unknown) => void;
@@ -79,9 +83,7 @@ function writeHrStore(storePath: string, state: HrState): void {
 
 /**
  * The dev CRM DB has no departments table (it uses codes), so give the HR store
- * the six workspaces with stable ids. Company-account requests filed by
- * onboarding stay in the HR store in dev: create the employee in the CRM dev
- * Team page with the requested company email and the scheduled run links it.
+ * the six workspaces with stable ids.
  */
 async function seedDevWorkspaces(repo: MemoryHrRepo): Promise<void> {
   const have = await repo.list<{ code: string }>('departments');
@@ -89,6 +91,39 @@ async function seedDevWorkspaces(repo: MemoryHrRepo): Promise<void> {
   for (const [code, name] of Object.entries(names)) {
     if (!have.some((d) => d.code === code)) await repo.insert('departments', { id: `dev-dept-${code}`, code, name });
   }
+}
+
+type RequestRow = Record<string, unknown> & { id: string; status: string };
+
+/** Admin's decision on a company-account request, from the CRM dev DB to the HR store. */
+export async function pullEmailDecisions(repo: MemoryHrRepo, db: DevDbRecord): Promise<void> {
+  const crm = new Map((db.emailProvisioningRequests ?? []).map((r) => [String(r.id), r]));
+  for (const r of await repo.list<RequestRow>('email_provisioning_requests', { status: 'pending' })) {
+    const decided = crm.get(r.id);
+    if (!decided || !decided.status || decided.status === 'pending') continue;
+    await repo.update('email_provisioning_requests', r.id, {
+      status: decided.status,
+      provisioned_email: decided.provisioned_email ?? null,
+      provisioned_user_id: decided.provisioned_user_id ?? null,
+      rejection_reason: decided.rejection_reason ?? null,
+    });
+  }
+}
+
+/** Company-account requests Admin cannot see yet, in the CRM dev DB's shape. */
+export async function missingEmailRequests(repo: MemoryHrRepo, db: DevDbRecord): Promise<Array<Record<string, unknown>>> {
+  const known = new Set((db.emailProvisioningRequests ?? []).map((r) => String(r.id)));
+  const names = new Map((db.profiles ?? []).map((p) => [String(p.id), p.full_name]));
+  return (await repo.list<RequestRow>('email_provisioning_requests', { status: 'pending' }))
+    .filter((r) => !known.has(r.id))
+    .map((r) => ({
+      ...r,
+      department_id: r.department_code,
+      org_role: 'employee',
+      requested_by_name: names.get(String(r.requested_by)) ?? null,
+      welcome_email_status: 'not_sent',
+      updated_at: r.created_at,
+    }));
 }
 
 /** The CRM dev DB profiles as the HR directory (department code + org role resolved like the app). */
@@ -407,6 +442,13 @@ export async function handleHrmsDevRequest(
       const repo = new MemoryHrRepo(readHrStore(cfg.storePath), (s) => writeHrStore(cfg.storePath, s));
       repo.setDirectory(directory);
       await seedDevWorkspaces(repo);
+      await pullEmailDecisions(repo, cfg.readDevDb());
+      const shareRequests = async () => {
+        if (!cfg.writeDevDb) return;
+        const db = cfg.readDevDb();
+        const missing = await missingEmailRequests(repo, db);
+        if (missing.length) cfg.writeDevDb({ ...db, emailProvisioningRequests: [...missing, ...(db.emailProvisioningRequests ?? [])] });
+      };
       const arrived = adminClient ? await syncSupabaseRecruitment(repo, adminClient) : 0;
       // New website applications: acknowledge and scan them now, not at the next tick.
       if (arrived > 0 && p !== '/internal/run-scheduled') kickDevScheduler();
@@ -417,13 +459,19 @@ export async function handleHrmsDevRequest(
           files: createLocalFileStore(cfg.filesDir, cfg.devPort, adminClient),
           mailer: devMailer(cfg),
           ats: cfg.ats ?? createAwsAtsProvider(cfg.awsAts ?? null),
+          companyDomains: cfg.allowedDomains,
         });
       const route = { method: req.method || 'GET', path: p, query: url.searchParams, body };
       if (p === '/internal/run-scheduled') {
-        return { status: 200, body: await repo.transaction(() => runScheduled(make(repo))) };
+        const done = await repo.transaction(() => runScheduled(make(repo)));
+        await shareRequests();
+        return { status: 200, body: done };
       }
       const run = () => (isPublicPath(p) ? routePublic(make(repo), route) : routeHr(make(repo), route));
-      return isMutation(route.method) ? await repo.transaction(run) : await run();
+      if (!isMutation(route.method)) return await run();
+      const result = await repo.transaction(run);
+      await shareRequests();
+      return result;
     } catch (err) {
       return hrErrorResponse(err);
     }

@@ -9,6 +9,7 @@ import type { Connect } from 'vite';
 import {
   shouldAdoptRemoteProfile,
 } from './src/lib/profileAuthority';
+import { preferHandoverAwareRows } from './src/lib/handover/staleOwnerGuard';
 import {
   resolveActor,
   filterRowsForActor,
@@ -225,6 +226,11 @@ function mergeDevDbStates(existing: DevDbRecord, incoming: DevDbRecord): DevDbRe
       Array.isArray(incoming[key]) ? (incoming[key] as Array<Record<string, unknown>>) : [],
     );
 
+  // A browser that has not seen a handover must not hand the record back to
+  // its old owner (and a stale server copy must not win either).
+  const handedOverCol = (key: 'clients' | 'leads' | 'activities') =>
+    preferHandoverAwareRows(key, col(key), existing, incoming);
+
   const mergedLeaveRequests = mergeLeaveRequests(
     Array.isArray(existing.workspaceLeaveRequests)
       ? (existing.workspaceLeaveRequests as Array<Record<string, unknown>>)
@@ -343,13 +349,15 @@ function mergeDevDbStates(existing: DevDbRecord, incoming: DevDbRecord): DevDbRe
     emailProvisioningRequests: Array.from(reqById.values()),
     departmentTargets: col('departmentTargets'),
     employeeTargets: col('employeeTargets'),
-    leads: col('leads'),
-    clients: col('clients'),
+    leads: handedOverCol('leads'),
+    clients: handedOverCol('clients'),
     deals: col('deals'),
-    activities: col('activities'),
+    activities: handedOverCol('activities'),
     stageHistory: col('stageHistory'),
     targets: col('targets'),
     handoffTasks: col('handoffTasks'),
+    handovers: col('handovers'),
+    ownershipHistory: col('ownershipHistory'),
     dailyLogs: col('dailyLogs'),
     leadNotes: col('leadNotes'),
     leadActivities: col('leadActivities'),
@@ -858,6 +866,13 @@ function digoCmsBridgePlugin(config: {
               return;
             }
 
+            // Sales Team Leads hand inquiries on; deleting them is Support's call
+            // (RLS inquiries_staff_delete needs inquiry.manage, which Sales lacks).
+            if (op === 'delete' && table === 'inquiries' && actor.departmentCode === 'sales') {
+              sendJson(res, 403, { error: 'FORBIDDEN: Only Support Team Leads or Admin can delete inquiries.' });
+              return;
+            }
+
             if (table === 'inquiries' && body.payload && typeof body.payload === 'object') {
               const assignmentError = validateTeamLeadInquiryAssignment(
                 body.payload as Record<string, unknown>,
@@ -925,6 +940,22 @@ function digoCmsBridgePlugin(config: {
                 error: 'FORBIDDEN: Employees cannot change authorship fields.',
               });
               return;
+            }
+
+            // A reply is an insert into support_ticket_messages: the employee must be
+            // assigned the parent ticket, or they could post into anyone's ticket.
+            if (op === 'insert' && table === 'support_ticket_messages') {
+              const rows = Array.isArray(body.payload) ? (body.payload as Record<string, unknown>[]) : [payload];
+              for (const row of rows) {
+                const ticketId = row?.ticket_id;
+                const ownsTicket =
+                  typeof ticketId === 'string' &&
+                  (await verifyEmployeeOwnsRow(adminClient, 'support_tickets', { id: ticketId }, actor, readDevDb().cmsAssignments));
+                if (!ownsTicket) {
+                  sendJson(res, 403, { error: 'FORBIDDEN: You can only reply to tickets assigned to you.' });
+                  return;
+                }
+              }
             }
 
             // For update/upsert: verify the employee owns or is assigned the row.
@@ -1503,6 +1534,8 @@ export default defineConfig(({ mode, command }) => {
         resolveActor: (authHeader, devTokenHeader) =>
           resolveActor(authHeader, devTokenHeader, allowedDomains, devQuickLoginEnabled, googleClientId, readDevDb),
         readDevDb,
+        writeDevDb,
+        allowedDomains,
         rejectCrossOrigin,
         readJsonBody,
         sendJson,

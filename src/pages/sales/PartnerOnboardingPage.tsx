@@ -58,13 +58,10 @@ export const PartnerOnboardingPage: React.FC = () => {
 
   return (
     <div className="crm-page">
-      <div>
-        <h2 className="font-display text-lg font-bold text-slate-900">Partner Management</h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Manage partner applications, KYC &amp; portal onboarding, legal agreements, and portal
-          announcements.
-        </p>
-      </div>
+      <p className="text-xs text-slate-500">
+        Manage partner applications, KYC &amp; portal onboarding, legal agreements, and portal
+        announcements.
+      </p>
 
       {/* Tab Switcher */}
       <div className="flex flex-wrap border-b border-slate-200 gap-1">

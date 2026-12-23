@@ -38,6 +38,8 @@ export interface HrDeps {
   randomHex?: (bytes: number) => string;
   sha256Hex?: (text: string) => Promise<string>;
   requestId?: string;
+  /** Domains a company email may use (ALLOWED_EMAIL_DOMAINS). */
+  companyDomains?: string[];
 }
 
 function defaultRandomHex(bytes: number): string {
@@ -60,6 +62,7 @@ export class HrContext {
   readonly now: () => Date;
   readonly randomHex: (bytes: number) => string;
   readonly sha256Hex: (text: string) => Promise<string>;
+  readonly companyDomains: string[];
   private rolesCache: ResolvedRoles | null = null;
   private directoryCache: DirectoryProfile[] | null = null;
   private settingsCache: HrSettings | null = null;
@@ -73,6 +76,7 @@ export class HrContext {
     this.now = deps.now ?? (() => new Date());
     this.randomHex = deps.randomHex ?? defaultRandomHex;
     this.sha256Hex = deps.sha256Hex ?? defaultSha256Hex;
+    this.companyDomains = deps.companyDomains?.length ? deps.companyDomains : ['digosolution.com'];
   }
 
   // ---- time ---------------------------------------------------------------

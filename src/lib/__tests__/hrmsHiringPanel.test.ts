@@ -105,7 +105,7 @@ describe('hiring panel: team leads only', () => {
   });
 
   it('shows "Interviews & Hiring" to team leads only, and keeps regular employees out of recruitment', () => {
-    const ids = (orgRole: 'employee' | 'team_lead') => getVisibleNavItems(new Set<string>(), { orgRole, isAdmin: false }).map((i) => i.id);
+    const ids = (orgRole: 'employee' | 'team_lead') => getVisibleNavItems(new Set<string>(['leave.apply']), { orgRole, isAdmin: false }).map((i) => i.id);
     expect(ids('team_lead')).toContain('common-hiring');
     expect(ids('employee')).not.toContain('common-hiring');
 

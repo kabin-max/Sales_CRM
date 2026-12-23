@@ -81,7 +81,7 @@ export function AdminListFilters<T>({
           onChange={(event) =>
             updateQuery({ source: event.target.value === 'all' ? undefined : event.target.value })
           }
-          aria-label={`Filter ${config.title} by source`}
+          aria-label={`Filter ${config.title}: ${config.sourceOptions?.[0]?.label ?? 'source'}`}
           className="crm-select"
         >
           {config.sourceOptions.map((option) => (

@@ -2,6 +2,7 @@ import { hrApplicationsPath } from '@/lib/hrms/availability';
 import { supabase, isSupabaseConfigured, isCmsBridgeEnabled } from './supabase';
 import { loadSavedGoogleSession } from './googleAuth';
 import {
+  departmentHomePath,
   hasPermission,
   normalizeDepartmentCode,
   PERMISSIONS,
@@ -179,20 +180,117 @@ function resolveCurrentActor(explicit?: Partial<CmsActorLike> | null): Partial<C
   return null;
 }
 
-function assertNotEmployeeDelete(actor?: Partial<CmsActorLike> | null): void {
+/**
+ * True when neither the CMS bridge nor Supabase is enforcing access, i.e. the
+ * offline/local store is the only guard. There a missing actor must fail closed.
+ */
+/** Local-mode read gate: an active actor holding `permission` (Admin holds all). */
+function localActorHas(resolved: Partial<CmsActorLike> | null | undefined, permission: string): boolean {
+  return Boolean(resolved && isActiveActor(resolved) && hasPermission(actorPermissions(resolved), permission as never));
+}
+
+function isOwnBlog(
+  blog: { author_id?: string | null; author_email?: string | null },
+  actor: Partial<CmsActorLike>,
+): boolean {
+  const actorEmail = String(actor.email || '').trim().toLowerCase();
+  return (
+    (Boolean(blog.author_id) && blog.author_id === actor.id) ||
+    (Boolean(actorEmail) && String(blog.author_email || '').trim().toLowerCase() === actorEmail)
+  );
+}
+
+function isLocalCmsMode(): boolean {
+  return !isCmsBridgeEnabled && !(isSupabaseConfigured && supabase);
+}
+
+/** Permission set of a resolved actor (a profile without status counts as active). */
+function actorPermissions(resolved: Partial<CmsActorLike>): ReadonlySet<string> {
+  const profile = { ...resolved, status: (resolved as Profile).status ?? 'active' } as Profile;
+  return resolvePermissions(profile);
+}
+
+function isActiveActor(resolved: Partial<CmsActorLike>): boolean {
+  const status = (resolved as Profile).status;
+  return !status || status === 'active';
+}
+
+/** Resolves the actor and requires it to be active; null only outside local mode. */
+function requireCmsActor(actor?: Partial<CmsActorLike> | null): Partial<CmsActorLike> | null {
   const resolved = resolveCurrentActor(actor);
+  if (!resolved) {
+    if (isLocalCmsMode()) throw new Error('UNAUTHORIZED: Please sign in again.');
+    return null;
+  }
+  if (!isActiveActor(resolved)) throw new Error('ACCOUNT_DEACTIVATED: This account is not active.');
+  return resolved;
+}
+
+/** Throws unless the (active) actor holds `permission`; Admin holds every code. */
+function assertCmsPermission(actor: Partial<CmsActorLike> | null | undefined, permission: string): void {
+  const resolved = requireCmsActor(actor);
   if (!resolved) return;
-  if (resolved.org_role === 'employee') {
-    throw new Error('FORBIDDEN: Employees cannot delete records.');
+  if (!hasPermission(actorPermissions(resolved), permission as never)) {
+    throw new Error('FORBIDDEN: You do not have permission for this action.');
   }
 }
 
-function assertCanAssign(actor?: Partial<CmsActorLike> | null): void {
-  const resolved = resolveCurrentActor(actor);
+function assertNotEmployeeDelete(actor?: Partial<CmsActorLike> | null, permission?: string): void {
+  const resolved = requireCmsActor(actor);
+  if (!resolved) return;
+  if (resolveOrgRole(resolved as Profile) === 'employee') {
+    throw new Error('FORBIDDEN: Employees cannot delete records.');
+  }
+  // A Team Lead may only delete their own department's records.
+  if (permission && !hasPermission(actorPermissions(resolved), permission as never)) {
+    throw new Error('FORBIDDEN: Only the owning department can delete these records.');
+  }
+}
+
+function assertCanAssign(actor?: Partial<CmsActorLike> | null, permission?: string): void {
+  const resolved = requireCmsActor(actor);
   if (!resolved) return;
   const orgRole = resolveOrgRole(resolved as Profile);
   if (orgRole !== 'admin' && orgRole !== 'team_lead') {
     throw new Error('FORBIDDEN: Only Team Leads or Admin can assign items to team members.');
+  }
+  if (permission && !hasPermission(actorPermissions(resolved), permission as never)) {
+    throw new Error('FORBIDDEN: Team Leads can only assign their own department\'s items.');
+  }
+}
+
+/**
+ * Assignment target for a Support record: an active member of Support (or an
+ * Admin). Checked only where the local CRM directory is available.
+ */
+function assertSupportAssignee(assigneeId: string | null | undefined): void {
+  if (!assigneeId || !isLocalCmsMode()) return;
+  try {
+    const rawDb = typeof window !== 'undefined' ? window.localStorage.getItem(CRM_DB_STORAGE_KEY) : null;
+    const profiles = rawDb ? ((JSON.parse(rawDb) as { profiles?: Profile[] }).profiles ?? []) : [];
+    const target = profiles.find((p) => p.id === assigneeId);
+    if (!target) return;
+    const dept = normalizeDepartmentCode(target.department_code ?? target.role);
+    if (target.status !== 'active' || (dept !== 'support' && dept !== 'admin')) {
+      throw new Error('FORBIDDEN: Support items can only be assigned to an active Support team member.');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('FORBIDDEN')) throw err;
+  }
+}
+
+/**
+ * A strict employee may only act on rows assigned to them. Team Leads and
+ * Admin pass; so does anyone when no actor can be resolved outside local mode.
+ */
+function assertEmployeeOwnsSupportRow(
+  actor: Partial<CmsActorLike> | null | undefined,
+  record: { assigned_to?: string | null; assigned_email?: string | null; assigned_admin_email?: string | null } | null | undefined,
+): void {
+  const resolved = resolveCurrentActor(actor);
+  if (!resolved || !record) return;
+  if (isStrictEmployee(resolved) && !isAssignedToEmployee(record, resolved)) {
+    throw new Error('FORBIDDEN: You can only work on items assigned to you.');
   }
 }
 
@@ -215,7 +313,13 @@ function isAssignedToEmployee(
 }
 
 function isStrictEmployee(actor?: Partial<CmsActorLike> | null): actor is Partial<CmsActorLike> {
-  return Boolean(actor && actor.org_role === 'employee' && resolveDepartmentCode(actor as Profile) !== 'admin');
+  // resolveOrgRole, not the raw field: a legacy profile with no org_role is an
+  // employee too (e.g. role 'ops' -> Support employee).
+  return Boolean(
+    actor &&
+      resolveOrgRole(actor as Profile) === 'employee' &&
+      resolveDepartmentCode(actor as Profile) !== 'admin'
+  );
 }
 
 function getBridgeHeaders(explicitActor?: Partial<CmsActorLike> | null): Record<string, string> {
@@ -477,7 +581,12 @@ export const cmsService = {
       return data as CmsBlogPost;
     }
     const db = loadCmsDb();
-    return db.blogs.find((b) => b.id === id) || null;
+    const blog = db.blogs.find((b) => b.id === id) || null;
+    // Same scope as listBlogs: an employee sees published posts and their own.
+    if (blog && isStrictEmployee(resolvedActor) && blog.status !== 'published' && !isOwnBlog(blog, resolvedActor)) {
+      return null;
+    }
+    return blog;
   },
 
   async saveBlog(
@@ -489,7 +598,15 @@ export const cmsService = {
     const nextStatus: CmsBlogStatus = payload.status || 'draft';
     // An author re-saving their own already-live post keeps it published;
     // that is an edit, not a new publish (the server re-checks ownership).
-    const keepsLivePost = Boolean(payload.id) && options?.existingStatus === 'published';
+    // The local store is its own server: read the stored status instead of
+    // trusting the caller's existingStatus, and keep employees on their own posts.
+    const storedBlog = isLocalCmsMode() && payload.id ? loadCmsDb().blogs.find((b) => b.id === payload.id) : undefined;
+    if (storedBlog && isStrictEmployee(resolvedActor) && !isOwnBlog(storedBlog, resolvedActor)) {
+      throw new Error('FORBIDDEN: You can only edit your own blog drafts.');
+    }
+    const keepsLivePost = isLocalCmsMode()
+      ? storedBlog?.status === 'published'
+      : Boolean(payload.id) && options?.existingStatus === 'published';
     if (
       nextStatus === 'published' &&
       !keepsLivePost &&
@@ -498,6 +615,8 @@ export const cmsService = {
     ) {
       throw new Error('PERMISSION_DENIED: Only Marketing Team Lead or Admin (blog.publish) can publish blog posts.');
     }
+    // Writing any blog (draft or review) needs blog.write from an active actor.
+    assertCmsPermission(resolvedActor, PERMISSIONS.BLOG_WRITE);
 
     // Authorship is stamped only when creating a post; edits keep the
     // original author (the server enforces this for employees as well).
@@ -596,7 +715,7 @@ export const cmsService = {
   },
 
   async deleteBlog(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.BLOG_PUBLISH);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'blogs', match: { id } }, actor);
       return;
@@ -670,6 +789,7 @@ export const cmsService = {
     payload: Omit<CmsCareer, 'id' | 'created_at'> & { id?: string },
     actor?: Partial<CmsActorLike> | null
   ): Promise<CmsCareer> {
+    assertCmsPermission(actor, PERMISSIONS.CAREER_MANAGE);
     if (isCmsBridgeEnabled) {
       return bridgeMutate<CmsCareer>(
         {
@@ -717,6 +837,7 @@ export const cmsService = {
     isActive: boolean,
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
+    assertCmsPermission(actor, PERMISSIONS.CAREER_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate(
         { op: 'update', table: 'careers', payload: { is_active: isActive }, match: { id } },
@@ -735,7 +856,7 @@ export const cmsService = {
   },
 
   async deleteCareer(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.CAREER_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'careers', match: { id } }, actor);
       return;
@@ -776,6 +897,7 @@ export const cmsService = {
       if (error) throw error;
       return (data || []) as CmsCareerApplication[];
     }
+    if (!localActorHas(resolvedActor, PERMISSIONS.JOB_APPLICATION_MANAGE)) return [];
     const db = loadCmsDb();
     const careerMap = new Map(db.careers.map((c) => [c.id, c.title]));
     return db.careerApplications
@@ -820,7 +942,7 @@ export const cmsService = {
     params: { assignedTo: string | null; assignedName?: string | null; assignedEmail?: string | null },
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
-    assertCanAssign(actor);
+    assertCanAssign(actor, PERMISSIONS.JOB_APPLICATION_MANAGE);
     const payload = {
       assigned_to: params.assignedTo,
       assigned_name: params.assignedName ?? null,
@@ -841,7 +963,7 @@ export const cmsService = {
   },
 
   async deleteCareerApplication(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.JOB_APPLICATION_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'career_applications', match: { id } }, actor);
       return;
@@ -884,6 +1006,7 @@ export const cmsService = {
     payload: { id?: string | null; name: string; logo_url: string },
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
+    assertCmsPermission(actor, PERMISSIONS.PARTNER_LISTING_MANAGE);
     if (isCmsBridgeEnabled) {
       const body = { name: payload.name, logo_url: payload.logo_url };
       await bridgeMutate(
@@ -922,7 +1045,7 @@ export const cmsService = {
   },
 
   async deletePartnerLogo(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.PARTNER_LISTING_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'partners', match: { id } }, actor);
       return;
@@ -968,6 +1091,7 @@ export const cmsService = {
     },
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
+    assertCmsPermission(actor, PERMISSIONS.PARTNER_LISTING_MANAGE);
     const body = {
       company_name: payload.company_name,
       reviewer_name: payload.reviewer_name,
@@ -1009,7 +1133,7 @@ export const cmsService = {
   },
 
   async deletePartnerReview(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.PARTNER_LISTING_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'reviews', match: { id } }, actor);
       return;
@@ -1141,7 +1265,7 @@ export const cmsService = {
   },
 
   async deletePartnerOnboardingApp(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.PARTNER_ONBOARDING_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'partner_onboarding', match: { id } }, actor);
       return;
@@ -1207,6 +1331,15 @@ export const cmsService = {
         return (fallback || []) as CmsPartnerProfile[];
       }
       return (data || []) as CmsPartnerProfile[];
+    }
+    {
+      const localActor = resolveCurrentActor(actor);
+      if (
+        !localActorHas(localActor, PERMISSIONS.PARTNER_ONBOARDING_MANAGE) &&
+        !localActorHas(localActor, PERMISSIONS.INVOICE_MANAGE)
+      ) {
+        return [];
+      }
     }
     const db = loadCmsDb();
     return [...db.partnerProfiles].sort(
@@ -2031,6 +2164,8 @@ export const cmsService = {
       return normalizeTicketRows(rawTickets, [], profiles);
     }
 
+    // Local store: only active ticket.manage holders (Support, Admin) read tickets.
+    if (!localActorHas(resolvedActor, PERMISSIONS.TICKET_MANAGE)) return [];
     const db = loadCmsDb();
     const scoped = isStrictEmployee(resolvedActor)
       ? db.supportTickets.filter((t) => isAssignedToEmployee(t, resolvedActor))
@@ -2105,6 +2240,9 @@ export const cmsService = {
       };
     }
 
+    if (!localActorHas(resolvedActor, PERMISSIONS.TICKET_MANAGE)) {
+      throw new Error('FORBIDDEN: You do not have access to support tickets.');
+    }
     const db = loadCmsDb();
     const ticket = db.supportTickets.find((t) => t.id === id);
     if (!ticket) {
@@ -2136,7 +2274,8 @@ export const cmsService = {
     params: { assignedEmail: string | null; assignedTo?: string | null; assignedName?: string | null },
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
-    assertCanAssign(actor);
+    assertCanAssign(actor, PERMISSIONS.TICKET_MANAGE);
+    assertSupportAssignee(params.assignedTo);
     const updates = {
       assigned_admin_email: params.assignedEmail,
       assigned_to: params.assignedTo ?? null,
@@ -2166,6 +2305,9 @@ export const cmsService = {
     newStatus: CmsSupportTicketStatus,
     actorEmail?: string | null
   ): Promise<{ updates: Partial<CmsSupportTicket>; systemMessage: CmsSupportMessage | null }> {
+    // Support (ticket.manage) only; employees only on tickets assigned to them.
+    assertCmsPermission(null, PERMISSIONS.TICKET_MANAGE);
+    assertEmployeeOwnsSupportRow(null, ticket);
     const nowIso = new Date().toISOString();
     const updates: Partial<CmsSupportTicket> = {
       status: newStatus,
@@ -2242,6 +2384,11 @@ export const cmsService = {
     ticket: CmsSupportTicket,
     actorEmail?: string | null
   ): Promise<{ updates: Partial<CmsSupportTicket>; systemMessage: CmsSupportMessage | null }> {
+    // Support only. An employee may take over an unassigned ticket or their own.
+    assertCmsPermission(null, PERMISSIONS.TICKET_MANAGE);
+    if (ticket.assigned_to || ticket.assigned_admin_email) {
+      assertEmployeeOwnsSupportRow(null, ticket);
+    }
     const nowIso = new Date().toISOString();
     const updates: Partial<CmsSupportTicket> = {
       handler_mode: 'human',
@@ -2311,6 +2458,8 @@ export const cmsService = {
     actorId?: string | null;
     actorEmail?: string | null;
   }): Promise<{ message: CmsSupportMessage; updates: Partial<CmsSupportTicket> }> {
+    assertCmsPermission(null, PERMISSIONS.TICKET_MANAGE);
+    assertEmployeeOwnsSupportRow(null, params.ticket);
     const nowIso = new Date().toISOString();
     const updates: Partial<CmsSupportTicket> = {
       handler_mode: 'human',
@@ -2499,6 +2648,7 @@ export const cmsService = {
       return;
     }
     const db = loadCmsDb();
+    assertEmployeeOwnsSupportRow(actor, db.inquiries.find((inq) => inq.id === id));
     db.inquiries = db.inquiries.map((inq) => (inq.id === id ? { ...inq, ...updates } : inq));
     saveCmsDb(db);
   },
@@ -2545,7 +2695,7 @@ export const cmsService = {
   },
 
   async deleteInquiry(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.INQUIRY_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'inquiries', match: { id } }, actor);
       return;
@@ -2576,6 +2726,7 @@ export const cmsService = {
       if (error) throw error;
       return (data || []) as CmsConsultation[];
     }
+    if (!localActorHas(resolvedActor, PERMISSIONS.CONSULTATION_MANAGE)) return [];
     const db = loadCmsDb();
     const list = isStrictEmployee(resolvedActor)
       ? db.consultations.filter((c) => isAssignedToEmployee(c, resolvedActor))
@@ -2601,6 +2752,8 @@ export const cmsService = {
       return;
     }
     const db = loadCmsDb();
+    assertCmsPermission(actor, PERMISSIONS.CONSULTATION_MANAGE);
+    assertEmployeeOwnsSupportRow(actor, db.consultations.find((c) => c.id === id));
     db.consultations = db.consultations.map((c) => (c.id === id ? { ...c, status } : c));
     saveCmsDb(db);
   },
@@ -2610,7 +2763,8 @@ export const cmsService = {
     params: { assignedTo: string | null; assignedName?: string | null; assignedEmail?: string | null },
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
-    assertCanAssign(actor);
+    assertCanAssign(actor, PERMISSIONS.CONSULTATION_MANAGE);
+    assertSupportAssignee(params.assignedTo);
     const payload = {
       assigned_to: params.assignedTo,
       assigned_name: params.assignedName ?? null,
@@ -2629,7 +2783,7 @@ export const cmsService = {
   },
 
   async deleteConsultation(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.CONSULTATION_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'consultations', match: { id } }, actor);
       return;
@@ -2660,6 +2814,7 @@ export const cmsService = {
       if (error) throw error;
       return (data || []) as CmsProductQuery[];
     }
+    if (!localActorHas(resolvedActor, PERMISSIONS.PRODUCT_QUERY_MANAGE)) return [];
     const db = loadCmsDb();
     const list = isStrictEmployee(resolvedActor)
       ? db.productQueries.filter((q) => isAssignedToEmployee(q, resolvedActor))
@@ -2685,6 +2840,8 @@ export const cmsService = {
       return;
     }
     const db = loadCmsDb();
+    assertCmsPermission(actor, PERMISSIONS.PRODUCT_QUERY_MANAGE);
+    assertEmployeeOwnsSupportRow(actor, db.productQueries.find((q) => q.id === id));
     db.productQueries = db.productQueries.map((q) => (q.id === id ? { ...q, status } : q));
     saveCmsDb(db);
   },
@@ -2694,7 +2851,8 @@ export const cmsService = {
     params: { assignedTo: string | null; assignedName?: string | null; assignedEmail?: string | null },
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
-    assertCanAssign(actor);
+    assertCanAssign(actor, PERMISSIONS.PRODUCT_QUERY_MANAGE);
+    assertSupportAssignee(params.assignedTo);
     const payload = {
       assigned_to: params.assignedTo,
       assigned_name: params.assignedName ?? null,
@@ -2713,7 +2871,7 @@ export const cmsService = {
   },
 
   async deleteProductQuery(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
-    assertNotEmployeeDelete(actor);
+    assertNotEmployeeDelete(actor, PERMISSIONS.PRODUCT_QUERY_MANAGE);
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'product_queries', match: { id } }, actor);
       return;
@@ -2886,6 +3044,34 @@ export const cmsService = {
       }
     } catch {
       // return whatever loaded cleanly
+    }
+
+    // Work handed over to this person in the last 7 days (employee handover).
+    try {
+      const { crmHandover } = await import('./handover/crmHandover');
+      const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      const actorId = String(resolvedActor.id || '');
+      const handovers = await crmHandover.list(resolvedActor as Profile);
+      handovers
+        .filter(
+          (h) =>
+            h.status === 'completed' &&
+            h.recipient_ids.includes(actorId) &&
+            new Date(h.created_at).getTime() >= since
+        )
+        .forEach((h) => {
+          const mine = h.items.filter((i) => i.to_user_id === actorId && i.kind !== 'intro_task').length;
+          items.push({
+            id: `handover-${h.id}`,
+            type: 'handover',
+            title: 'Work handed over to you',
+            message: `${mine} item${mine === 1 ? '' : 's'} from ${h.from_user_name || 'a former colleague'} are now yours`,
+            path: departmentHomePath(resolveDepartmentCode(resolvedActor as Profile)),
+            time: h.created_at,
+          });
+        });
+    } catch {
+      // handover history is optional here
     }
 
     return items

@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CalendarBlank, ClockCounterClockwise, GridFour, ListBullets, MagnifyingGlass, MegaphoneSimple, Plus, Sparkle } from '@phosphor-icons/react';
+import { CalendarBlank, ClockCounterClockwise, GridFour, Lightning, ListBullets, MagnifyingGlass, MegaphoneSimple, Plus } from '@phosphor-icons/react';
 import { useAuth } from '@/context/AuthContext';
 import {
   SOCIAL_CONTENT_STATUSES,
@@ -14,6 +14,7 @@ import {
   type SocialLifecycleStage,
 } from '@/types/marketing';
 import { toDmActor } from '@/lib/marketing/dmService';
+import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
 import { ContentDetailDrawer, ContentFormModal, CreativePreview } from '@/components/marketing/ContentPanels';
 import { IntegrationBanner, PublishTargetsTable, usePublishIntegration } from '@/components/marketing/SocialPublishing';
 import { AiGenerateModal, AiStatusBadge, useAiIntegration } from '@/components/marketing/SocialAiGeneration';
@@ -46,6 +47,7 @@ export const SocialContentPage: React.FC = () => {
   const [creator, setCreator] = useState('all');
   const [projectId, setProjectId] = useState('all');
   const [formOpen, setFormOpen] = useState(false);
+  useOpenFromQuery(() => setFormOpen(true), data ? true : undefined);
 
   const setOpen = useCallback(
     (id: string | null) => {
@@ -111,15 +113,12 @@ export const SocialContentPage: React.FC = () => {
   return (
     <div className="crm-page">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">Social Media Content</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Plan, create, approve, schedule and publish posts for HulakZen, Digo Solution and Digo Academy on Facebook and LinkedIn.
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          Plan, create, approve, schedule and publish posts for HulakZen, Digo Solution and Digo Academy on Facebook and LinkedIn.
+        </p>
         <div className="flex gap-2 self-start sm:self-auto">
           <button type="button" className="crm-btn-secondary" onClick={() => setAiOpen(true)}>
-            <Sparkle weight="fill" size={16} /> Generate with AI
+            <Lightning weight="fill" size={16} /> Generate with AI
           </button>
           <button type="button" className="crm-btn-primary" onClick={() => setFormOpen(true)}>
             <Plus weight="bold" size={16} /> New Content

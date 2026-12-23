@@ -21,7 +21,35 @@ export const AppLayout: React.FC = () => {
     }
   });
 
+  // Tablets always start with the narrow sidebar; expanding it floats over the
+  // page until the next navigation, and does not change the desktop choice.
+  const [isTablet, setIsTablet] = useState(false);
+  const [isTabletNavOpen, setIsTabletNavOpen] = useState(false);
+  useEffect(() => {
+    const tablet = window.matchMedia?.('(min-width: 768px) and (max-width: 1023.98px)');
+    if (!tablet) return;
+    const update = () => {
+      setIsTablet(tablet.matches);
+      setIsTabletNavOpen(false);
+    };
+    update();
+    tablet.addEventListener?.('change', update);
+    return () => tablet.removeEventListener?.('change', update);
+  }, []);
+  useEffect(() => {
+    if (!isTabletNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsTabletNavOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isTabletNavOpen]);
+
   const handleToggleSidebar = () => {
+    if (isTablet) {
+      setIsTabletNavOpen((prev) => !prev);
+      return;
+    }
     setIsSidebarCollapsed((prev) => {
       const next = !prev;
       try {
@@ -35,7 +63,16 @@ export const AppLayout: React.FC = () => {
 
   useEffect(() => {
     setIsMobileNavOpen(false);
+    setIsTabletNavOpen(false);
   }, [location.pathname]);
+
+  // The mobile menu must not still be open after going to a wide window and back.
+  useEffect(() => {
+    const wide = window.matchMedia?.('(min-width: 768px)');
+    const close = () => setIsMobileNavOpen(false);
+    wide?.addEventListener?.('change', close);
+    return () => wide?.removeEventListener?.('change', close);
+  }, []);
 
   useEffect(() => {
     const handleOpenCmd = () => setIsCommandPaletteOpen(true);
@@ -60,7 +97,8 @@ export const AppLayout: React.FC = () => {
       </a>
 
       <Sidebar
-        collapsed={isSidebarCollapsed}
+        collapsed={isTablet ? !isTabletNavOpen : isSidebarCollapsed}
+        overlay={isTablet}
         onToggleCollapse={handleToggleSidebar}
         mobileOpen={isMobileNavOpen}
         onCloseMobile={() => setIsMobileNavOpen(false)}
@@ -68,7 +106,7 @@ export const AppLayout: React.FC = () => {
 
       <div
         className={`flex-1 ml-0 flex flex-col h-dvh overflow-hidden min-w-0 transition-[margin-left] duration-200 ease-out ${
-          isSidebarCollapsed ? 'md:ml-[72px]' : 'md:ml-56'
+          isSidebarCollapsed ? 'md:ml-[72px]' : 'md:ml-[72px] lg:ml-60'
         }`}
       >
         <Header

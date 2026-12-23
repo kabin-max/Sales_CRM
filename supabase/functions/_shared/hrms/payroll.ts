@@ -14,17 +14,20 @@
  *   * HR Admin manages salary structures and verifies payroll runs.
  *   * Finance controls payment authorization (`finance_approved`) and payment
  *     completion (`paid` with payment reference).
+ *   * Every Finance member can open the full bank details for a run; each opening
+ *     is recorded in `hr_sensitive_access_log`.
  *   * Employees can only view/download their own approved or paid payslips.
  */
-import { monthlyAttendanceSummary } from './attendance.ts';
+import { monthlyAttendanceSummary, nepalLocalToIso } from './attendance.ts';
 import type { HrContext } from './context.ts';
 import { logEmployeeHistory } from './employees.ts';
 import { renderPayslipPdf } from './payslipPdf.ts';
 import { ensure } from './policy.ts';
-import { fields } from './validate.ts';
+import { fields, type Fields } from './validate.ts';
 import {
   conflict,
   DEFAULT_PAYROLL_CONFIG,
+  FINANCE_SENSITIVE_FIELDS,
   forbidden,
   HrError,
   invalid,
@@ -33,10 +36,13 @@ import {
   type EmployeeRecord,
   type NamedAmount,
   type OrgDepartment,
+  type OvertimeRequest,
   type PayrollConfig,
   type PayrollRun,
   type Payslip,
   type SalaryStructure,
+  type SensitiveAccessLog,
+  type SensitiveInfo,
   type TaxSlab,
 } from './types.ts';
 
@@ -106,6 +112,11 @@ export function calculateAnnualTax(annualTaxableIncome: number, slabs: readonly 
 export async function getPayrollConfig(ctx: HrContext): Promise<PayrollConfig> {
   const roles = await ctx.roles();
   ensure(roles.isHrAdmin || roles.isFinance || roles.isFinalApprover || roles.isAdmin, 'Only HR, Finance, or Management can view payroll configuration.');
+  return loadPayrollConfig(ctx);
+}
+
+/** For calculations on the server; callers must not return it to people without payroll access. */
+export async function loadPayrollConfig(ctx: HrContext): Promise<PayrollConfig> {
   const rows = await ctx.repo.list<PayrollConfig>('hr_payroll_config');
   const row = rows[0];
   if (!row) return { ...DEFAULT_PAYROLL_CONFIG };
@@ -123,7 +134,7 @@ export async function getPayrollConfig(ctx: HrContext): Promise<PayrollConfig> {
 
 export async function savePayrollConfig(ctx: HrContext, body: unknown): Promise<PayrollConfig> {
   const roles = await ctx.roles();
-  ensure(roles.isHrAdmin || roles.isFinance, 'Only an HR administrator or Finance can configure payroll rates.');
+  ensure(roles.isHrAdmin || roles.isFinanceApprover, 'Only an HR administrator or the Finance Team Lead can configure payroll rates.');
   const raw = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const f = fields(body);
   const currency = (f.text('currency', { max: 8 }) ?? 'NPR').toUpperCase();
@@ -293,6 +304,25 @@ export async function saveSalaryStructure(ctx: HrContext, profileId: string, bod
 // Payroll Calculation Engine
 // ---------------------------------------------------------------------------
 
+/** The employee's own overtime rate, or one derived from the basic salary. */
+export function overtimeHourlyRate(salary: SalaryStructure, config: PayrollConfig): number {
+  return Number(salary.overtime_hourly_rate) > 0
+    ? Number(salary.overtime_hourly_rate)
+    : (Number(salary.basic_salary) / Math.max(1, config.working_days_basis * 8)) * config.overtime_multiplier;
+}
+
+/** The salary of someone who has left: they are owed only their overtime stipend. */
+const stipendOnly = (salary: SalaryStructure): SalaryStructure => ({
+  ...salary,
+  basic_salary: 0,
+  house_rent_allowance: 0,
+  transport_allowance: 0,
+  other_allowances: [],
+  default_bonus: 0,
+  default_incentive: 0,
+  custom_deductions: [],
+});
+
 function computePayslipNumbers(params: {
   salary: SalaryStructure;
   config: PayrollConfig;
@@ -303,7 +333,7 @@ function computePayslipNumbers(params: {
   paidLeaveDays: number;
   unpaidLeaveDays: number;
   absentDays: number;
-  overtimeHours: number;
+  overtimePay: number;
   bonus: number;
   incentive: number;
   otherDeductions: NamedAmount[];
@@ -316,10 +346,7 @@ function computePayslipNumbers(params: {
   const otherAllowTotal = round2(otherAllowances.reduce((s, a) => s + Number(a.amount || 0), 0));
   const monthlyFixed = round2(basic + hra + transport + otherAllowTotal);
 
-  const hourlyBase = Number(salary.overtime_hourly_rate) > 0
-    ? Number(salary.overtime_hourly_rate)
-    : (basic / Math.max(1, config.working_days_basis * 8)) * config.overtime_multiplier;
-  const overtimePay = round2(params.overtimeHours * hourlyBase);
+  const overtimePay = round2(params.overtimePay);
   const bonus = round2(params.bonus);
   const incentive = round2(params.incentive);
   const grossSalary = round2(monthlyFixed + overtimePay + bonus + incentive);
@@ -366,6 +393,12 @@ function computePayslipNumbers(params: {
   };
 }
 
+function ssfDueFor(slips: readonly Payslip[]): { employee: number; employer: number; total: number } {
+  const employee = round2(slips.reduce((s, p) => s + Number(p.ssf_employee), 0));
+  const employer = round2(slips.reduce((s, p) => s + Number(p.ssf_employer), 0));
+  return { employee, employer, total: round2(employee + employer) };
+}
+
 async function refreshRunTotals(ctx: HrContext, runId: string): Promise<PayrollRun> {
   const slips = await ctx.repo.list<Payslip>('hr_payslips', { run_id: runId });
   const run = await ctx.repo.get<PayrollRun>('hr_payroll_runs', runId);
@@ -399,7 +432,18 @@ export interface PayrollRunDetail {
   run: PayrollRun;
   payslips: Array<Payslip & { employee_name: string; employee_email: string; department_name: string }>;
   department_totals: Array<{ department_name: string; count: number; gross: number; deductions: number; employer_ssf: number; net: number }>;
-  can: { edit: boolean; hr_verify: boolean; finance_approve: boolean; finance_pay: boolean; return_to_draft: boolean; cancel: boolean };
+  /** Social Security Fund amount due for the run. */
+  ssf_due: { employee: number; employer: number; total: number };
+  can: {
+    edit: boolean;
+    hr_verify: boolean;
+    finance_approve: boolean;
+    finance_pay: boolean;
+    record_ssf_deposit: boolean;
+    view_bank_details: boolean;
+    return_to_draft: boolean;
+    cancel: boolean;
+  };
 }
 
 export async function getPayrollRun(ctx: HrContext, runId: string): Promise<PayrollRunDetail> {
@@ -453,16 +497,26 @@ export async function getPayrollRun(ctx: HrContext, runId: string): Promise<Payr
     deptMap.set(s.department_name, cur);
   }
 
+  const anyPaid = slips.some((s) => s.status === 'paid');
+  const ssfDue = ssfDueFor(slips);
+
   return {
     run,
+    ssf_due: ssfDue,
     payslips: enriched,
     department_totals: [...deptMap.values()].sort((a, b) => a.department_name.localeCompare(b.department_name)),
     can: {
       edit: roles.isHrAdmin && run.status === 'draft',
       hr_verify: roles.isHrAdmin && run.status === 'draft' && enriched.length > 0,
-      finance_approve: roles.isFinance && run.status === 'hr_verified',
-      finance_pay: roles.isFinance && run.status === 'finance_approved',
-      return_to_draft: (roles.isFinance || roles.isHrAdmin) && (run.status === 'hr_verified' || run.status === 'finance_approved'),
+      finance_approve: roles.isFinanceApprover && run.status === 'hr_verified',
+      finance_pay: roles.isFinanceApprover && run.status === 'finance_approved',
+      record_ssf_deposit: roles.isFinanceApprover && ssfDue.total > 0 && (run.status === 'finance_approved' || run.status === 'paid'),
+      view_bank_details: roles.isFinance || roles.isHrAdmin,
+      return_to_draft:
+        (roles.isFinance || roles.isHrAdmin) &&
+        (run.status === 'hr_verified' || run.status === 'finance_approved') &&
+        !anyPaid &&
+        !run.ssf_deposit_date,
       cancel: roles.isHrAdmin && (run.status === 'draft' || run.status === 'hr_verified'),
     },
   };
@@ -493,17 +547,22 @@ export async function generatePayrollRun(ctx: HrContext, body: unknown): Promise
     throw conflict(`A payroll run for ${MONTH_NAMES[month - 1]} ${year} already exists.`);
   }
 
-  const [attSummary, salaries, empRecords] = await Promise.all([
+  const [attSummary, salaries, empRecords, approvedOvertime] = await Promise.all([
     monthlyAttendanceSummary(ctx, year, month),
     ctx.repo.list<SalaryStructure>('hr_salary_structures', { is_current: true }),
     ctx.repo.list<EmployeeRecord>('hr_employee_records'),
+    ctx.repo.list<OvertimeRequest>('hr_overtime_requests', { status: 'approved', payslip_id: null }),
   ]);
 
   const salByProfile = new Map(salaries.map((s) => [s.profile_id, s]));
   const recByProfile = new Map(empRecords.map((r) => [r.profile_id, r]));
   const attByProfile = new Map(attSummary.rows.map((r) => [r.profile_id, r]));
 
-  const eligible = salaries.filter((s) => attByProfile.has(s.profile_id));
+  const isDue = (o: OvertimeRequest) => o.year < year || (o.year === year && o.month <= month);
+  // Someone who has left still gets their approved stipend, on a payslip with
+  // nothing else on it: their final salary is not calculated here.
+  const owed = new Set(approvedOvertime.filter(isDue).map((o) => o.profile_id));
+  const eligible = salaries.filter((s) => attByProfile.has(s.profile_id) || owed.has(s.profile_id));
   if (!eligible.length) {
     throw new HrError(422, 'NO_SALARY_STRUCTURES', 'Configure at least one active employee salary structure before running payroll.', { fields: {} });
   }
@@ -544,14 +603,25 @@ export async function generatePayrollRun(ctx: HrContext, body: unknown): Promise
     paid_at: null,
     payment_reference: null,
     payment_method: null,
+    ssf_deposit_amount: null,
+    ssf_deposit_date: null,
+    ssf_deposit_reference: null,
+    ssf_deposited_by: null,
+    ssf_deposited_at: null,
     notes,
     created_at: nowIso,
     updated_at: nowIso,
   });
 
-  for (const sal of eligible) {
-    const att = attByProfile.get(sal.profile_id)!;
+  for (const current of eligible) {
+    const attendance = attByProfile.get(current.profile_id);
+    const sal = attendance ? current : stipendOnly(current);
+    const att = attendance ?? { working_days: 0, present_days: 0, paid_leave_days: 0, unpaid_leave_days: 0, absent_days: 0 };
     const rec = recByProfile.get(sal.profile_id);
+    // Overtime is paid only through approved stipend requests. One approved
+    // after its own month's payroll is picked up by the next run.
+    const stipends = approvedOvertime.filter((o) => o.profile_id === sal.profile_id && isDue(o));
+    const overtimeHours = round2(stipends.reduce((s, o) => s + Number(o.overtime_minutes), 0) / 60);
     const nums = computePayslipNumbers({
       salary: sal,
       config,
@@ -562,13 +632,13 @@ export async function generatePayrollRun(ctx: HrContext, body: unknown): Promise
       paidLeaveDays: att.paid_leave_days,
       unpaidLeaveDays: att.unpaid_leave_days,
       absentDays: att.absent_days,
-      overtimeHours: att.overtime_hours,
+      overtimePay: stipends.reduce((s, o) => s + Number(o.amount), 0),
       bonus: Number(sal.default_bonus ?? 0),
       incentive: Number(sal.default_incentive ?? 0),
       otherDeductions: Array.isArray(sal.custom_deductions) ? sal.custom_deductions : [],
     });
     const slipSeq = await ctx.repo.nextNumber(`payslip:${year}-${mm}`);
-    await ctx.repo.insert<Payslip>('hr_payslips', {
+    const slip = await ctx.repo.insert<Payslip>('hr_payslips', {
       run_id: run.id,
       payslip_code: `SLIP-${year}${mm}-${String(slipSeq).padStart(4, '0')}`,
       profile_id: sal.profile_id,
@@ -581,16 +651,24 @@ export async function generatePayrollRun(ctx: HrContext, body: unknown): Promise
       paid_leave_days: att.paid_leave_days,
       unpaid_leave_days: att.unpaid_leave_days,
       absent_days: att.absent_days,
-      overtime_hours: att.overtime_hours,
+      overtime_hours: overtimeHours,
       ...nums,
       status: 'draft',
       payment_reference: null,
+      payment_method: null,
+      on_hold: false,
+      payment_note: null,
+      paid_bank_name: null,
+      paid_account_last4: null,
       paid_at: null,
       pdf_path: null,
       notified_at: null,
       created_at: nowIso,
       updated_at: nowIso,
     });
+    for (const o of stipends) {
+      await ctx.repo.update<OvertimeRequest>('hr_overtime_requests', o.id, { payslip_id: slip.id, updated_at: nowIso }, o.version);
+    }
   }
 
   await refreshRunTotals(ctx, run.id);
@@ -624,8 +702,22 @@ export async function adjustPayslip(ctx: HrContext, payslipId: string, body: unk
   if (!sal) throw notFound('The employee salary structure');
   const rec = empRecords[0];
 
+  const hoursChanged = overtimeHours !== Number(slip.overtime_hours);
+  const stipends = await ctx.repo.list<OvertimeRequest>('hr_overtime_requests', { profile_id: slip.profile_id, status: 'approved' });
+  if (hoursChanged && overtimeHours > 0) {
+    // The next run pays a waiting stipend by itself, so typing its hours here would pay it twice.
+    const waiting = stipends.find((o) => !o.payslip_id && (o.year < slip.year || (o.year === slip.year && o.month <= slip.month)));
+    if (waiting) {
+      throw conflict(
+        `The approved overtime stipend for ${waiting.year}-${String(waiting.month).padStart(2, '0')} is still waiting to be paid. The next payroll run adds it; to pay it now, cancel this draft run and generate it again.`,
+        'STIPEND_WAITING',
+      );
+    }
+  }
+  const leaver = [slip.basic_salary, slip.house_rent_allowance, slip.transport_allowance].every((n) => Number(n) === 0) && !slip.other_allowances?.length;
+
   const nums = computePayslipNumbers({
-    salary: sal,
+    salary: leaver ? stipendOnly(sal) : sal,
     config,
     maritalStatus: rec?.marital_status ?? 'single',
     ssfEnrolled: rec?.ssf_enrolled ?? true,
@@ -634,7 +726,8 @@ export async function adjustPayslip(ctx: HrContext, payslipId: string, body: unk
     paidLeaveDays: Number(slip.paid_leave_days),
     unpaidLeaveDays,
     absentDays,
-    overtimeHours,
+    // Unchanged hours keep the approved stipend amount, whatever the rate is now.
+    overtimePay: hoursChanged ? overtimeHours * overtimeHourlyRate(sal, config) : Number(slip.overtime_pay),
     bonus,
     incentive,
     otherDeductions,
@@ -647,6 +740,12 @@ export async function adjustPayslip(ctx: HrContext, payslipId: string, body: unk
     ...nums,
     updated_at: ctx.iso(),
   });
+  if (hoursChanged && overtimeHours === 0) {
+    // Taken off this payslip, so not paid: the stipend waits for the next run.
+    for (const o of stipends.filter((x) => x.payslip_id === slip.id)) {
+      await ctx.repo.update<OvertimeRequest>('hr_overtime_requests', o.id, { payslip_id: null, updated_at: ctx.iso() }, o.version);
+    }
+  }
   await refreshRunTotals(ctx, run.id);
   return getPayrollRun(ctx, run.id);
 }
@@ -658,8 +757,7 @@ export async function advancePayrollRun(ctx: HrContext, runId: string, body: unk
   const f = fields(body);
   const action = f.oneOf('action', ['hr_verify', 'finance_approve', 'mark_paid', 'return_to_draft', 'cancel'] as const, { required: true, label: 'Action' })!;
   const note = f.text('note', { max: 1000 });
-  const paymentReference = f.text('payment_reference', { max: 120 });
-  const paymentMethod = f.oneOf('payment_method', ['bank_transfer', 'cheque', 'cash', 'other'] as const) ?? 'bank_transfer';
+  const payment = readPayment(ctx, f);
   f.done();
 
   const roles = await ctx.roles();
@@ -685,7 +783,7 @@ export async function advancePayrollRun(ctx: HrContext, runId: string, body: unk
   }
 
   if (action === 'finance_approve') {
-    ensure(roles.isFinance || roles.isAdmin, 'Only Finance can approve payroll for payment.');
+    ensure(roles.isFinanceApprover, 'Only the Finance Team Lead can approve payroll for payment.');
     if (run.status !== 'hr_verified') throw conflict('Payroll must be verified by HR before Finance approval.');
     await ctx.repo.update<PayrollRun>('hr_payroll_runs', runId, {
       status: 'finance_approved',
@@ -700,71 +798,14 @@ export async function advancePayrollRun(ctx: HrContext, runId: string, body: unk
   }
 
   if (action === 'mark_paid') {
-    ensure(roles.isFinance || roles.isAdmin, 'Only Finance can record payroll payment.');
+    ensure(roles.isFinanceApprover, 'Only the Finance Team Lead can record payroll payment.');
     if (run.status !== 'finance_approved') throw conflict('Payroll must be approved by Finance before marking paid.');
-    if (!paymentReference) throw invalid({ payment_reference: 'Enter a bank batch or payment reference.' });
+    if (!payment.reference) throw invalid({ payment_reference: 'Enter a bank batch or payment reference.' });
+    const unpaid = slips.filter((s) => s.status !== 'paid');
+    const due = unpaid.filter((s) => !s.on_hold);
+    if (unpaid.length && !due.length) throw conflict('Every remaining payment is on hold. Release one before marking the payroll paid.');
 
-    const [settings, dir, empRecs, depts, desigs] = await Promise.all([
-      ctx.settings(),
-      ctx.directory(),
-      ctx.repo.list<EmployeeRecord>('hr_employee_records'),
-      ctx.repo.list<OrgDepartment>('hr_org_departments'),
-      ctx.repo.list<Designation>('hr_designations'),
-    ]);
-    const profById = new Map(dir.map((p) => [p.id, p]));
-    const recByProfile = new Map(empRecs.map((r) => [r.profile_id, r]));
-    const deptById = new Map(depts.map((d) => [d.id, d.name]));
-    const desigById = new Map(desigs.map((d) => [d.id, d.name]));
-
-    await ctx.repo.update<PayrollRun>('hr_payroll_runs', runId, {
-      status: 'paid',
-      paid_by: ctx.actor.profile_id,
-      paid_at: nowIso,
-      payment_reference: paymentReference,
-      payment_method: paymentMethod,
-      notes: note ?? run.notes,
-      updated_at: nowIso,
-    }, run.version);
-
-    for (const s of slips) {
-      const emp = profById.get(s.profile_id);
-      const rec = recByProfile.get(s.profile_id);
-      const updatedSlip: Payslip = { ...s, status: 'paid', payment_reference: paymentReference, paid_at: nowIso };
-      const pdfBytes = await renderPayslipPdf({
-        company_name: settings.company_name,
-        employee_name: emp?.full_name ?? 'Employee',
-        employee_code: rec?.employee_code ?? s.profile_id.slice(0, 8),
-        employee_email: emp?.email ?? '',
-        department_name: (rec?.org_department_id && deptById.get(rec.org_department_id)) || emp?.department_code || '—',
-        designation_name: (rec?.designation_id && desigById.get(rec.designation_id)) || emp?.job_title || '—',
-        payslip: updatedSlip,
-      });
-      const pdfPath = `payslips/${run.year}-${String(run.month).padStart(2, '0')}/${s.payslip_code}.pdf`;
-      await ctx.files.put(pdfPath, pdfBytes, 'application/pdf');
-      await ctx.repo.update('hr_payslips', s.id, {
-        status: 'paid',
-        payment_reference: paymentReference,
-        paid_at: nowIso,
-        pdf_path: pdfPath,
-        notified_at: nowIso,
-        updated_at: nowIso,
-      });
-
-      if (emp) {
-        await ctx.sendEmail({
-          key: 'payroll_notification',
-          to: emp.email,
-          employeeId: emp.id,
-          ctx: {
-            company_name: settings.company_name,
-            employee_name: emp.full_name,
-            pay_period: periodLabel,
-            portal_link: `${settings.portal_url}/me/payslips`,
-          },
-        });
-        await ctx.notify([emp.id], 'hr.payroll.paid', `Payslip available: ${periodLabel}`, `Net ${s.currency} ${Number(s.net_salary).toLocaleString('en-US')}`, '/me/payslips');
-      }
-    }
+    await payPayslips(ctx, run, due, payment, note);
     return getPayrollRun(ctx, runId);
   }
 
@@ -773,20 +814,260 @@ export async function advancePayrollRun(ctx: HrContext, runId: string, body: unk
     if (run.status !== 'hr_verified' && run.status !== 'finance_approved') {
       throw conflict('Only verified or approved (unpaid) runs can be returned to draft.');
     }
+    if (slips.some((s) => s.status === 'paid') || run.ssf_deposit_date) {
+      throw conflict('Payments are already recorded on this payroll, so it cannot be returned to draft.');
+    }
     await ctx.repo.update<PayrollRun>('hr_payroll_runs', runId, {
       status: 'draft',
       notes: note ?? run.notes,
       updated_at: nowIso,
     }, run.version);
-    for (const s of slips) await ctx.repo.update('hr_payslips', s.id, { status: 'draft', updated_at: nowIso });
+    for (const s of slips) await ctx.repo.update('hr_payslips', s.id, { status: 'draft', on_hold: false, payment_note: null, updated_at: nowIso });
     return getPayrollRun(ctx, runId);
   }
 
   // cancel
   ensure(roles.isHrAdmin || roles.isAdmin, 'Only an HR administrator can cancel a payroll run.');
   if (run.status === 'paid' || run.status === 'cancelled') throw conflict('Paid or cancelled payroll runs cannot be cancelled.');
+  if (slips.some((s) => s.status === 'paid') || run.ssf_deposit_date) {
+    throw conflict('Payments are already recorded on this payroll, so it cannot be cancelled.');
+  }
   await ctx.repo.update<PayrollRun>('hr_payroll_runs', runId, { status: 'cancelled', notes: note ?? run.notes, updated_at: nowIso }, run.version);
-  for (const s of slips) await ctx.repo.update('hr_payslips', s.id, { status: 'cancelled', updated_at: nowIso });
+  for (const s of slips) {
+    await ctx.repo.update('hr_payslips', s.id, { status: 'cancelled', updated_at: nowIso });
+    // Release the stipends so the replacement run pays them.
+    for (const o of await ctx.repo.list<OvertimeRequest>('hr_overtime_requests', { payslip_id: s.id })) {
+      await ctx.repo.update('hr_overtime_requests', o.id, { payslip_id: null, updated_at: nowIso });
+    }
+  }
+  return getPayrollRun(ctx, runId);
+}
+
+// ---------------------------------------------------------------------------
+// Salary Payments, Bank Details & Social Security Fund Deposit (Finance)
+// ---------------------------------------------------------------------------
+
+const PAYMENT_METHODS = ['bank_transfer', 'cheque', 'cash', 'other'] as const;
+
+interface PaymentInput {
+  reference: string | null;
+  method: (typeof PAYMENT_METHODS)[number];
+  paidAt: string;
+}
+
+/** Reads the shared payment fields; the date defaults to now and may not be in the future. */
+function readPayment(ctx: HrContext, f: Fields): PaymentInput {
+  const reference = f.text('payment_reference', { max: 120 });
+  const method = f.oneOf('payment_method', PAYMENT_METHODS) ?? 'bank_transfer';
+  const date = f.date('payment_date', { label: 'Payment date' });
+  if (date && date > ctx.today()) f.addError('payment_date', 'The payment date cannot be in the future.');
+  return { reference, method, paidAt: date && date !== ctx.today() ? nepalLocalToIso(date, '12:00') : ctx.iso() };
+}
+
+/**
+ * Pays the given payslips, issues their PDFs and tells the employees. The run
+ * becomes `paid` once nobody in it is left unpaid.
+ */
+async function payPayslips(ctx: HrContext, run: PayrollRun, due: Payslip[], payment: PaymentInput, note: string | null): Promise<void> {
+  const nowIso = ctx.iso();
+  const periodLabel = `${MONTH_NAMES[(run.month - 1) % 12] ?? run.month} ${run.year}`;
+  const [settings, dir, empRecs, depts, desigs, bankRows] = await Promise.all([
+    ctx.settings(),
+    ctx.directory(),
+    ctx.repo.list<EmployeeRecord>('hr_employee_records'),
+    ctx.repo.list<OrgDepartment>('hr_org_departments'),
+    ctx.repo.list<Designation>('hr_designations'),
+    ctx.repo.list<SensitiveInfo>('hr_sensitive_info'),
+  ]);
+  const profById = new Map(dir.map((p) => [p.id, p]));
+  const recByProfile = new Map(empRecs.map((r) => [r.profile_id, r]));
+  const deptById = new Map(depts.map((d) => [d.id, d.name]));
+  const desigById = new Map(desigs.map((d) => [d.id, d.name]));
+  const bankByProfile = new Map(bankRows.map((b) => [b.profile_id, b]));
+
+  // Claims the run: a second payment sent at the same time fails on the version
+  // instead of paying someone twice.
+  const claimed = await ctx.repo.update<PayrollRun>('hr_payroll_runs', run.id, { updated_at: nowIso }, run.version);
+
+  for (const s of due) {
+    const emp = profById.get(s.profile_id);
+    const rec = recByProfile.get(s.profile_id);
+    const bank = payment.method === 'bank_transfer' ? bankByProfile.get(s.profile_id) : undefined;
+    const paid = {
+      status: 'paid' as const,
+      payment_reference: payment.reference,
+      payment_method: payment.method,
+      paid_bank_name: bank?.bank_name ?? null,
+      paid_account_last4: bank?.bank_account_no ? bank.bank_account_no.replace(/[^A-Za-z0-9]/g, '').slice(-4) : null,
+      paid_at: payment.paidAt,
+    };
+    const pdfBytes = await renderPayslipPdf({
+      company_name: settings.company_name,
+      employee_name: emp?.full_name ?? 'Employee',
+      employee_code: rec?.employee_code ?? s.profile_id.slice(0, 8),
+      employee_email: emp?.email ?? '',
+      department_name: (rec?.org_department_id && deptById.get(rec.org_department_id)) || emp?.department_code || '—',
+      designation_name: (rec?.designation_id && desigById.get(rec.designation_id)) || emp?.job_title || '—',
+      payslip: { ...s, ...paid },
+    });
+    const pdfPath = `payslips/${run.year}-${String(run.month).padStart(2, '0')}/${s.payslip_code}.pdf`;
+    await ctx.files.put(pdfPath, pdfBytes, 'application/pdf');
+    await ctx.repo.update('hr_payslips', s.id, { ...paid, pdf_path: pdfPath, notified_at: nowIso, updated_at: nowIso });
+
+    if (emp) {
+      await ctx.sendEmail({
+        key: 'payroll_notification',
+        to: emp.email,
+        employeeId: emp.id,
+        ctx: {
+          company_name: settings.company_name,
+          employee_name: emp.full_name,
+          pay_period: periodLabel,
+          portal_link: `${settings.portal_url}/me/payslips`,
+        },
+      });
+      await ctx.notify([emp.id], 'hr.payroll.paid', `Payslip available: ${periodLabel}`, `Net ${s.currency} ${Number(s.net_salary).toLocaleString('en-US')}`, '/me/payslips');
+    }
+  }
+
+  const all = await ctx.repo.list<Payslip>('hr_payslips', { run_id: run.id });
+  if (all.some((s) => s.status !== 'paid')) return;
+  // The run keeps a reference only when one covers everybody.
+  const same = (pick: (s: Payslip) => string | null) => (all.every((s) => pick(s) === pick(all[0])) ? pick(all[0]) : null);
+  await ctx.repo.update<PayrollRun>('hr_payroll_runs', run.id, {
+    status: 'paid',
+    paid_by: ctx.actor.profile_id,
+    paid_at: nowIso,
+    payment_reference: all.length ? same((s) => s.payment_reference) : payment.reference,
+    payment_method: all.length ? same((s) => s.payment_method) : payment.method,
+    notes: note ?? run.notes,
+    updated_at: nowIso,
+  }, claimed.version);
+}
+
+/** Pay one employee, or hold / release their payment. */
+export async function updatePayslipPayment(ctx: HrContext, payslipId: string, body: unknown): Promise<PayrollRunDetail> {
+  const roles = await ctx.roles();
+  ensure(roles.isFinanceApprover, 'Only the Finance Team Lead can record salary payments.');
+  const f = fields(body);
+  const action = f.oneOf('action', ['pay', 'hold', 'release'] as const, { required: true, label: 'Action' })!;
+  const payment = readPayment(ctx, f);
+  const note = f.text('note', { max: 500 });
+  f.done();
+
+  const found = await ctx.repo.get<Payslip>('hr_payslips', payslipId);
+  if (!found) throw notFound('The payslip');
+  const run = await ctx.repo.get<PayrollRun>('hr_payroll_runs', found.run_id);
+  if (!run) throw notFound('The payroll run');
+  // Read again after the run, so its version covers the state checked below.
+  const slip = (await ctx.repo.get<Payslip>('hr_payslips', payslipId))!;
+  if (slip.status === 'paid') throw conflict('This salary is already paid.');
+  if (run.status !== 'finance_approved') throw conflict('Payroll must be approved by Finance before recording payments.');
+
+  if (action === 'pay') {
+    if (slip.on_hold) throw conflict('This payment is on hold. Release it first.');
+    if (!payment.reference) throw invalid({ payment_reference: 'Enter the bank transaction ID or payment reference.' });
+    await payPayslips(ctx, run, [slip], payment, null);
+    return getPayrollRun(ctx, run.id);
+  }
+  if (action === 'hold' && !note) throw invalid({ note: 'Say why the payment is on hold.' });
+  await ctx.repo.update<PayrollRun>('hr_payroll_runs', run.id, { updated_at: ctx.iso() }, run.version);
+  await ctx.repo.update<Payslip>('hr_payslips', slip.id, {
+    on_hold: action === 'hold',
+    payment_note: action === 'hold' ? note : null,
+    updated_at: ctx.iso(),
+  });
+  return getPayrollRun(ctx, run.id);
+}
+
+export interface RunBankDetail {
+  payslip_id: string;
+  profile_id: string;
+  bank_name: string | null;
+  bank_branch: string | null;
+  bank_account_name: string | null;
+  bank_account_no: string | null;
+  pan_no: string | null;
+  ssf_number: string | null;
+}
+
+/** Full bank details for everyone in a run. Each employee opened is logged. */
+export async function getRunBankDetails(ctx: HrContext, runId: string): Promise<RunBankDetail[]> {
+  const roles = await ctx.roles();
+  ensure(roles.isFinance || roles.isHrAdmin, 'Only Finance or an HR administrator can view employee bank details.');
+  const run = await ctx.repo.get<PayrollRun>('hr_payroll_runs', runId);
+  if (!run) throw notFound('The payroll run');
+  const [slips, infos, recs] = await Promise.all([
+    ctx.repo.list<Payslip>('hr_payslips', { run_id: runId }),
+    ctx.repo.list<SensitiveInfo>('hr_sensitive_info'),
+    ctx.repo.list<EmployeeRecord>('hr_employee_records'),
+  ]);
+  const infoByProfile = new Map(infos.map((i) => [i.profile_id, i]));
+  const recByProfile = new Map(recs.map((r) => [r.profile_id, r]));
+
+  // Logged before anything is returned.
+  await Promise.all(
+    slips.map((s) => {
+      const info = infoByProfile.get(s.profile_id);
+      const seen = FINANCE_SENSITIVE_FIELDS.filter((k) => Boolean(info?.[k]));
+      if (!info || !seen.length) return null;
+      return ctx.repo.insert<SensitiveAccessLog>('hr_sensitive_access_log', {
+        onboarding_id: info.onboarding_id ?? null,
+        profile_id: s.profile_id,
+        subject: 'payroll_bank_details',
+        accessed_by: ctx.actor.profile_id,
+        accessed_by_email: ctx.actor.email,
+        purpose: `Salary payment for ${run.run_code}`,
+        fields: seen,
+        created_at: ctx.iso(),
+      });
+    }),
+  );
+
+  return slips.map((s) => {
+    const info = infoByProfile.get(s.profile_id);
+    return {
+      payslip_id: s.id,
+      profile_id: s.profile_id,
+      bank_name: info?.bank_name ?? null,
+      bank_branch: info?.bank_branch ?? null,
+      bank_account_name: info?.bank_account_name ?? null,
+      bank_account_no: info?.bank_account_no ?? null,
+      pan_no: info?.pan_no ?? null,
+      ssf_number: recByProfile.get(s.profile_id)?.ssf_number ?? null,
+    };
+  });
+}
+
+/** Records the month's Social Security Fund deposit. A correction keeps the old entry in the run notes. */
+export async function recordSsfDeposit(ctx: HrContext, runId: string, body: unknown): Promise<PayrollRunDetail> {
+  const roles = await ctx.roles();
+  ensure(roles.isFinanceApprover, 'Only the Finance Team Lead can record the Social Security Fund deposit.');
+  const f = fields(body);
+  const amount = f.number('amount', { required: true, min: 0.01, max: 1_000_000_000, label: 'Amount' })!;
+  const date = f.date('deposit_date', { required: true, label: 'Deposit date' })!;
+  const reference = f.requiredText('reference', 'Deposit reference', 120);
+  if (date && date > ctx.today()) f.addError('deposit_date', 'The deposit date cannot be in the future.');
+  f.done();
+
+  const run = await ctx.repo.get<PayrollRun>('hr_payroll_runs', runId);
+  if (!run) throw notFound('The payroll run');
+  if (run.status !== 'finance_approved' && run.status !== 'paid') throw conflict('Payroll must be approved by Finance before recording the SSF deposit.');
+  const slips = await ctx.repo.list<Payslip>('hr_payslips', { run_id: runId });
+  if (ssfDueFor(slips).total <= 0) throw conflict('This payroll has no Social Security Fund contribution.');
+
+  const previous = run.ssf_deposit_date
+    ? `SSF deposit corrected on ${ctx.today()} by ${ctx.actor.email}; was ${run.currency} ${Number(run.ssf_deposit_amount).toFixed(2)}, ${run.ssf_deposit_date}, ref ${run.ssf_deposit_reference}.`
+    : null;
+  await ctx.repo.update<PayrollRun>('hr_payroll_runs', runId, {
+    ssf_deposit_amount: round2(amount),
+    ssf_deposit_date: date,
+    ssf_deposit_reference: reference,
+    ssf_deposited_by: ctx.actor.profile_id,
+    ssf_deposited_at: ctx.iso(),
+    notes: previous ? [run.notes, previous].filter(Boolean).join('\n') : run.notes,
+    updated_at: ctx.iso(),
+  }, run.version);
   return getPayrollRun(ctx, runId);
 }
 
@@ -800,6 +1081,7 @@ export async function listMyPayslips(ctx: HrContext): Promise<Payslip[]> {
   const slips = await ctx.repo.list<Payslip>('hr_payslips', { profile_id: profileId });
   return slips
     .filter((s) => s.status === 'approved' || s.status === 'paid')
+    .map((s) => ({ ...s, payment_note: null }))
     .sort((a, b) => b.year - a.year || b.month - a.month);
 }
 

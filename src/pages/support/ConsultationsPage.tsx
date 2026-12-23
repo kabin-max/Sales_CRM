@@ -174,14 +174,9 @@ const ConsultationsPage: React.FC = () => {
   return (
     <div className="crm-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">
-            Consultation Bookings
-          </h1>
-          <p className="text-xs text-slate-500">
-            Architecture reviews, cloud cost assessments, and free consultation requests.
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          Architecture reviews, cloud cost assessments, and free consultation requests.
+        </p>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">

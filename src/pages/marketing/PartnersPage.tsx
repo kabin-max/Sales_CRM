@@ -205,12 +205,9 @@ export const PartnersPage: React.FC = () => {
 
   return (
     <div className="crm-page">
-      <div>
-        <h2 className="font-display text-lg font-bold text-slate-900">Partners &amp; Testimonials</h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Manage partner logos and customer testimonials published on the Digo Solution website.
-        </p>
-      </div>
+      <p className="text-xs text-slate-500">
+        Manage partner logos and customer testimonials published on the Digo Solution website.
+      </p>
 
       {/* Active Partners Section */}
       <div className="crm-card overflow-hidden">

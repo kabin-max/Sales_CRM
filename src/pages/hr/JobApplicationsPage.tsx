@@ -165,10 +165,12 @@ export const JobApplicationsPage: React.FC = () => {
     <div className="crm-page">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">
-            {careerTitle ? `Applications: ${careerTitle}` : 'Job Applications'}
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          {careerTitle && (
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              Applications: {careerTitle}
+            </h2>
+          )}
+          <p className={`text-xs text-slate-500 ${careerTitle ? 'mt-0.5' : ''}`}>
             Review candidate CVs, advance hiring stages, and manage role applicants.
           </p>
         </div>

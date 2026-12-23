@@ -14,7 +14,7 @@ import { crmStore, generateSecurePassword } from '../../lib/crmStore';
 import { getPrimaryAllowedDomain } from '../../lib/supabase';
 import { DEPARTMENTS } from '../../lib/rbac';
 import { useToast } from '../../context/ToastContext';
-import type { DepartmentCode, EmailProvisioningRequest } from '../../types/crm';
+import type { DepartmentCode, EmailProvisioningRequest, OrgRole } from '../../types/crm';
 
 interface ProvisionEmailModalProps {
   isOpen: boolean;
@@ -48,6 +48,7 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
   const [companyEmail, setCompanyEmail] = useState('');
   const [password, setPassword] = useState('');
   const [departmentCode, setDepartmentCode] = useState<DepartmentCode>('sales');
+  const [orgRole, setOrgRole] = useState<OrgRole>('employee');
   const [jobTitle, setJobTitle] = useState('');
   const [phone, setPhone] = useState('');
   const [showPassword, setShowPassword] = useState(true);
@@ -61,6 +62,7 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
       setPersonalEmail(request.personal_email);
       setCompanyEmail(request.requested_company_email || suggestCompanyEmail(request.full_name));
       setDepartmentCode(request.department_code);
+      setOrgRole(request.org_role === 'team_lead' ? 'team_lead' : 'employee');
       setJobTitle(request.job_title || '');
       setPhone(request.phone || '');
     } else {
@@ -68,6 +70,7 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
       setPersonalEmail('');
       setCompanyEmail('');
       setDepartmentCode('sales');
+      setOrgRole('employee');
       setJobTitle('');
       setPhone('');
     }
@@ -130,6 +133,7 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
         fullName: fullName.trim(),
         personalEmail: personalEmail.trim().toLowerCase(),
         departmentCode,
+        orgRole: departmentCode === 'admin' ? undefined : orgRole,
         jobTitle: jobTitle.trim() || undefined,
         phone: phone.trim() || undefined,
       });
@@ -234,6 +238,22 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
                 </select>
               </div>
             </div>
+
+            {departmentCode !== 'admin' && (
+              <div>
+                <label htmlFor="prov-role" className="crm-label">
+                  Role in the department <span className="text-rose-500">*</span>
+                </label>
+                <select id="prov-role" value={orgRole} onChange={(e) => setOrgRole(e.target.value as OrgRole)} className="crm-select w-full">
+                  <option value="employee">Employee</option>
+                  <option value="team_lead">Team Lead</option>
+                </select>
+                {request?.notes && <p className="mt-1 text-[11px] text-slate-500">{request.notes}</p>}
+                {orgRole === 'team_lead' && (
+                  <p className="mt-1 text-[11px] text-amber-700">A department has one Team Lead: the current one becomes an Employee.</p>
+                )}
+              </div>
+            )}
 
             <div>
               <label htmlFor="prov-company-email" className="crm-label">

@@ -41,6 +41,9 @@ let serverUnavailable = isVitest;
 
 export function toDmActor(profile: Profile | null | undefined): DmActor {
   if (!profile) throw new Error('UNAUTHORIZED: Please sign in again.');
+  if (profile.status && profile.status !== 'active') {
+    throw new Error('ACCOUNT_DEACTIVATED: This account is not active.');
+  }
   return {
     id: profile.id,
     email: (profile.email || '').toLowerCase(),

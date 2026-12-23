@@ -124,11 +124,11 @@ export const salesFollowUpsConfig = createModuleConfig({
       }),
     textColumn('target', 'Target (Lead / Client)',
       (row) => {
-        const activity = row.raw as { lead_id?: string; client_id?: string };
+        const activity = row.raw as { lead_id?: string; client_id?: string; targetName?: string };
         if (activity.lead_id) {
-          return <span className="crm-badge crm-badge-amber">Lead · {activity.lead_id}</span>;
+          return <span className="crm-badge crm-badge-amber">Lead · {activity.targetName || 'Deleted lead'}</span>;
         }
-        return <span className="crm-badge crm-badge-neutral">Client · {activity.client_id || '—'}</span>;
+        return <span className="crm-badge crm-badge-neutral">Client · {activity.targetName || '—'}</span>;
       }),
     textColumn('type', 'Type',
       (row) => {
@@ -164,9 +164,13 @@ export const salesFollowUpsConfig = createModuleConfig({
   loadRows: async () => {
     const map = await buildOwnerMap();
     const snapshot = await loadAdminSalesSnapshot();
+    const names = new Map([
+      ...snapshot.leads.map((lead) => [lead.id, lead.company_name || lead.name] as const),
+      ...snapshot.clients.map((client) => [client.id, client.company_name || client.contact_name] as const),
+    ]);
     return snapshot.followUps.map((activity) => ({
       id: activity.id,
-      raw: activity,
+      raw: { ...activity, targetName: names.get(activity.lead_id || activity.client_id || '') },
       ...ownerFields(map.get(activity.user_id)),
       status: getFollowUpDueStatus(activity),
       source: activity.type,

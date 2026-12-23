@@ -569,7 +569,7 @@ export const ContentDetailDrawer: React.FC<{
               <button type="button" className="crm-btn-secondary h-8 border-rose-200 text-rose-700 hover:bg-rose-50" disabled={busy} onClick={() => review('request_changes')}>
                 <ArrowCounterClockwise size={14} weight="bold" /> Request changes
               </button>
-              <button type="button" className="crm-btn-ghost h-8 text-rose-700 hover:bg-rose-50" disabled={busy} onClick={() => review('reject')}>
+              <button type="button" className="crm-btn-secondary h-8 border-rose-200 text-rose-700 hover:bg-rose-50" disabled={busy} onClick={() => review('reject')}>
                 <X size={14} weight="bold" /> Reject
               </button>
             </div>

@@ -4,139 +4,6 @@ import { useToast } from '@/context/ToastContext';
 import { hrApi, type GoalView, type OrgDepartment, type PerformanceReviewView, type Person, type PipView } from '@/lib/hrms/api';
 import { Badge, Empty, ErrorState, Field, FormError, Loading, Modal, PageHeader, Section, fmtDate, nepalToday, useHrLoad, useSubmit } from '../recruitment/ui';
 
-export const MyPerformancePage: React.FC = () => {
-  const { showToast } = useToast();
-  const [goalModal, setGoalModal] = useState<GoalView | null>(null);
-  const [selfModal, setSelfModal] = useState<PerformanceReviewView | null>(null);
-
-  const load = useHrLoad(async () => {
-    const [goals, reviews, pips] = await Promise.all([
-      hrApi.goals({ mine: true }),
-      hrApi.performanceReviews({ mine: true }),
-      hrApi.pips({ mine: true }),
-    ]);
-    return { goals, reviews, pips };
-  }, []);
-
-  return (
-    <div className="crm-page">
-      <PageHeader title="My Performance & Goals" subtitle="Assigned KPIs, self-assessments, appraisal history, and improvement plans." />
-
-      <Section title="Goals & KPIs">
-        {load.error ? (
-          <ErrorState message={load.error} onRetry={load.reload} />
-        ) : load.loading && !load.data ? (
-          <Loading rows={3} />
-        ) : !load.data?.goals.length ? (
-          <Empty title="No goals assigned yet" />
-        ) : (
-          <div className="space-y-2.5">
-            {load.data.goals.map((g) => (
-              <div key={g.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-900">{g.title}</span>
-                    <Badge tone={g.status === 'completed' ? 'emerald' : g.status === 'at_risk' ? 'rose' : 'blue'}>{g.progress_pct}%</Badge>
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500">
-                    KPI: {g.kpi_name} {g.target_value !== null ? `· Achievement ${g.actual_value}/${g.target_value} ${g.unit ?? ''}` : ''} · Due {fmtDate(g.due_date)}
-                  </div>
-                </div>
-                {g.scope === 'individual' && (
-                  <button type="button" onClick={() => setGoalModal(g)} className="crm-btn-secondary h-7 px-2.5 text-[11px] shrink-0">
-                    Update Progress
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </Section>
-
-      <Section title="Performance Reviews & Appraisals">
-        {!load.data?.reviews.length ? (
-          <Empty title="No performance reviews yet" />
-        ) : (
-          <div className="overflow-x-auto -mx-4">
-            <table className="crm-table">
-              <thead>
-                <tr>
-                  <th>Cycle</th>
-                  <th>Due</th>
-                  <th>Self Rating</th>
-                  <th>Manager Rating</th>
-                  <th>Final Rating</th>
-                  <th>Status</th>
-                  <th className="text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {load.data.reviews.map((r) => (
-                  <tr key={r.id}>
-                    <td className="font-semibold text-slate-900">{r.cycle_name}</td>
-                    <td className="font-mono text-xs">{r.due_date}</td>
-                    <td className="text-xs">{r.self_rating ?? '—'}</td>
-                    <td className="text-xs">{r.manager_rating ?? '—'}</td>
-                    <td className="text-xs font-semibold">{r.final_rating ?? '—'}</td>
-                    <td><Badge tone={r.status === 'completed' ? 'emerald' : 'amber'}>{r.status.replace('_', ' ')}</Badge></td>
-                    <td className="text-right">
-                      {r.status === 'pending_self' && (
-                        <button type="button" onClick={() => setSelfModal(r)} className="crm-btn-primary h-7 px-2.5 text-[11px]">
-                          Submit Self-Assessment
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Section>
-
-      {load.data && load.data.pips.length > 0 && (
-        <Section title="Performance Improvement Plans">
-          <div className="space-y-2">
-            {load.data.pips.map((p) => (
-              <div key={p.id} className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-900">{p.start_date} → {p.end_date}</span>
-                  <Badge tone={p.status === 'active' ? 'amber' : 'neutral'}>{p.status.replace('_', ' ')}</Badge>
-                </div>
-                <p className="mt-1 text-slate-700">{p.gaps}</p>
-              </div>
-            ))}
-          </div>
-        </Section>
-      )}
-
-      {goalModal && (
-        <UpdateGoalModal
-          goal={goalModal}
-          onClose={() => setGoalModal(null)}
-          onSaved={() => {
-            setGoalModal(null);
-            showToast('Goal progress updated', 'success');
-            load.reload();
-          }}
-        />
-      )}
-
-      {selfModal && (
-        <SelfAssessmentModal
-          review={selfModal}
-          onClose={() => setSelfModal(null)}
-          onSaved={() => {
-            setSelfModal(null);
-            showToast('Self-assessment submitted', 'success');
-            load.reload();
-          }}
-        />
-      )}
-    </div>
-  );
-};
-
 export const HrPerformancePage: React.FC = () => {
   const { showToast } = useToast();
   const [tab, setTab] = useState<'goals' | 'reviews' | 'pips'>('goals');
@@ -407,7 +274,8 @@ export const HrPerformancePage: React.FC = () => {
 
 // ---- Modals ----
 
-const UpdateGoalModal: React.FC<{ goal: GoalView; onClose: () => void; onSaved: () => void }> = ({ goal, onClose, onSaved }) => {
+/** Lets an employee record progress on one of their goals. */
+export const UpdateGoalModal: React.FC<{ goal: GoalView; onClose: () => void; onSaved: () => void }> = ({ goal, onClose, onSaved }) => {
   const { busy, error, submit } = useSubmit();
   const [actual, setActual] = useState(String(goal.actual_value));
   const [progress, setProgress] = useState(String(goal.progress_pct));
@@ -433,7 +301,8 @@ const UpdateGoalModal: React.FC<{ goal: GoalView; onClose: () => void; onSaved: 
   );
 };
 
-const SelfAssessmentModal: React.FC<{ review: PerformanceReviewView; onClose: () => void; onSaved: () => void }> = ({ review, onClose, onSaved }) => {
+/** Lets an employee submit their self-review for a review cycle. */
+export const SelfAssessmentModal: React.FC<{ review: PerformanceReviewView; onClose: () => void; onSaved: () => void }> = ({ review, onClose, onSaved }) => {
   const { busy, error, fields, submit } = useSubmit();
   const [rating, setRating] = useState('4');
   const [text, setText] = useState('');

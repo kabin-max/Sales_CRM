@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DotsThree,
   ArrowsLeftRight,
@@ -37,9 +37,9 @@ import {
   type EmailProvisioningRequest,
 } from '../../types/crm';
 import { formatCurrency } from '../../lib/formatters';
+import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
 import { AddUserModal } from '../../components/admin/AddUserModal';
 import { SetTargetModal } from '../../components/admin/SetTargetModal';
-import { PortfolioTransferModal } from '../../components/admin/PortfolioTransferModal';
 import { ProvisionEmailModal } from '../../components/admin/ProvisionEmailModal';
 import {
   filterTeamProfiles,
@@ -77,13 +77,12 @@ export const TeamPage: React.FC = () => {
     isOpen: boolean;
     request: EmailProvisioningRequest | null;
   }>({ isOpen: false, request: null });
-  const [isTransferOpen, setIsTransferOpen] = useState(false);
+  const navigate = useNavigate();
   const [targetModalState, setTargetModalState] = useState<{
     profile: Profile;
     clientsTarget: number;
     earningTargetNpr: number;
   } | null>(null);
-  const [transferDefaultUser, setTransferDefaultUser] = useState<string | undefined>();
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
@@ -129,6 +128,7 @@ export const TeamPage: React.FC = () => {
   };
 
   const isAdmin = isAdminProfile(currentUserProfile);
+  useOpenFromQuery(() => setIsAddUserOpen(true), isAdmin);
   const ownDepartment = resolveDepartmentCode(currentUserProfile);
   const operationalDepartments = DEPARTMENTS.filter(
     (d): d is (typeof DEPARTMENTS)[number] & { code: Exclude<DepartmentCode, 'admin'> } =>
@@ -528,7 +528,7 @@ export const TeamPage: React.FC = () => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 aria-label="Search employees"
-                placeholder="Search name, email, or department..."
+                placeholder="Search employees..."
                 className="crm-input w-full pl-8 pr-8"
               />
               {searchQuery && (
@@ -628,13 +628,12 @@ export const TeamPage: React.FC = () => {
                       role="menuitem"
                       onClick={() => {
                         setShowHeaderMenu(false);
-                        setTransferDefaultUser(undefined);
-                        setIsTransferOpen(true);
+                        navigate('/team/handover');
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
                       <ArrowsLeftRight aria-hidden="true" size={14} className="text-slate-400" />
-                      <span>Reassign Portfolio</span>
+                      <span>Employee Handover</span>
                     </button>
                   </div>
                 )}
@@ -681,7 +680,7 @@ export const TeamPage: React.FC = () => {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="crm-table">
               <thead>
                 <tr>
@@ -770,7 +769,7 @@ export const TeamPage: React.FC = () => {
 
                       <td>
                         {hasSalesTargets ? (
-                          <div className="w-28">
+                          <div className="w-24">
                             <div className="flex items-center justify-between text-[11px] mb-1">
                               <span className="font-mono font-semibold tabular-nums text-slate-800">
                                 {onboardedClients}/{clientTarget}
@@ -791,7 +790,7 @@ export const TeamPage: React.FC = () => {
 
                       <td>
                         {hasSalesTargets ? (
-                          <div className="w-36">
+                          <div className="w-28">
                             <div className="flex items-center justify-between text-[11px] mb-1">
                               <span className="font-mono tabular-nums text-slate-700 truncate">
                                 {formatCurrency(confirmedEarning, CurrencyCode.NPR)}
@@ -858,13 +857,12 @@ export const TeamPage: React.FC = () => {
                                   role="menuitem"
                                   onClick={() => {
                                     setOpenMenuId(null);
-                                    setTransferDefaultUser(profile.id);
-                                    setIsTransferOpen(true);
+                                    navigate(`/team/handover?employee=${encodeURIComponent(profile.id)}`);
                                   }}
                                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                                 >
                                   <ArrowsLeftRight aria-hidden="true" size={14} className="text-slate-400" />
-                                  <span>Reassign Clients</span>
+                                  <span>Hand Over Work</span>
                                 </button>
                                 <button
                                   type="button"
@@ -962,16 +960,6 @@ export const TeamPage: React.FC = () => {
         onClose={() => setTargetModalState(null)}
         onSaved={() => {
           setTargetModalState(null);
-          loadData();
-        }}
-      />
-
-      <PortfolioTransferModal
-        isOpen={isTransferOpen}
-        defaultDepartingUserId={transferDefaultUser}
-        onClose={() => setIsTransferOpen(false)}
-        onTransferred={() => {
-          setIsTransferOpen(false);
           loadData();
         }}
       />

@@ -26,6 +26,7 @@ import {
   canManageProject,
   isProjectOverdue,
   isTaskOverdue,
+  projectMemberContributions,
   projectProgress,
 } from '@/lib/marketing/dmDomain';
 import { toDmActor } from '@/lib/marketing/dmService';
@@ -128,6 +129,7 @@ export const ProjectDetailPage: React.FC = () => {
   );
   const overdueTasks = tasks.filter((t) => isTaskOverdue(t, today));
   const teamIds = Array.from(new Set([...(project.owner_id ? [project.owner_id] : []), ...project.member_ids]));
+  const contributions = projectMemberContributions(project.id, data.tasks, teamIds, today);
 
   const moveTask = (task: DmTask, to: DmTaskStatus) => {
     if (task.status === 'in_review' && (to === 'completed' || to === 'changes_requested') && manager) {
@@ -247,8 +249,8 @@ export const ProjectDetailPage: React.FC = () => {
           <div className="crm-section-header">
             <h3 className="crm-section-title flex items-center gap-1.5"><UsersThree size={16} /> Team ({teamIds.length})</h3>
             {lead && (
-              <button type="button" className="crm-btn-ghost h-7 px-2 text-[11px]" onClick={() => setEditOpen(true)}>
-                Manage
+              <button type="button" className="crm-btn-secondary h-7 px-2.5 text-xs" onClick={() => setEditOpen(true)}>
+                <Plus size={12} weight="bold" /> Add member
               </button>
             )}
           </div>
@@ -258,9 +260,11 @@ export const ProjectDetailPage: React.FC = () => {
             <ul className="divide-y divide-slate-100">
               {teamIds.map((mid) => {
                 const m = ws.membersById.get(mid);
-                const mine = tasks.filter((t) => t.assignee_id === mid);
-                const open = mine.filter((t) => t.status !== 'completed').length;
-                const late = mine.filter((t) => isTaskOverdue(t, today)).length;
+                const c = contributions.byUserId.get(mid);
+                const assignedCount = c?.assignedCount ?? 0;
+                const completedCount = c?.completedCount ?? 0;
+                const late = c?.overdueCount ?? 0;
+                const contribPct = c?.contributionPercent ?? 0;
                 return (
                   <li key={mid}>
                     <button
@@ -275,10 +279,21 @@ export const ProjectDetailPage: React.FC = () => {
                           {m?.full_name || 'Former member'}
                           {mid === project.owner_id && <span className="ml-1 font-normal text-slate-400">· owner</span>}
                         </span>
-                        <span className="block truncate text-[11px] text-slate-500">{m ? roleLabel(m) : '—'}</span>
+                        <span className="block truncate text-[11px] text-slate-500">
+                          {m ? roleLabel(m) : '—'} · {completedCount}/{assignedCount} done
+                        </span>
+                        <span className="mt-1 block h-1 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <span
+                            className="block h-full rounded-full bg-emerald-500"
+                            style={{ width: `${contribPct}%` }}
+                          />
+                        </span>
                       </span>
-                      <span className="text-right text-[11px] text-slate-500">
-                        <span className="block tabular-nums">{open} open</span>
+                      <span className="text-right text-[11px] text-slate-500 shrink-0">
+                        <span className="block font-bold tabular-nums text-slate-800">{contribPct}%</span>
+                        <span className="block text-[10px] text-slate-400">
+                          {c?.taskSharePercent ?? 0}% share
+                        </span>
                         {late > 0 && <span className="block font-semibold text-rose-600 tabular-nums">{late} overdue</span>}
                       </span>
                     </button>
@@ -286,6 +301,11 @@ export const ProjectDetailPage: React.FC = () => {
                 );
               })}
             </ul>
+          )}
+          {contributions.unassignedCount > 0 && (
+            <div className="border-t border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-500">
+              {contributions.unassignedCount} unassigned task{contributions.unassignedCount === 1 ? '' : 's'}
+            </div>
           )}
           {overdueTasks.length > 0 && (
             <div className="border-t border-slate-100 bg-rose-50/50 px-4 py-2 text-[11px] font-medium text-rose-700">
@@ -366,11 +386,38 @@ export const ProjectDetailPage: React.FC = () => {
                   <tbody>
                     {visibleTasks.map((t) => {
                       const late = isTaskOverdue(t, today);
+                      const assignableMembers = lead
+                        ? data.members
+                        : data.members.filter((m) => teamIds.includes(m.id));
                       return (
                         <tr key={t.id} className="cursor-pointer" onClick={() => setOpenTask(t.id)}>
                           <td className="font-mono text-[11px] font-semibold text-slate-500">{t.key}</td>
                           <td className="font-semibold text-slate-900">{t.title}</td>
-                          <td><MemberChip member={t.assignee_id ? ws.membersById.get(t.assignee_id) : null} /></td>
+                          <td onClick={(e) => manager && e.stopPropagation()}>
+                            {manager ? (
+                              <select
+                                className="crm-select h-7 text-xs max-w-[160px]"
+                                aria-label={`Assign ${t.key}`}
+                                value={t.assignee_id ?? ''}
+                                onChange={(e) => {
+                                  const nextId = e.target.value || null;
+                                  void ws.run(
+                                    { type: 'task.update', id: t.id, patch: { assignee_id: nextId } },
+                                    nextId ? 'Task assigned' : 'Task unassigned'
+                                  );
+                                }}
+                              >
+                                <option value="">Unassigned</option>
+                                {assignableMembers.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.full_name}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <MemberChip member={t.assignee_id ? ws.membersById.get(t.assignee_id) : null} />
+                            )}
+                          </td>
                           <td><TaskStatusBadge status={t.status} /></td>
                           <td><PriorityBadge priority={t.priority} /></td>
                           <td className={late ? 'text-xs font-semibold text-rose-600' : 'text-xs text-slate-600'}>{formatDate(t.due_date)}</td>

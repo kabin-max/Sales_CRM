@@ -170,12 +170,9 @@ const ProductQueriesPage: React.FC = () => {
   return (
     <div className="crm-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">Product Queries</h1>
-          <p className="text-xs text-slate-500">
-            Pricing, SLA, and plan inquiries submitted from Digo product pages.
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          Pricing, SLA, and plan inquiries submitted from Digo product pages.
+        </p>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">

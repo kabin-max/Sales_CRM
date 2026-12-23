@@ -7,7 +7,7 @@
  * and send it with the cleaned PDF to the partner's Partner Portal.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle, LinkSimple, PaperPlaneTilt, WarningCircle } from '@phosphor-icons/react';
+import { CheckCircle, Eye, LinkSimple, PaperPlaneTilt, ShieldCheck, WarningCircle, X } from '@phosphor-icons/react';
 import { useToast } from '../../../context/ToastContext';
 import type { AwsCleanerAccount, AwsCleanerResult } from '../../../lib/awsInvoiceCleanerEngine';
 import {
@@ -56,6 +56,14 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [linkChoice, setLinkChoice] = useState<Record<string, string>>({});
+  const [previewState, setPreviewState] = useState<{
+    acc: AwsCleanerAccount;
+    partner?: CmsPartnerProfile;
+    cleaned: AwsCleanerResult;
+    bill?: BillRow;
+    financeApproved: boolean;
+    duplicateWarning: string | null;
+  } | null>(null);
   const keys = useRef<Record<string, string>>({});
 
   const invoiceNumber = invoice.data.metadata.invoiceNum;
@@ -80,6 +88,21 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({
     window.addEventListener(PARTNER_BILLS_UPDATED_EVENT, onChange);
     return () => window.removeEventListener(PARTNER_BILLS_UPDATED_EVENT, onChange);
   }, [load]);
+
+  useEffect(() => {
+    return () => {
+      if (previewState?.cleaned.pdfUrl) {
+        URL.revokeObjectURL(previewState.cleaned.pdfUrl);
+      }
+    };
+  }, [previewState?.cleaned.pdfUrl]);
+
+  const closePreview = () => {
+    setPreviewState((prev) => {
+      if (prev?.cleaned.pdfUrl) URL.revokeObjectURL(prev.cleaned.pdfUrl);
+      return null;
+    });
+  };
 
   const handleLink = async (acc: AwsCleanerAccount) => {
     const partnerId = linkChoice[acc.accountId];
@@ -108,20 +131,39 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({
     }
   };
 
-  const handleSend = async (acc: AwsCleanerAccount, partner: CmsPartnerProfile) => {
+  const openPreview = async (acc: AwsCleanerAccount, partner?: CmsPartnerProfile) => {
+    setBusy(acc.accountId);
+    try {
+      const cleaned = await cleanForAccount(acc.id);
+      if (!cleaned.success) {
+        throw new Error(cleaned.error || 'Could not clean the invoice for this account.');
+      }
+      const existing = billForAccount(bills, invoiceNumber, acc.accountId);
+      setPreviewState((prev) => {
+        if (prev?.cleaned.pdfUrl) URL.revokeObjectURL(prev.cleaned.pdfUrl);
+        return {
+          acc,
+          partner,
+          cleaned,
+          bill: existing,
+          financeApproved: false,
+          duplicateWarning: null,
+        };
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not preview this account bill.', 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleApproveAndSend = async (confirmDuplicate = false) => {
+    if (!previewState || !previewState.partner || !previewState.financeApproved) return;
+    const { acc, partner, cleaned, bill: existing } = previewState;
     const name = partner.company_name || 'this partner';
     setBusy(acc.accountId);
-    let cleaned: AwsCleanerResult | null = null;
     try {
-      cleaned = await cleanForAccount(acc.id);
-      if (!cleaned.success) throw new Error(cleaned.error || 'Could not clean the invoice for this account.');
       const s = cleaned.data.summary;
-      const existing = billForAccount(bills, invoiceNumber, acc.accountId);
-      const confirmText =
-        `Send the cleaned AWS bill for account ${acc.accountId} (${usd(existing?.total ?? s.grandTotal)}) to ${name}'s Partner Portal?\n\n` +
-        'The partner will see it in their portal and get the Digo billing email.';
-      if (!window.confirm(confirmText)) return;
-
       let bill = existing;
       if (!bill) {
         keys.current[acc.accountId] ??= newIdempotencyKey();
@@ -141,28 +183,33 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({
           },
         };
         try {
-          bill = await client.createFromAwsInvoice(input);
+          bill = await client.createFromAwsInvoice(
+            confirmDuplicate ? { ...input, confirm_duplicate: true } : input
+          );
         } catch (err) {
-          if (!(err instanceof BillingClientError && err.code === 'DUPLICATE_SUSPECTED')) throw err;
-          if (!window.confirm(`${err.message}\n\nCreate and send another bill anyway?`)) return;
-          bill = await client.createFromAwsInvoice({ ...input, confirm_duplicate: true });
+          if (err instanceof BillingClientError && err.code === 'DUPLICATE_SUSPECTED' && !confirmDuplicate) {
+            setPreviewState((prev) => (prev ? { ...prev, duplicateWarning: err.message } : null));
+            return;
+          }
+          throw err;
         }
       }
       if (bill.portal_bill_id) {
         showToast(`Bill ${bill.bill_number} was already sent to ${name}'s portal`, 'info');
+        closePreview();
         return;
       }
       const out = await client.sendToPortal(bill.id, cleaned.pdfBlob, bill.version);
       showToast(
         out.email_sent
-          ? `Bill ${out.bill.bill_number} sent to ${name}'s portal`
+          ? `Bill ${out.bill.bill_number} approved & sent to ${name}'s portal`
           : `Bill ${out.bill.bill_number} is in ${name}'s portal, but the billing email was not sent`,
         out.email_sent ? 'success' : 'info',
       );
+      closePreview();
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not send the bill to the partner's portal.", 'error');
     } finally {
-      if (cleaned?.pdfUrl) URL.revokeObjectURL(cleaned.pdfUrl);
       setBusy(null);
       void load();
     }
@@ -284,21 +331,23 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({
                     )}
                   </td>
                   <td className="text-right">
-                    {bill?.portal_bill_id ? (
-                      <span className="text-[11px] text-slate-500">Done</span>
-                    ) : partner && perms?.send_to_portal ? (
+                    <div className="inline-flex items-center justify-end gap-1.5">
                       <button
                         type="button"
-                        disabled={rowBusy || busy !== null || !portalEnabled}
-                        onClick={() => void handleSend(acc, partner)}
-                        className="crm-btn-primary h-8"
+                        disabled={rowBusy || busy !== null}
+                        onClick={() => void openPreview(acc, partner)}
+                        className="crm-btn-secondary h-8 px-2.5 text-xs"
                       >
-                        <PaperPlaneTilt aria-hidden="true" weight="bold" size={14} />
-                        <span>{rowBusy ? 'Sending…' : `Send to ${partner.company_name || 'partner'}'s portal`}</span>
+                        <Eye aria-hidden="true" weight="bold" size={14} />
+                        <span>{rowBusy ? 'Loading…' : partner && perms?.send_to_portal && !bill?.portal_bill_id ? 'Preview & Approve' : 'Preview'}</span>
                       </button>
-                    ) : (
-                      <span className="text-[11px] text-slate-500">{link ? '' : 'Link a partner first'}</span>
-                    )}
+                      {bill?.portal_bill_id && (
+                        <span className="crm-badge crm-badge-emerald">Sent</span>
+                      )}
+                      {!bill?.portal_bill_id && !link && (
+                        <span className="text-[11px] text-slate-500">Link a partner first</span>
+                      )}
+                    </div>
                   </td>
                 </tr>
               );
@@ -306,6 +355,139 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({
           </tbody>
         </table>
       </div>
+
+      {previewState && (
+        <div
+          className="crm-modal-backdrop"
+          onClick={() => busy === null && closePreview()}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="aws-preview-send-title"
+            className="crm-modal max-w-4xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="crm-modal-header">
+              <div>
+                <h3 id="aws-preview-send-title" className="text-sm font-semibold text-slate-900">
+                  Preview Cleaned Bill — {previewState.acc.name}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {previewState.partner
+                    ? `Partner: ${previewState.partner.company_name || previewState.partner.email} · Inv #${invoiceNumber}`
+                    : `AWS Account ${previewState.acc.accountId} · Inv #${invoiceNumber}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closePreview}
+                disabled={busy !== null}
+                aria-label="Close preview"
+                className="crm-icon-btn"
+              >
+                <X weight="bold" size={16} />
+              </button>
+            </div>
+
+            <div className="crm-modal-body space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <div className="text-slate-500">Subtotal</div>
+                  <div className="mt-0.5 font-bold tabular-nums text-slate-900">
+                    {usd(previewState.cleaned.data.summary.subtotal)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <div className="text-slate-500">Tax</div>
+                  <div className="mt-0.5 font-bold tabular-nums text-slate-900">
+                    {usd(previewState.cleaned.data.summary.tax)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2.5">
+                  <div className="text-slate-500">Credits/Discounts Stripped</div>
+                  <div className="mt-0.5 font-bold tabular-nums text-emerald-700">
+                    {usd(previewState.cleaned.data.summary.creditsRemoved + previewState.cleaned.data.summary.discountsRemoved)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-blue-50 p-2.5">
+                  <div className="text-blue-700">Partner Bill Total</div>
+                  <div className="mt-0.5 font-bold tabular-nums text-blue-900">
+                    {usd(previewState.bill?.total ?? previewState.cleaned.data.summary.grandTotal)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="h-[380px] w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                <iframe
+                  title={`Cleaned AWS Invoice Preview for ${previewState.acc.accountId}`}
+                  src={previewState.cleaned.pdfUrl}
+                  className="h-full w-full border-0"
+                />
+              </div>
+
+              {previewState.duplicateWarning && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  {previewState.duplicateWarning}
+                </div>
+              )}
+
+              {previewState.partner && perms?.send_to_portal && !previewState.bill?.portal_bill_id && (
+                <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={previewState.financeApproved}
+                    onChange={(e) =>
+                      setPreviewState((prev) =>
+                        prev ? { ...prev, financeApproved: e.target.checked } : null
+                      )
+                    }
+                    className="mt-0.5 h-4 w-4"
+                  />
+                  <span>
+                    <strong>Finance Approval:</strong> I have previewed this cleaned bill (credits/discounts removed) and approve sending it to{' '}
+                    <strong>{previewState.partner.company_name || 'the partner'}</strong>&apos;s Partner Portal.
+                  </span>
+                </label>
+              )}
+            </div>
+
+            <div className="crm-modal-footer">
+              <button
+                type="button"
+                onClick={closePreview}
+                disabled={busy !== null}
+                className="crm-btn-secondary"
+              >
+                Close
+              </button>
+              {previewState.partner && perms?.send_to_portal && !previewState.bill?.portal_bill_id && (
+                previewState.duplicateWarning ? (
+                  <button
+                    type="button"
+                    disabled={!previewState.financeApproved || busy !== null || !portalEnabled}
+                    onClick={() => void handleApproveAndSend(true)}
+                    className="crm-btn-primary bg-amber-600 hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    <ShieldCheck aria-hidden="true" weight="bold" size={14} />
+                    <span>{busy ? 'Sending…' : 'Confirm Duplicate & Send to Portal'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!previewState.financeApproved || busy !== null || !portalEnabled}
+                    onClick={() => void handleApproveAndSend(false)}
+                    className="crm-btn-primary disabled:opacity-50"
+                  >
+                    <PaperPlaneTilt aria-hidden="true" weight="bold" size={14} />
+                    <span>{busy ? 'Sending…' : `Approve & Send to ${previewState.partner.company_name || 'Partner'}'s Portal`}</span>
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

@@ -5,11 +5,13 @@ import type {
   CrmSettings,
   DailyProgressLog,
   DepartmentTarget,
+  EmployeeHandover,
   EmailProvisioningRequest,
   EmployeeContract,
   EmployeeDocument,
   EmployeeTarget,
   HandoffTask,
+  IncentiveRequest,
   Lead,
   LeadActivity,
   LeadNote,
@@ -18,6 +20,7 @@ import type {
   LeaveType,
   InternalRequest,
   OwnershipTransfer,
+  OwnershipHistoryEntry,
   PriceSettings,
   ProductItem,
   Profile,
@@ -41,6 +44,8 @@ export interface CrmDatabaseState {
   targets: SalesTarget[];
   departmentTargets: DepartmentTarget[];
   transfers: OwnershipTransfer[];
+  handovers: EmployeeHandover[];
+  ownershipHistory: OwnershipHistoryEntry[];
   auditLogs: AuditLog[];
   products: ProductItem[];
   priceSettings: PriceSettings;
@@ -61,6 +66,7 @@ export interface CrmDatabaseState {
   internalRequests: InternalRequest[];
   workspaceLeaveRequests: WorkspaceLeaveRequest[];
   workspaceInternalRequests: WorkspaceInternalRequest[];
+  incentiveRequests: IncentiveRequest[];
   weeklyReports: WeeklyReport[];
 }
 
@@ -138,6 +144,8 @@ export function createEmptyDatabaseState(): CrmDatabaseState {
     targets: [],
     departmentTargets: [],
     transfers: [],
+    handovers: [],
+    ownershipHistory: [],
     auditLogs: [],
     products: [],
     priceSettings,
@@ -158,6 +166,7 @@ export function createEmptyDatabaseState(): CrmDatabaseState {
     internalRequests: [],
     workspaceLeaveRequests: [],
     workspaceInternalRequests: [],
+    incentiveRequests: [],
     weeklyReports: [],
   };
 }

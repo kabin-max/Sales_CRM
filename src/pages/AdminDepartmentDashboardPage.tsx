@@ -79,21 +79,11 @@ export const AdminDepartmentDashboardPage: React.FC = () => {
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <Link to="/admin" className="hover:text-blue-600 hover:underline">
-              Admin
-            </Link>
-            <span>/</span>
-            <span>{config.name}</span>
-          </div>
-          <h2 className="font-display text-lg font-bold text-slate-900 mt-0.5">
-            {config.name} Management Dashboard
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-[13px] text-slate-500">
             {config.description}
             {data?.teamLead
-              ? ` ? Team Lead: ${data.teamLead.full_name || data.teamLead.email}`
-              : ' ? No Team Lead assigned'}
+              ? ` · Team Lead: ${data.teamLead.full_name || data.teamLead.email}`
+              : ' · No Team Lead assigned'}
           </p>
         </div>
 
@@ -185,7 +175,7 @@ export const AdminDepartmentDashboardPage: React.FC = () => {
                     <div className="text-xs font-semibold text-slate-900">{target.label}</div>
                     <div className="text-[11px] text-slate-500">
                       Target {formatMetricValue({ key: target.metric, label: target.label, unit: target.unit }, target.targetValue)}
-                      {' ? '}Actual {formatMetricValue({ key: target.metric, label: target.label, unit: target.unit }, target.actualValue)}
+                      {' · '}Actual {formatMetricValue({ key: target.metric, label: target.label, unit: target.unit }, target.actualValue)}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

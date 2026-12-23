@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { crmStore } from '../../lib/crmStore';
-import { useAuth } from '../../context/AuthContext';
+import { useOptionalAuth } from '../../context/AuthContext';
 import { CurrencyCode, SalesPersonPerformance, UserStatus } from '../../types/crm';
 import { formatCurrency } from '../../lib/formatters';
 import { canViewDepartmentRecords } from '../../lib/rbac';
@@ -10,7 +10,9 @@ interface SalesPerformanceStripProps {
 }
 
 export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ compact = false }) => {
-  const { user, profile } = useAuth();
+  const auth = useOptionalAuth();
+  const user = auth?.user ?? null;
+  const profile = auth?.profile ?? null;
   const isAdmin = profile?.role === 'admin';
   const isSalesTeamLead = canViewDepartmentRecords(profile, 'sales') && !isAdmin;
   const [salesPeople, setSalesPeople] = useState<SalesPersonPerformance[]>([]);
@@ -48,7 +50,13 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
         </h3>
       </div>
 
-      <div className={`grid grid-cols-1 ${compact ? 'md:grid-cols-3' : 'lg:grid-cols-3'} divide-y md:divide-y-0 md:divide-x divide-slate-100`}>
+      <div
+        className={`grid grid-cols-1 ${
+          salesPeople.length === 1
+            ? ''
+            : `${compact ? 'md:grid-cols-3' : 'lg:grid-cols-3'} divide-y md:divide-y-0 md:divide-x divide-slate-100`
+        }`}
+      >
         {salesPeople.map((rep) => {
           const isMe = user?.id === rep.userId;
           const clientPct =
@@ -106,27 +114,6 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
                     {formatCurrency(rep.monthConfirmedEarningNpr, CurrencyCode.NPR)} /{' '}
                     {formatCurrency(rep.earningTargetNpr, CurrencyCode.NPR)}
                   </div>
-                </div>
-              </div>
-
-              <div className="pt-2.5 border-t border-slate-100 space-y-1 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-slate-700">Total Simulated Earning</span>
-                  <span className="tabular-nums font-semibold text-slate-900">
-                    {formatCurrency(rep.totalSimulatedEarningNpr, CurrencyCode.NPR)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Onboarded clients ({rep.onboardedClientsCount})</span>
-                  <span className="tabular-nums text-slate-700">
-                    {formatCurrency(rep.confirmedEarningNpr, CurrencyCode.NPR)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Open leads ({rep.activeLeadsCount})</span>
-                  <span className="tabular-nums text-slate-700">
-                    {formatCurrency(rep.leadsSimulatedNpr, CurrencyCode.NPR)}
-                  </span>
                 </div>
               </div>
             </div>

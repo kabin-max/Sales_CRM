@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus } from '@phosphor-icons/react';
 import { useToast } from '@/context/ToastContext';
 import { fileToUpload, hrApi, type HrLeaveType, type Person } from '@/lib/hrms/api';
+import { decideLeaveRequest, loadEarlierLeave } from '@/lib/leaveQueue';
 import { Badge, Empty, ErrorState, Field, FormError, Loading, Modal, PageHeader, Section, nepalToday, useHrLoad, useSubmit } from '../recruitment/ui';
 
 export const MyLeavePage: React.FC = () => {
@@ -169,13 +170,14 @@ export const HrLeavePage: React.FC = () => {
 
   const load = useHrLoad(async () => {
     const me = await hrApi.me();
-    const [requests, balances, types, people] = await Promise.all([
+    const [requests, balances, types, people, earlier] = await Promise.all([
       hrApi.leaveRequests({ year }),
       hrApi.leaveBalances({ year }),
       hrApi.leaveTypes(),
       me.can.administer_hr || me.can.manage_recruitment ? hrApi.people() : Promise.resolve([] as Person[]),
+      loadEarlierLeave().catch(() => []),
     ]);
-    return { me, requests, balances, types, people };
+    return { me, requests, balances, types, people, earlier: earlier.filter((r) => r.status === 'pending') };
   }, [year]);
 
   const decide = async (id: string, decision: 'approve' | 'reject') => {
@@ -187,6 +189,18 @@ export const HrLeavePage: React.FC = () => {
       showToast(err instanceof Error ? err.message : 'Action failed.', 'error');
     }
   };
+
+  const decideEarlier = async (id: string, status: 'approved' | 'rejected') => {
+    try {
+      await decideLeaveRequest(id, status);
+      showToast(`Leave ${status}`, 'success');
+      load.reload();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Action failed.', 'error');
+    }
+  };
+
+  const pendingCount = load.data ? load.data.requests.filter((r) => r.status === 'pending').length + load.data.earlier.length : 0;
 
   return (
     <div className="crm-page">
@@ -209,7 +223,7 @@ export const HrLeavePage: React.FC = () => {
 
       <div className="flex gap-1 border-b border-slate-200 pb-px">
         {([
-          ['requests', `Leave Requests (${load.data?.requests.filter((r) => r.status === 'pending').length ?? 0} pending)`],
+          ['requests', `Leave Requests (${pendingCount} pending)`],
           ['balances', 'Employee Balances'],
           ['policies', 'Leave Policies'],
         ] as const).map(([k, label]) => (
@@ -278,6 +292,28 @@ export const HrLeavePage: React.FC = () => {
               </table>
             </div>
           )}
+        </Section>
+      )}
+
+      {load.data && tab === 'requests' && load.data.earlier.length > 0 && (
+        <Section title="Earlier Requests">
+          <p className="mb-3 text-xs text-slate-500">Sent before leave moved to this page. They do not change leave balances.</p>
+          <ul className="divide-y divide-slate-100">
+            {load.data.earlier.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div className="min-w-0 text-xs">
+                  <div className="font-semibold text-slate-900">{r.employee}</div>
+                  <div className="text-slate-500">{r.type} · {r.dates} · {r.days}d · {r.reason}</div>
+                </div>
+                {r.userId !== load.data!.me.profile_id && (
+                  <div className="inline-flex gap-1.5">
+                    <button type="button" onClick={() => decideEarlier(r.id, 'approved')} className="crm-btn-primary h-7 px-2.5 text-[11px]">Approve</button>
+                    <button type="button" onClick={() => decideEarlier(r.id, 'rejected')} className="crm-btn-secondary h-7 px-2.5 text-[11px]">Reject</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
         </Section>
       )}
 

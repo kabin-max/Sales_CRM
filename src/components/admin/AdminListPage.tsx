@@ -186,10 +186,7 @@ export function AdminListPage<T>({
   return (
     <div className="crm-page">
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="font-display text-lg font-bold text-slate-900">{config.title}</h1>
-          <p className="mt-0.5 text-xs text-slate-500">{config.description}</p>
-        </div>
+        <p className="text-[13px] text-slate-500">{config.description}</p>
         <button
           type="button"
           onClick={() => void handleExport()}

@@ -17,7 +17,7 @@ import {
   CircleNotch,
   ShieldCheck,
   ShieldWarning,
-  Sparkle,
+  Lightning,
   UploadSimple,
   WarningCircle,
   X,
@@ -102,7 +102,7 @@ const AI_BADGE_CLASS: Record<ContentAiStatus, string> = {
 export const AiStatusBadge: React.FC<{ status: ContentAiStatus | null | undefined }> = ({ status }) =>
   status ? (
     <span className={`crm-badge ${AI_BADGE_CLASS[status]}`} title="AI generation status (not human approval)">
-      {status === 'requested' ? <CircleNotch size={11} className="animate-spin" /> : <Sparkle size={11} weight="fill" />}
+      {status === 'requested' ? <CircleNotch size={11} className="animate-spin" /> : <Lightning size={11} weight="fill" />}
       {CONTENT_AI_STATUS_LABELS[status]}
     </span>
   ) : null;
@@ -222,7 +222,7 @@ export const AiGenerateModal: React.FC<{
         <>
           <button type="button" className="crm-btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
           <button type="submit" form="dm-ai-form" className="crm-btn-primary" disabled={busy || uploading || !integration.configured}>
-            <Sparkle size={14} weight="fill" /> {busy ? 'Sending...' : 'Post Automation'}
+            <Lightning size={14} weight="fill" /> {busy ? 'Sending...' : 'Post Automation'}
           </button>
         </>
       }
@@ -425,7 +425,7 @@ export const AiGenerationPanel: React.FC<{
 
   return (
     <section className="space-y-2" aria-label="AI generation">
-      <span className="crm-label flex items-center gap-1"><Sparkle size={12} weight="fill" /> AI generation</span>
+      <span className="crm-label flex items-center gap-1"><Lightning size={12} weight="fill" /> AI generation</span>
 
       {copy && (
         <div className={`rounded-lg border p-3 text-xs ${copy.tone}`} role="status">
@@ -508,7 +508,7 @@ export const AiGenerationPanel: React.FC<{
               Uses this content's poster, brand and Facebook/LinkedIn selection{latest ? '. Replaces the current AI result.' : '.'}
             </span>
             <button type="button" className="crm-btn-primary h-8 shrink-0" disabled={busy || !integration.status.configured} onClick={() => void generate()}>
-              {latest ? <ArrowsClockwise size={14} weight="bold" /> : <Sparkle size={14} weight="fill" />} {busy ? 'Sending...' : latest ? 'Generate again' : 'Generate with AI'}
+              {latest ? <ArrowsClockwise size={14} weight="bold" /> : <Lightning size={14} weight="fill" />} {busy ? 'Sending...' : latest ? 'Generate again' : 'Generate with AI'}
             </button>
           </div>
         </div>

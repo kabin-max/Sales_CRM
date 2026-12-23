@@ -3,6 +3,7 @@ import { CalendarBlank, Warning, ChatCircleText, MapPin, Briefcase } from '@phos
 import type { Lead, Profile } from '@/types/crm';
 import { LEAD_PRIORITY_LABELS, LEAD_SOURCE_LABELS } from '@/types/crm';
 import { getInitials } from '@/lib/formatters';
+import { HandoverBadge } from '@/components/handover/HandoverBadge';
 
 export interface LeadCardProps {
   lead: Lead;
@@ -45,7 +46,10 @@ export const LeadCard: React.FC<LeadCardProps> = ({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-slate-800 truncate">{lead.name}</div>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="text-sm font-semibold text-slate-800 truncate">{lead.name}</div>
+            <HandoverBadge table="leads" recordId={lead.id} ownerId={lead.owner_id} />
+          </div>
           <div className="text-xs text-slate-500 truncate">{lead.company_name}</div>
         </div>
         <span className="crm-badge crm-badge-neutral shrink-0">

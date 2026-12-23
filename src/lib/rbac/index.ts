@@ -27,6 +27,20 @@ export {
   type ActorPermissionContext,
 } from './actorGuard';
 export { NAV_ITEMS, getVisibleNavItems, type NavItem, type NavSection } from './navConfig';
+export {
+  buildBreadcrumbs,
+  buildNavSections,
+  findActiveNavItem,
+  findSection,
+  getQuickActions,
+  navItemHref,
+  navItemsFor,
+  resolveNavViewer,
+  type Crumb,
+  type NavSectionModel,
+  type NavViewer,
+  type QuickAction,
+} from './navigation';
 export { RequirePermission } from './RequirePermission';
 export {
   rbacService,

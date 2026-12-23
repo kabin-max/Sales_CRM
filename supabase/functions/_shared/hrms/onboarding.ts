@@ -206,6 +206,10 @@ function readAssignment(ctx: HrContext, body: unknown, partial: boolean) {
     employment_type: f.oneOf('employment_type', EMPLOYMENT_TYPES, { label: 'Employment type' }),
     requested_company_email: f.email('requested_company_email', { label: 'Company email' }),
   };
+  // Same rule as the email_provisioning_requests trigger, checked while HR can still correct it.
+  if (out.requested_company_email && !ctx.companyDomains.includes(out.requested_company_email.split('@')[1])) {
+    f.addError('requested_company_email', `Use a company address (@${ctx.companyDomains.join(' or @')}).`);
+  }
   return { f, out };
 }
 
@@ -308,10 +312,18 @@ export async function getOnboarding(ctx: HrContext, id: string) {
     sensitive: maskedSensitive(sensitive),
     sensitive_provided: Boolean(sensitive),
     missing_for_verification: missingItems(o, sensitive, reqs, docs, 'verify'),
-    email_request: emailRequest ? { id: emailRequest.id, status: emailRequest.status, provisioned_email: emailRequest.provisioned_email } : null,
+    email_request: emailRequest
+      ? { id: emailRequest.id, status: emailRequest.status, provisioned_email: emailRequest.provisioned_email, rejection_reason: emailRequest.rejection_reason ?? null }
+      : null,
     can: { reveal_sensitive: roles.isHrAdmin, view_sensitive_documents: roles.isHrAdmin, cancel: roles.isHrAdmin },
     people: Object.fromEntries((await ctx.directory()).map((p) => [p.id, p.full_name])),
   };
+}
+
+/** The administrator rejected (or cancelled) the company-account request: HR may correct it and ask again. */
+async function requestWasRefused(ctx: HrContext, o: Onboarding): Promise<boolean> {
+  const req = o.email_request_id ? await ctx.repo.get<EmailProvisioningRequest>('email_provisioning_requests', o.email_request_id) : null;
+  return req?.status === 'rejected' || req?.status === 'cancelled';
 }
 
 export async function updateOnboarding(ctx: HrContext, id: string, body: unknown): Promise<OnboardingView> {
@@ -320,7 +332,7 @@ export async function updateOnboarding(ctx: HrContext, id: string, body: unknown
   const version = f.number('version', { int: true, min: 1 });
   f.done();
   const o = await loadOnboarding(ctx, id);
-  if (!OPEN.includes(o.status) || o.status === 'account_requested') throw conflict('This onboarding can no longer be changed.');
+  if (!OPEN.includes(o.status) || (o.status === 'account_requested' && !(await requestWasRefused(ctx, o)))) throw conflict('This onboarding can no longer be changed.');
   if (out.manager_id) await ctx.activeProfile(out.manager_id, 'The reporting manager');
   if (out.workspace_department_code && !(await workspaceDepartment(ctx, out.workspace_department_code))) throw invalid({ workspace_department_code: 'Unknown workspace.' });
   const patch: Record<string, unknown> = { updated_at: ctx.iso() };
@@ -503,18 +515,39 @@ export async function verifyOnboarding(ctx: HrContext, id: string): Promise<Onbo
 
 /**
  * Hand over to the existing new-hire path. Exactly one employee results:
- * an existing account with the requested company email is linked directly,
- * an open request for the same person is reused, otherwise one request is filed.
+ * an existing account with the requested company email is linked once HR
+ * confirms it is the same person (`link_existing`), an open request for the
+ * same person is reused, otherwise one request is filed.
  */
-export async function completeOnboarding(ctx: HrContext, id: string): Promise<OnboardingView> {
+export async function completeOnboarding(ctx: HrContext, id: string, body?: unknown): Promise<OnboardingView> {
   await requireRecruiter(ctx);
+  const f = fields(body ?? {});
+  const linkExisting = f.bool('link_existing', false);
+  f.done();
   let o = await loadOnboarding(ctx, id);
-  const priorRequest = o.email_request_id ? await ctx.repo.get<EmailProvisioningRequest>('email_provisioning_requests', o.email_request_id) : null;
-  const retry = o.status === 'account_requested' && priorRequest && ['rejected', 'cancelled'].includes(priorRequest.status);
+  const retry = o.status === 'account_requested' && (await requestWasRefused(ctx, o));
   if (o.status !== 'verified' && !retry) throw conflict('Verify the onboarding information first.');
   if (!o.workspace_department_code || !o.job_title || !o.joining_date) throw invalid({ workspace_department_code: 'Set the workspace, job title and joining date first.' });
   const dept = await workspaceDepartment(ctx, o.workspace_department_code);
   if (!dept) throw invalid({ workspace_department_code: 'Unknown workspace.' });
+
+  // Before anything is saved: linking hands over bank and identity details, so
+  // the same email address alone does not prove it is the same person.
+  const directory = await ctx.directory();
+  const candidates = [o.requested_company_email, o.personal_email].filter(Boolean).map((e) => e!.toLowerCase());
+  const existingProfile = directory.find((p) => candidates.includes(p.email.toLowerCase()));
+  if (existingProfile && existingProfile.status !== 'active') {
+    throw conflict(
+      `${existingProfile.email} belongs to the inactive account of ${existingProfile.full_name}. Ask the administrator to reactivate it if this person is returning, or enter another company email.`,
+      'ACCOUNT_INACTIVE',
+    );
+  }
+  if (existingProfile && !linkExisting) {
+    throw conflict(
+      `${existingProfile.email} is already the account of ${existingProfile.full_name}. Link this onboarding to it only if they are the same person; otherwise enter another company email.`,
+      'ACCOUNT_EXISTS',
+    );
+  }
 
   let app = await loadApp(ctx, o.application_id);
   if (app.pipeline_status === 'offer_accepted') {
@@ -523,11 +556,8 @@ export async function completeOnboarding(ctx: HrContext, id: string): Promise<On
     throw conflict(`The application is ${app.pipeline_status.replace(/_/g, ' ')}; it must be Offer Accepted to hire.`);
   }
 
-  const directory = await ctx.directory();
-  const candidates = [o.requested_company_email, o.personal_email].filter(Boolean).map((e) => e!.toLowerCase());
-  const existingProfile = directory.find((p) => candidates.includes(p.email.toLowerCase()));
   if (existingProfile) {
-    o = await linkProfile(ctx, o, existingProfile);
+    o = await linkProfile(ctx, o, existingProfile, false);
     await ctx.event(app, 'onboarding', `Linked to existing employee account ${existingProfile.email}`);
     return strip(o);
   }
@@ -535,6 +565,8 @@ export async function completeOnboarding(ctx: HrContext, id: string): Promise<On
   const open = (await ctx.repo.list<EmailProvisioningRequest>('email_provisioning_requests', { personal_email: o.personal_email.toLowerCase() })).find(
     (r) => r.status === 'pending' || r.status === 'provisioned',
   );
+  const designation = o.designation_id ? await ctx.repo.get<{ reporting_level: string }>('hr_designations', o.designation_id) : null;
+  const leadNote = designation?.reporting_level === 'team_leader' ? ' Hired as Team Lead: choose that role when creating the account.' : '';
   const request =
     open ??
     (await ctx.repo.insert<EmailProvisioningRequest>('email_provisioning_requests', {
@@ -546,7 +578,7 @@ export async function completeOnboarding(ctx: HrContext, id: string): Promise<On
       department_id: dept.id,
       department_code: dept.code,
       requested_by: ctx.actor.profile_id,
-      notes: `New hire from onboarding ${o.onboarding_code} (${app.application_code ?? app.id}); joining ${o.joining_date}.`,
+      notes: `New hire from onboarding ${o.onboarding_code} (${app.application_code ?? app.id}); joining ${o.joining_date}.${leadNote}`,
       status: 'pending',
       created_at: ctx.iso(),
     }));
@@ -559,7 +591,16 @@ export async function completeOnboarding(ctx: HrContext, id: string): Promise<On
   return strip(o);
 }
 
-async function linkProfile(ctx: HrContext, o: Onboarding, p: DirectoryProfile): Promise<Onboarding> {
+async function linkProfile(ctx: HrContext, o: Onboarding, p: DirectoryProfile, newAccount: boolean): Promise<Onboarding> {
+  // Provisioning fills in the account's creation day and the department's team
+  // lead; what HR agreed with the new hire replaces both. An employee who was
+  // already here keeps their own values.
+  if (newAccount) {
+    await ctx.repo.updateProfileHr(p.id, {
+      ...(o.joining_date ? { joined_on: o.joining_date } : {}),
+      ...(o.manager_id ? { manager_id: o.manager_id } : {}),
+    });
+  }
   await ctx.repo.completeProfile(p.id, { manager_id: o.manager_id, joined_on: o.joining_date, job_title: o.job_title });
   const updated = await ctx.repo.update<Onboarding>(
     'hr_onboarding',
@@ -644,10 +685,19 @@ async function syncOne(ctx: HrContext, o: Onboarding): Promise<Onboarding> {
   const profile =
     (req?.provisioned_user_id ? directory.find((p) => p.id === req.provisioned_user_id) : undefined) ??
     directory.find((p) => emails.includes(p.email.toLowerCase()));
-  if (!profile) return o;
-  const linked = await linkProfile(ctx, o, profile);
+  if (!profile || profile.status !== 'active') return o;
+  const linked = await linkProfile(ctx, o, profile, true);
   await ctx.event({ id: o.application_id }, 'onboarding', `Employee account created: ${profile.email}`);
   return linked;
+}
+
+/** The administrator refused the account: back to HR, who can correct it and ask again. */
+async function returnToHr(ctx: HrContext, o: Onboarding): Promise<void> {
+  const req = await ctx.repo.get<EmailProvisioningRequest>('email_provisioning_requests', o.email_request_id!);
+  await ctx.repo.update<Onboarding>('hr_onboarding', o.id, { status: 'verified', updated_at: ctx.iso() }, o.version);
+  const reason = req?.rejection_reason ?? null;
+  await ctx.event({ id: o.application_id }, 'onboarding', `Company account request ${req?.status}`, { reason });
+  await ctx.notify(await ctx.hrTeamIds(), 'hr.onboarding.account_rejected', `Company account ${req?.status}: ${o.full_name}`, reason ?? 'Correct the details and request it again.', `/hr/recruitment/onboarding/${o.id}`);
 }
 
 /** Scheduled: link onboarding records whose company account has been provisioned. */
@@ -655,6 +705,10 @@ export async function syncProvisionedAccounts(ctx: HrContext): Promise<number> {
   let n = 0;
   for (const o of await ctx.repo.list<Onboarding>('hr_onboarding', { status: 'account_requested' })) {
     // runScheduled already runs inside one transaction.
+    if (await requestWasRefused(ctx, o)) {
+      await returnToHr(ctx, o);
+      continue;
+    }
     const after = await syncOne(ctx, await loadOnboarding(ctx, o.id));
     if (after.status === 'completed') n += 1;
   }

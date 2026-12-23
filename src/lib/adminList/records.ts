@@ -68,7 +68,8 @@ export function makeSummary(rows: AdminRecord[], label: string) {
       value: count,
       tone: 'neutral' as const,
     })),
-    ...Array.from(owners.entries()).slice(0, 2).map(([, owner]) => ({
+    // In the employee list every row is its own person, so counts per person say nothing.
+    ...(label === 'employees' ? [] : Array.from(owners.entries())).slice(0, 2).map(([, owner]) => ({
       label: owner.name,
       value: owner.count,
       tone: 'neutral' as const,

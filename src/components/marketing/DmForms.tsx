@@ -335,7 +335,7 @@ export const TaskFormModal: React.FC<{
   const assignable = useMemo(() => {
     if (!project) return [];
     // Lead Marketer may assign any DM member (auto-added to the team); owners pick from the team.
-    return isLead ? members : members.filter((m) => project.member_ids.includes(m.id));
+    return isLead ? members : members.filter((m) => project.member_ids.includes(m.id) || m.id === project.owner_id);
   }, [project, members, isLead]);
 
   const submit = async (e: React.FormEvent) => {

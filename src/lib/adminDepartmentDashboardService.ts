@@ -1,6 +1,7 @@
 import { hrApplicationsPath } from '@/lib/hrms/availability';
 import { crmStore } from './crmStore';
 import { cmsService } from './cmsService';
+import { loadLeaveQueue } from './leaveQueue';
 import {
   ADMIN_DEPARTMENT_CONFIGS,
   formatPeriodLabel,
@@ -108,6 +109,7 @@ interface DepartmentRawData {
   dailyLogs: Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>;
   handoffs: Awaited<ReturnType<typeof crmStore.getHandoffTasks>>;
   emailRequests: Awaited<ReturnType<typeof crmStore.getEmailProvisioningRequests>>;
+  leaves: Awaited<ReturnType<typeof loadLeaveQueue>>;
   blogs: CmsBlogPost[];
   careers: CmsCareer[];
   applications: CmsCareerApplication[];
@@ -201,7 +203,7 @@ async function loadRawData(
       .catch(() => []),
   ]);
 
-  const [leads, clients, dailyLogs, handoffs, emailRequests] = await Promise.all([
+  const [leads, clients, dailyLogs, handoffs, emailRequests, leaves] = await Promise.all([
     needs.sales ? crmStore.getLeads().catch(() => []) : Promise.resolve([]),
     needs.sales ? crmStore.getClients().catch(() => []) : Promise.resolve([]),
     needs.workspace || needs.sales
@@ -211,6 +213,7 @@ async function loadRawData(
       ? crmStore.getHandoffTasks().catch(() => [])
       : Promise.resolve([]),
     needs.hr ? crmStore.getEmailProvisioningRequests().catch(() => []) : Promise.resolve([]),
+    needs.hr ? loadLeaveQueue().catch(() => []) : Promise.resolve([]),
   ]);
 
   const [blogs, careers, applications, partnerLogos, partnerReviews, partnerProfiles] =
@@ -241,6 +244,7 @@ async function loadRawData(
     dailyLogs,
     handoffs,
     emailRequests,
+    leaves,
     blogs,
     careers,
     applications,
@@ -425,7 +429,7 @@ function computeHr(raw: DepartmentRawData, start: string, end: string): Departme
   const newApps = apps.filter((a) => !a.status || a.status === 'New');
   const shortlisted = apps.filter((a) => a.status === 'Shortlisted' || a.status === 'Interview');
   const offered = apps.filter((a) => a.status === 'Offered');
-  const pendingLeaves = raw.emailRequests.length;
+  const pendingLeaves = raw.leaves.filter((l) => l.status === 'pending').length;
   const emailPending = raw.emailRequests.filter((r) => r.status === 'pending').length;
 
   result.kpis = [

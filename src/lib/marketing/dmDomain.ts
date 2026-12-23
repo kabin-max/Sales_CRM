@@ -140,7 +140,33 @@ export type DmCommand =
       published_url?: string | null;
     }
   | { type: 'content.review'; id: string; decision: 'approve' | 'request_changes' | 'reject'; note?: string }
-  | { type: 'content.delete'; id: string };
+  | { type: 'content.delete'; id: string }
+  | { type: 'handover.reassign'; from_user_id: string; items: DmHandoverItemInput[] };
+
+/**
+ * One record moved by an employee handover. `from_user_id` must still hold it.
+ * Projects: ownership moves and only the departing person's seat on the team is
+ * swapped (shared projects keep everyone else). `keep_from_member` keeps the
+ * previous holder on the team (used by undo when the receiver was already a member).
+ */
+export interface DmHandoverItemInput {
+  table: 'projects' | 'tasks' | 'contents';
+  id: string;
+  to_user_id: string;
+  keep_from_member?: boolean;
+}
+
+/** Content that is still in progress (anything not yet out of the creator's hands). */
+export const DM_OPEN_CONTENT_STATUSES: readonly SocialContentStatus[] = [
+  'idea',
+  'planned',
+  'content_creation',
+  'internal_review',
+  'changes_requested',
+  'approved',
+  'scheduled',
+  'failed',
+];
 
 export type DmTable = keyof DmState;
 
@@ -268,6 +294,7 @@ export function selectVisibleState(state: DmState, actor: DmActor): DmState {
 
 /** Transitions an assignee (non-manager) may perform on their own task. */
 const ASSIGNEE_TASK_TRANSITIONS: Partial<Record<DmTaskStatus, DmTaskStatus[]>> = {
+  backlog: ['todo', 'in_progress'],
   todo: ['in_progress'],
   in_progress: ['todo', 'in_review'],
   changes_requested: ['in_progress', 'in_review'],
@@ -404,6 +431,64 @@ export function projectProgress(projectId: string, tasks: readonly DmTask[]): {
     completed,
     percent: list.length ? Math.round((completed / list.length) * 100) : 0,
   };
+}
+
+export interface ProjectMemberContribution {
+  userId: string;
+  assignedCount: number;
+  completedCount: number;
+  openCount: number;
+  overdueCount: number;
+  taskSharePercent: number;
+  contributionPercent: number;
+}
+
+/**
+ * Computes each member's task division and completed-task contribution
+ * percentage for a project.
+ */
+export function projectMemberContributions(
+  projectId: string,
+  tasks: readonly DmTask[],
+  memberIds: readonly string[],
+  today: string
+): {
+  byUserId: Map<string, ProjectMemberContribution>;
+  totalTasks: number;
+  totalCompleted: number;
+  unassignedCount: number;
+} {
+  const list = tasks.filter((t) => t.project_id === projectId);
+  const totalTasks = list.length;
+  const completedList = list.filter((t) => t.status === 'completed');
+  const totalCompleted = completedList.length;
+  const unassignedCount = list.filter((t) => !t.assignee_id).length;
+
+  const allUserIds = Array.from(
+    new Set([
+      ...memberIds,
+      ...list.map((t) => t.assignee_id).filter((id): id is string => Boolean(id)),
+    ])
+  );
+
+  const byUserId = new Map<string, ProjectMemberContribution>();
+  for (const userId of allUserIds) {
+    const mine = list.filter((t) => t.assignee_id === userId);
+    const completedCount = mine.filter((t) => t.status === 'completed').length;
+    const openCount = mine.length - completedCount;
+    const overdueCount = mine.filter((t) => isTaskOverdue(t, today)).length;
+    byUserId.set(userId, {
+      userId,
+      assignedCount: mine.length,
+      completedCount,
+      openCount,
+      overdueCount,
+      taskSharePercent: totalTasks > 0 ? Math.round((mine.length / totalTasks) * 100) : 0,
+      contributionPercent: totalCompleted > 0 ? Math.round((completedCount / totalCompleted) * 100) : 0,
+    });
+  }
+
+  return { byUserId, totalTasks, totalCompleted, unassignedCount };
 }
 
 // ---------------------------------------------------------------------------
@@ -1265,6 +1350,77 @@ export function executeDmCommand(
       for (const g of state.ai_generations ?? []) if (g.content_id === content.id) cb.drop('ai_generations', g.id);
       for (const c of state.comments) if (c.entity_type === 'content' && c.entity_id === content.id) cb.drop('comments', c.id);
       for (const a of state.activities) if (a.entity_type === 'content' && a.entity_id === content.id) cb.drop('activities', a.id);
+      return { changes: cb.changes, record: null };
+    }
+
+    // -----------------------------------------------------------------------
+    // EMPLOYEE HANDOVER
+    // -----------------------------------------------------------------------
+    case 'handover.reassign': {
+      if (!isDmLead(actor)) forbid('Only the Lead Marketer or an Administrator can hand over work.');
+      const fromId = command.from_user_id;
+      if (!fromId) invalid('The departing team member is required.');
+      if (!command.items.length) invalid('Choose at least one item to hand over.');
+      const fromName = nameOf(members, fromId);
+      const nextProjects = new Map<string, DmProject>();
+      const projectOf = (id: string): DmProject => {
+        const current = nextProjects.get(id) ?? projectById.get(id);
+        if (!current) notFound('Project not found.');
+        return current as DmProject;
+      };
+      const stale = (what: string) =>
+        invalid(`${what} no longer belongs to ${fromName}. Refresh the handover summary and try again.`);
+
+      // Projects first, so a receiver joins the team before taking over its tasks.
+      const ordered = [...command.items].sort(
+        (a, b) => Number(a.table !== 'projects') - Number(b.table !== 'projects')
+      );
+      const touchedProjects = new Set<string>();
+      for (const item of ordered) {
+        const to = requireMember(members, item.to_user_id, 'Receiver');
+        if (to.id === fromId) invalid('Work must be handed to a different team member.');
+
+        if (item.table === 'projects') {
+          const project = { ...projectOf(item.id) };
+          const isOwner = project.owner_id === fromId;
+          const isMember = project.member_ids.includes(fromId);
+          if (!isOwner && !isMember) stale(`Project "${project.name}"`);
+          if (isOwner) project.owner_id = to.id;
+          const ids = new Set(project.member_ids);
+          if (!item.keep_from_member) ids.delete(fromId);
+          ids.add(to.id);
+          project.member_ids = [...ids];
+          project.updated_at = ctx.now;
+          nextProjects.set(project.id, project);
+          touchedProjects.add(project.id);
+          log('project', project.id, project.id, 'project.handover',
+            `handed ${isOwner ? 'ownership and ' : ''}${fromName}'s place on the team to ${to.full_name}`,
+            { from: fromId, to: to.id });
+        } else if (item.table === 'tasks') {
+          const task = state.tasks.find((t) => t.id === item.id);
+          if (!task) notFound('Task not found.');
+          if ((task as DmTask).assignee_id !== fromId) stale(`Task ${(task as DmTask).key}`);
+          const project = { ...projectOf((task as DmTask).project_id) };
+          if (!project.member_ids.includes(to.id)) {
+            project.member_ids = [...project.member_ids, to.id];
+            project.updated_at = ctx.now;
+            nextProjects.set(project.id, project);
+            touchedProjects.add(project.id);
+          }
+          cb.put('tasks', { ...(task as DmTask), assignee_id: to.id, updated_at: ctx.now });
+          log('task', (task as DmTask).id, project.id, 'task.handover',
+            `reassigned from ${fromName} to ${to.full_name} (handover)`, { from: fromId, to: to.id });
+        } else {
+          const content = state.contents.find((c) => c.id === item.id);
+          if (!content) notFound('Content item not found.');
+          if ((content as SocialContent).creator_id !== fromId) stale(`"${(content as SocialContent).title}"`);
+          cb.put('contents', { ...(content as SocialContent), creator_id: to.id, updated_at: ctx.now });
+          log('content', (content as SocialContent).id, (content as SocialContent).project_id ?? null,
+            'content.handover', `creator changed from ${fromName} to ${to.full_name} (handover)`,
+            { from: fromId, to: to.id });
+        }
+      }
+      for (const id of touchedProjects) cb.put('projects', nextProjects.get(id) as DmProject);
       return { changes: cb.changes, record: null };
     }
 

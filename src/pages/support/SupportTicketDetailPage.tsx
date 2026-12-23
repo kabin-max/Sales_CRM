@@ -424,7 +424,7 @@ const SupportTicketDetailPage: React.FC = () => {
               )}
             </div>
 
-            <h1 className="mt-2 text-lg font-bold text-slate-900">{ticket.subject}</h1>
+            <h2 className="mt-2 text-lg font-bold text-slate-900">{ticket.subject}</h2>
             <p className="mt-1 text-xs text-slate-500">
               Partner:{' '}
               <span className="font-semibold text-slate-700">

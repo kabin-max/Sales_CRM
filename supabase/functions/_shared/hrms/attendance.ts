@@ -13,6 +13,7 @@
 import { NEPAL_OFFSET_MS, type HrContext } from './context.ts';
 import { directReportIds, isManagerOf, logEmployeeHistory } from './employees.ts';
 import { ensure } from './policy.ts';
+import { settingsByDate } from './workingTime.ts';
 import { fields } from './validate.ts';
 import {
   ATTENDANCE_MODES,
@@ -51,6 +52,29 @@ export function nepalLocalToIso(dateYmd: string, hhmm: string): string {
   return new Date(utcMs).toISOString();
 }
 
+/** Longest shift that may run past midnight; beyond it a check-out was forgotten or mistyped. */
+const MAX_OVERNIGHT_MINUTES = 16 * 60;
+
+const nepalDate = (iso: string) => new Date(new Date(iso).getTime() + NEPAL_OFFSET_MS).toISOString().slice(0, 10);
+
+/** Minutes from check-in to check-out, where an earlier check-out time is the next morning. */
+function shiftMinutes(checkIn: string, checkOut: string): number {
+  const diff = hhmmToMinutes(checkOut) - hhmmToMinutes(checkIn);
+  return diff < 0 ? diff + 1440 : diff;
+}
+
+function assertShiftLength(field: string, checkIn: string | null, checkOut: string | null): void {
+  if (checkIn && checkOut && hhmmToMinutes(checkOut) < hhmmToMinutes(checkIn) && shiftMinutes(checkIn, checkOut) > MAX_OVERNIGHT_MINUTES) {
+    throw invalid({ [field]: 'Check-out time must be after check-in time, or early the next morning for a late shift.' });
+  }
+}
+
+function checkOutToIso(workDate: string, checkIn: string | null, checkOut: string | null): string | null {
+  if (!checkOut) return null;
+  if (!checkIn) return nepalLocalToIso(workDate, checkOut);
+  return new Date(new Date(nepalLocalToIso(workDate, checkIn)).getTime() + shiftMinutes(checkIn, checkOut) * 60_000).toISOString();
+}
+
 export function hhmmToMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
@@ -84,6 +108,7 @@ export async function getAttendanceSettings(ctx: HrContext): Promise<AttendanceS
     grace_minutes: Number(row.grace_minutes ?? 15),
     standard_hours: Number(row.standard_hours ?? 8),
     half_day_hours: Number(row.half_day_hours ?? 4),
+    stipend_after_hours: Number(row.stipend_after_hours ?? DEFAULT_ATTENDANCE_SETTINGS.stipend_after_hours),
     weekend_days: Array.isArray(row.weekend_days) ? row.weekend_days.map(Number) : [6],
   };
 }
@@ -98,6 +123,7 @@ export async function saveAttendanceSettings(ctx: HrContext, body: unknown): Pro
   const standardHours = f.number('standard_hours', { min: 1, max: 16 }) ?? 8;
   const halfDayHours = f.number('half_day_hours', { min: 1, max: 12 }) ?? 4;
   const overtimeEnabled = f.bool('overtime_enabled', true);
+  const stipendAfterHours = f.number('stipend_after_hours', { min: 1, max: 16, label: 'Stipend hours' });
   f.done();
 
   if (hhmmToMinutes(endTime) <= hhmmToMinutes(startTime)) {
@@ -117,6 +143,7 @@ export async function saveAttendanceSettings(ctx: HrContext, body: unknown): Pro
     half_day_hours: halfDayHours,
     weekend_days: weekendDays,
     overtime_enabled: overtimeEnabled,
+    stipend_after_hours: stipendAfterHours ?? existing?.stipend_after_hours ?? DEFAULT_ATTENDANCE_SETTINGS.stipend_after_hours,
     updated_at: ctx.iso(),
   };
   if (existing) {
@@ -197,7 +224,8 @@ export function computeAttendanceMetrics(
 
   const diffMs = new Date(checkOutIso).getTime() - new Date(checkInIso).getTime();
   const workedMinutes = Math.max(0, Math.round(diffMs / 60_000));
-  const outMin = nepalMinutesOfDay(checkOutIso);
+  // A shift that ended the next morning did not end early.
+  const outMin = nepalMinutesOfDay(checkOutIso) + (nepalDate(checkOutIso) > nepalDate(checkInIso) ? 1440 : 0);
   const earlyLeaveMinutes = Math.max(0, endMin - outMin);
   const standardMinutes = Math.round(settings.standard_hours * 60);
   const halfDayMinutes = Math.round(settings.half_day_hours * 60);
@@ -236,7 +264,7 @@ export async function checkIn(ctx: HrContext, body: unknown): Promise<Attendance
     throw conflict('You have already checked in today.');
   }
 
-  const settings = await getAttendanceSettings(ctx);
+  const settings = (await settingsByDate(ctx, profileId))(today);
   const nowIso = ctx.iso();
   const metrics = computeAttendanceMetrics(nowIso, null, workMode, settings);
 
@@ -273,6 +301,11 @@ export async function checkIn(ctx: HrContext, body: unknown): Promise<Attendance
   });
 }
 
+/** Checked in, not out, and recent enough to be the same shift. */
+function isOpenShift(r: AttendanceRecord, now: Date): boolean {
+  return Boolean(r.check_in_at && !r.check_out_at && now.getTime() - new Date(r.check_in_at).getTime() <= MAX_OVERNIGHT_MINUTES * 60_000);
+}
+
 export async function checkOut(ctx: HrContext, body: unknown): Promise<AttendanceRecord> {
   const profileId = ctx.actor.profile_id;
   if (!profileId) throw forbidden('Only active employees can check out.');
@@ -282,7 +315,14 @@ export async function checkOut(ctx: HrContext, body: unknown): Promise<Attendanc
   f.done();
 
   const today = ctx.today();
-  const existing = (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: profileId, work_date: today }))[0];
+  const recordOf = async (workDate: string) =>
+    (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: profileId, work_date: workDate }))[0];
+  let existing = await recordOf(today);
+  if (!existing?.check_in_at) {
+    // Past midnight: finish yesterday's shift if it is still open.
+    const last = await recordOf(nepalDate(new Date(ctx.now().getTime() - 86_400_000).toISOString()));
+    if (last && isOpenShift(last, ctx.now())) existing = last;
+  }
   if (!existing || !existing.check_in_at) {
     throw conflict('You need to check in before checking out.');
   }
@@ -290,7 +330,7 @@ export async function checkOut(ctx: HrContext, body: unknown): Promise<Attendanc
     throw conflict('You have already checked out today.');
   }
 
-  const settings = await getAttendanceSettings(ctx);
+  const settings = (await settingsByDate(ctx, profileId))(existing.work_date);
   const nowIso = ctx.iso();
   if (new Date(nowIso).getTime() < new Date(existing.check_in_at).getTime()) {
     throw conflict('Check-out time cannot be earlier than check-in time.');
@@ -408,7 +448,7 @@ export async function attendanceDashboard(ctx: HrContext, date?: string): Promis
 export async function listAttendanceRecords(
   ctx: HrContext,
   query: { profile_id?: string; from?: string; to?: string; mine?: boolean } = {},
-): Promise<{ records: AttendanceRecord[]; today: AttendanceRecord | null; settings: AttendanceSettings }> {
+): Promise<{ records: AttendanceRecord[]; today: AttendanceRecord | null; open_shift: AttendanceRecord | null; settings: AttendanceSettings }> {
   const roles = await ctx.roles();
   const isHr = roles.isHrAdmin || roles.isRecruiter || roles.isAdmin || roles.isFinance;
   let targetProfileId = query.mine ? ctx.actor.profile_id ?? undefined : query.profile_id;
@@ -434,7 +474,17 @@ export async function listAttendanceRecords(
     ? (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: ctx.actor.profile_id, work_date: todayDate }))[0] ?? null
     : null;
 
-  return { records: filtered, today: todayRec, settings: await getAttendanceSettings(ctx) };
+  // The caller's own shift today (HR's list of everyone shows the company default).
+  const settings =
+    targetProfileId && targetProfileId === ctx.actor.profile_id ? (await settingsByDate(ctx, targetProfileId))(todayDate) : await getAttendanceSettings(ctx);
+  // Yesterday's shift, when it ran past midnight and can still be checked out.
+  const yesterday = nepalDate(new Date(ctx.now().getTime() - 86_400_000).toISOString());
+  const lastRec =
+    ctx.actor.profile_id && !todayRec?.check_in_at
+      ? (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: ctx.actor.profile_id, work_date: yesterday }))[0]
+      : undefined;
+
+  return { records: filtered, today: todayRec, open_shift: lastRec && isOpenShift(lastRec, ctx.now()) ? lastRec : null, settings };
 }
 
 export interface MonthlyAttendanceSummaryRow {
@@ -574,13 +624,11 @@ export async function manualAttendanceEntry(ctx: HrContext, body: unknown): Prom
   f.done();
 
   await ctx.activeProfile(profileId, 'Employee');
-  if (checkInTime && checkOutTime && hhmmToMinutes(checkOutTime) < hhmmToMinutes(checkInTime)) {
-    throw invalid({ check_out_time: 'Check-out time must be after check-in time.' });
-  }
+  assertShiftLength('check_out_time', checkInTime, checkOutTime);
 
-  const settings = await getAttendanceSettings(ctx);
+  const settings = (await settingsByDate(ctx, profileId))(workDate);
   const checkInIso = checkInTime ? nepalLocalToIso(workDate, checkInTime) : null;
-  const checkOutIso = checkOutTime ? nepalLocalToIso(workDate, checkOutTime) : null;
+  const checkOutIso = checkOutToIso(workDate, checkInTime, checkOutTime);
   const metrics = computeAttendanceMetrics(checkInIso, checkOutIso, workMode, settings);
   const finalStatus: AttendanceStatus = explicitStatus ?? metrics.status;
 
@@ -685,9 +733,7 @@ export async function submitCorrection(ctx: HrContext, body: unknown): Promise<A
   f.done();
 
   if (workDate > ctx.today()) throw invalid({ work_date: 'Cannot request a correction for a future date.' });
-  if (reqOut && hhmmToMinutes(reqOut) < hhmmToMinutes(reqIn)) {
-    throw invalid({ requested_check_out: 'Check-out time must be after check-in time.' });
-  }
+  assertShiftLength('requested_check_out', reqIn, reqOut);
 
   const me = await ctx.profile(profileId);
   const managerId = me?.manager_id ?? null;
@@ -777,9 +823,9 @@ export async function decideCorrection(ctx: HrContext, id: string, body: unknown
   }
 
   // Apply approved correction to hr_attendance_records + audit log
-  const settings = await getAttendanceSettings(ctx);
+  const settings = (await settingsByDate(ctx, cor.profile_id))(cor.work_date);
   const checkInIso = cor.requested_check_in ? nepalLocalToIso(cor.work_date, cor.requested_check_in) : null;
-  const checkOutIso = cor.requested_check_out ? nepalLocalToIso(cor.work_date, cor.requested_check_out) : null;
+  const checkOutIso = checkOutToIso(cor.work_date, cor.requested_check_in, cor.requested_check_out);
   const metrics = computeAttendanceMetrics(checkInIso, checkOutIso, cor.requested_work_mode, settings);
 
   const existing = (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: cor.profile_id, work_date: cor.work_date }))[0] ?? null;

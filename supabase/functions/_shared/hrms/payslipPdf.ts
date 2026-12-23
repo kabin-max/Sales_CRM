@@ -30,6 +30,13 @@ function money(currency: string, n: number): string {
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+const METHOD_LABELS: Record<string, string> = { bank_transfer: 'Bank transfer', cheque: 'Cheque', cash: 'Cash', other: 'Other' };
+
+/** Calendar date in Nepal (UTC+05:45). */
+function nepalDate(iso: string): string {
+  return new Date(new Date(iso).getTime() + 345 * 60_000).toISOString().slice(0, 10);
+}
+
 export interface PayslipPdfInput {
   company_name: string;
   employee_name: string;
@@ -50,7 +57,7 @@ export async function renderPayslipPdf(input: PayslipPdfInput): Promise<Uint8Arr
 
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const page: PDFPage = doc.addPage(A4);
+  let page: PDFPage = doc.addPage(A4);
   let y = A4[1] - MARGIN;
 
   const drawText = (txt: string, x: number, size = 10, isBold = false, color: [number, number, number] = [0.12, 0.16, 0.22]) => {
@@ -132,10 +139,30 @@ export async function renderPayslipPdf(input: PayslipPdfInput): Promise<Uint8Arr
   lineItem('NET PAYABLE SALARY', p.net_salary, true);
   y -= 14;
 
-  if (p.ssf_employer > 0) {
-    drawText(`Employer SSF Contribution (non-deducted statutory benefit): ${money(p.currency, p.ssf_employer)}`, MARGIN, 9, false, [0.35, 0.4, 0.48]);
-    y -= 16;
+  // Where the money goes.
+  if (y < MARGIN + 170) {
+    page = doc.addPage(A4);
+    y = A4[1] - MARGIN;
   }
+  const isPaid = p.status === 'paid';
+  const ssfEmployee = Number(p.ssf_employee);
+  const ssfEmployer = Number(p.ssf_employer);
+  drawText('Payment Distribution', MARGIN, 11, true, [0.06, 0.09, 0.16]);
+  y -= 18;
+  const account = [p.paid_bank_name, p.paid_account_last4 ? `account ending ${p.paid_account_last4}` : null].filter(Boolean).join(', ');
+  lineItem(isPaid ? `Salary paid to employee${account ? ` (${account})` : ''}` : 'Salary to employee (payment pending)', p.net_salary);
+  if (ssfEmployee + ssfEmployer > 0) {
+    lineItem('Social Security Fund - your contribution', ssfEmployee);
+    lineItem('Social Security Fund - employer contribution (paid on top of salary)', ssfEmployer);
+    lineItem('Total to Social Security Fund', ssfEmployee + ssfEmployer, true);
+  }
+  if (p.income_tax > 0) lineItem('Income tax (TDS)', p.income_tax);
+  if (isPaid) {
+    y -= 4;
+    kv('Payment Date:', p.paid_at ? nepalDate(p.paid_at) : '-', 'Method:', METHOD_LABELS[p.payment_method ?? ''] ?? '-');
+    kv('Payment Ref:', p.payment_reference ?? '-', '', '');
+  }
+  y -= 6;
   drawText('This is a system-generated payslip from Digo Solution HRMS.', MARGIN, 8.5, false, [0.45, 0.5, 0.56]);
 
   return doc.save();

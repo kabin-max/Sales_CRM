@@ -328,7 +328,7 @@ export interface CmsProductQuery {
 
 export interface CmsNotificationItem {
   id: string;
-  type: 'inquiry' | 'application' | 'blog' | 'ticket';
+  type: 'inquiry' | 'application' | 'blog' | 'ticket' | 'handover';
   title: string;
   message: string;
   path: string;

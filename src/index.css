@@ -175,9 +175,6 @@
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--fg-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .crm-kpi-value {
@@ -239,8 +236,8 @@
     background-color: var(--bg-surface);
     padding-left: 0.75rem;
     padding-right: 0.75rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
     color: var(--fg-primary);
     transition: border-color 150ms ease, background-color 150ms ease;
   }
@@ -261,7 +258,7 @@
     border: 1px solid var(--border-default);
     background-color: var(--bg-surface);
     padding: 0.5rem 0.75rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     line-height: 1.25rem;
     color: var(--fg-primary);
     resize: vertical;
@@ -284,8 +281,8 @@
     background-color: var(--bg-surface);
     padding-left: 0.625rem;
     padding-right: 0.625rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
     font-weight: 500;
     color: var(--fg-secondary);
     transition: border-color 150ms ease;
@@ -310,8 +307,8 @@
     background-color: var(--brand-primary);
     padding-left: 0.875rem;
     padding-right: 0.875rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
     font-weight: 600;
     color: #ffffff;
     white-space: nowrap;
@@ -339,8 +336,8 @@
     background-color: var(--bg-surface);
     padding-left: 0.75rem;
     padding-right: 0.75rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
     font-weight: 500;
     color: var(--fg-secondary);
     white-space: nowrap;
@@ -368,8 +365,8 @@
     background-color: var(--semantic-danger);
     padding-left: 0.875rem;
     padding-right: 0.875rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
     font-weight: 600;
     color: #ffffff;
     white-space: nowrap;
@@ -394,8 +391,8 @@
     border-radius: var(--radius-control);
     padding-left: 0.625rem;
     padding-right: 0.625rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
     font-weight: 500;
     color: var(--fg-secondary);
     white-space: nowrap;
@@ -428,8 +425,8 @@
     width: 100%;
     border-collapse: collapse;
     text-align: left;
-    font-size: 0.75rem;
-    line-height: 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.125rem;
   }
 
   .crm-table thead tr {
@@ -454,6 +451,15 @@
     color: var(--fg-secondary);
     border-bottom: 1px solid var(--border-subtle);
     vertical-align: middle;
+  }
+
+  /* Laptop widths: tighter columns, so the last one is not cut off. */
+  @media (max-width: 1439px) {
+    .crm-table th,
+    .crm-table td {
+      padding-left: 0.625rem;
+      padding-right: 0.625rem;
+    }
   }
 
   .crm-table tbody tr:last-child td {
@@ -549,6 +555,23 @@
     padding: 0.75rem 1.25rem;
     border-top: 1px solid var(--border-subtle);
     background-color: rgba(248, 250, 252, 0.6);
+  }
+
+  /* Phones: 16px fields stop iOS zooming the page, 40px controls are easier to tap. */
+  @media (max-width: 767px) {
+    .crm-input,
+    .crm-select,
+    .crm-textarea {
+      font-size: 1rem;
+    }
+
+    .crm-input,
+    .crm-select,
+    .crm-btn-primary,
+    .crm-btn-secondary,
+    .crm-btn-danger {
+      min-height: 2.5rem;
+    }
   }
 
   .crm-empty {

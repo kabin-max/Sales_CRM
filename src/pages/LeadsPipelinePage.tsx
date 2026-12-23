@@ -1,7 +1,8 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { CircleNotch, Warning } from '@phosphor-icons/react';
 import { crmStore } from '@/lib/crmStore';
+import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { canViewDepartmentRecords, resolveOrgRole } from '@/lib/rbac';
@@ -36,7 +37,7 @@ import {
 } from '@/components/leads/pipeline/PipelineToolbar';
 
 const validView = (value: string | null): PipelineView =>
-  value === 'calendar' || value === 'list' ? value : 'board';
+  value === 'calendar' ? 'calendar' : 'board';
 
 const validCalendarMode = (value: string | null): CalendarViewMode =>
   value === 'week' || value === 'day' ? value : 'month';
@@ -106,6 +107,7 @@ export const LeadsPipelinePage: React.FC = () => {
   const canSeeOwnerFilter = isAdmin || canViewDepartmentRecords(profile, 'sales');
   // Admin has read-only access to the pipeline board.
   const readOnly = isAdmin;
+  useOpenFromQuery(() => setIsCreateOpen(true), !readOnly);
 
   const syncUrl = useCallback(
     (overrides: Record<string, string | null>) => {
@@ -509,18 +511,13 @@ export const LeadsPipelinePage: React.FC = () => {
 
   return (
     <div className="space-y-4 px-4 py-4 sm:px-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-slate-800">Lead Pipeline</h1>
-          <p className="text-xs text-slate-500">
-            {canViewTeam
-              ? 'Your Sales team pipeline'
-              : isAdmin
-                ? 'All Sales leads (read-only)'
-                : 'Your leads'}
-          </p>
-        </div>
-      </div>
+      <p className="text-xs text-slate-500">
+        {canViewTeam
+          ? 'Your Sales team pipeline'
+          : isAdmin
+            ? 'All Sales leads (read-only)'
+            : 'Your leads'}
+      </p>
 
       <PipelineToolbar
         view={view}
@@ -618,41 +615,6 @@ export const LeadsPipelinePage: React.FC = () => {
               readOnly={readOnly}
             />
           )}
-        </div>
-      )}
-
-      {!loading && !loadError && view === 'list' && (
-        <div className="crm-card p-4">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="text-left text-slate-500 border-b border-slate-200">
-                <th className="py-2">Lead</th>
-                <th className="py-2">Company</th>
-                <th className="py-2">Status</th>
-                <th className="py-2">Owner</th>
-                <th className="py-2">Follow-up</th>
-              </tr>
-            </thead>
-            <tbody>
-              {columns.flatMap((column) => column.leads).map((lead) => (
-                <tr
-                  key={lead.id}
-                  className="border-b border-slate-100 hover:bg-slate-50 cursor-pointer"
-                  onClick={() => handleCardClick(lead)}
-                >
-                  <td className="py-2 font-medium text-slate-800">{lead.name}</td>
-                  <td className="py-2 text-slate-600">{lead.company_name}</td>
-                  <td className="py-2">{LEAD_STATUS_LABELS[lead.status]}</td>
-                  <td className="py-2 text-slate-600">
-                    {profilesById.get(lead.owner_id)?.full_name || '—'}
-                  </td>
-                  <td className="py-2 text-slate-600">
-                    {lead.followup_date?.slice(0, 10) || '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </div>
       )}
 

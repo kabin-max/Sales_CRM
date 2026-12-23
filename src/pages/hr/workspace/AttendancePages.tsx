@@ -3,6 +3,7 @@ import { CalendarBlank, Clock, NotePencil, Plus, SignIn, SignOut } from '@phosph
 import { useToast } from '@/context/ToastContext';
 import { ATTENDANCE_MODES, hrApi, type AttendanceWorkMode, type Person } from '@/lib/hrms/api';
 import { Badge, Empty, ErrorState, Field, FormError, Loading, Modal, PageHeader, Section, fmtDateTime, nepalToday, useHrLoad, useSubmit } from '../recruitment/ui';
+import { MyOvertimeSection, previousMonth } from './OvertimeSections';
 
 export const MyAttendancePage: React.FC = () => {
   const { showToast } = useToast();
@@ -15,12 +16,25 @@ export const MyAttendancePage: React.FC = () => {
 
   const [yr, mo] = month.split('-').map(Number);
   const load = useHrLoad(async () => {
-    const [recs, summary, corrections] = await Promise.all([
+    const me = await hrApi.me();
+    const last = previousMonth();
+    const [recs, summary, corrections, overtime, lastOvertime, overtimeRequests] = await Promise.all([
       hrApi.attendanceRecords({ mine: true, from: `${month}-01`, to: `${month}-31` }),
-      hrApi.attendanceSummary(yr, mo),
+      hrApi.attendanceSummary(yr, mo, me.profile_id ?? undefined),
       hrApi.attendanceCorrections({ mine: true }),
+      hrApi.overtimePreview(month),
+      month === last ? null : hrApi.overtimePreview(last),
+      hrApi.overtimeRequests({ mine: true }),
     ]);
-    return { ...recs, summary: summary.rows.find((r) => r.profile_id === recs.today?.profile_id) ?? summary.rows[0] ?? null, corrections };
+    return {
+      ...recs,
+      summary: summary.rows.find((r) => r.profile_id === me.profile_id) ?? null,
+      corrections,
+      overtime,
+      lastOvertime: lastOvertime && !lastOvertime.blocked_reason ? lastOvertime : null,
+      overtimeRequests,
+      overtimeByDate: new Map(overtime.days.map((d) => [d.date, d.overtime_minutes])),
+    };
   }, [month]);
 
   const doCheckIn = async () => {
@@ -42,7 +56,7 @@ export const MyAttendancePage: React.FC = () => {
     try {
       await hrApi.checkOut({ notes: notes.trim() || undefined });
       setNotes('');
-      showToast('Checked out for today', 'success');
+      showToast('Checked out', 'success');
       load.reload();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Check-out failed.', 'error');
@@ -52,6 +66,7 @@ export const MyAttendancePage: React.FC = () => {
   };
 
   const todayRec = load.data?.today ?? null;
+  const openShift = load.data?.open_shift ?? null;
 
   return (
     <div className="crm-page">
@@ -60,7 +75,7 @@ export const MyAttendancePage: React.FC = () => {
         subtitle={`Portal check-in & check-out (Nepal Time · Today ${today})`}
         actions={
           <div className="flex items-center gap-2">
-            <input type="month" className="crm-input h-8" value={month} onChange={(e) => setMonth(e.target.value)} />
+            <input type="month" className="crm-input h-8" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} />
             <button type="button" onClick={() => setCorrOpen(true)} className="crm-btn-secondary h-8">
               <NotePencil size={14} weight="bold" /> Request Correction
             </button>
@@ -69,6 +84,14 @@ export const MyAttendancePage: React.FC = () => {
       />
 
       <Section title="Today's Check-in / Check-out">
+        {openShift && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+            <span>Your shift from {fmtDateTime(openShift.check_in_at)} is still open.</span>
+            <button type="button" disabled={busyClock} onClick={doCheckOut} className="crm-btn-primary h-8">
+              <SignOut size={14} weight="bold" /> {busyClock ? 'Checking out…' : 'Check out of that shift'}
+            </button>
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -136,7 +159,7 @@ export const MyAttendancePage: React.FC = () => {
           <div className="crm-kpi-card"><span className="crm-kpi-label">Late Arrivals</span><div className="mt-1 crm-kpi-value">{load.data.summary.late_days}</div></div>
           <div className="crm-kpi-card"><span className="crm-kpi-label">Paid Leave</span><div className="mt-1 crm-kpi-value">{load.data.summary.paid_leave_days}</div></div>
           <div className="crm-kpi-card"><span className="crm-kpi-label">Worked Hours</span><div className="mt-1 crm-kpi-value">{load.data.summary.worked_hours}h</div></div>
-          <div className="crm-kpi-card"><span className="crm-kpi-label">Overtime</span><div className="mt-1 crm-kpi-value">{load.data.summary.overtime_hours}h</div></div>
+          <div className="crm-kpi-card"><span className="crm-kpi-label">Overtime</span><div className="mt-1 crm-kpi-value">{Math.round((load.data.overtime.overtime_minutes / 60) * 100) / 100}h</div></div>
         </div>
       )}
 
@@ -170,7 +193,7 @@ export const MyAttendancePage: React.FC = () => {
                     <td className="text-xs text-slate-600">{r.check_in_at ? fmtDateTime(r.check_in_at) : '—'}</td>
                     <td className="text-xs text-slate-600">{r.check_out_at ? fmtDateTime(r.check_out_at) : '—'}</td>
                     <td className="text-xs tabular-nums">{(r.worked_minutes / 60).toFixed(1)}h</td>
-                    <td className="text-xs tabular-nums text-slate-500">{r.late_minutes}m / {r.overtime_minutes}m</td>
+                    <td className="text-xs tabular-nums text-slate-500">{r.late_minutes}m / {load.data!.overtimeByDate.get(r.work_date) ?? 0}m</td>
                     <td>
                       <Badge tone={r.status === 'present' || r.status === 'remote' ? 'emerald' : r.status === 'late' || r.status === 'incomplete' ? 'amber' : 'neutral'}>
                         {r.status.replace('_', ' ')}
@@ -184,6 +207,17 @@ export const MyAttendancePage: React.FC = () => {
           </div>
         )}
       </Section>
+
+      {load.data && (
+        <MyOvertimeSection
+          key={load.data.overtime.month}
+          preview={load.data.overtime}
+          lastMonth={load.data.lastOvertime}
+          requests={load.data.overtimeRequests}
+          onOpenMonth={setMonth}
+          onChanged={load.reload}
+        />
+      )}
 
       <Section title="My Correction Requests">
         {!load.data?.corrections.length ? (
@@ -502,6 +536,7 @@ const AttendanceSettingsSection: React.FC<{
   const [end, setEnd] = useState(settings.work_end_time);
   const [grace, setGrace] = useState(String(settings.grace_minutes));
   const [stdHours, setStdHours] = useState(String(settings.standard_hours));
+  const [stipendHours, setStipendHours] = useState(String(settings.stipend_after_hours));
   const [busy, setBusy] = useState(false);
 
   const save = async (e: React.FormEvent) => {
@@ -513,6 +548,7 @@ const AttendanceSettingsSection: React.FC<{
         work_end_time: end,
         grace_minutes: Number(grace),
         standard_hours: Number(stdHours),
+        stipend_after_hours: Number(stipendHours),
         weekend_days: settings.weekend_days,
         overtime_enabled: settings.overtime_enabled,
       });
@@ -527,11 +563,13 @@ const AttendanceSettingsSection: React.FC<{
 
   return (
     <Section title="Shift & Grace Settings (Nepal Time)">
-      <form onSubmit={save} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+      <p className="mb-3 text-xs text-slate-500">Company default. Work start, work end and the stipend limit give way to a department’s own working time once its team lead sets one.</p>
+      <form onSubmit={save} className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
         <Field label="Work start"><input type="time" disabled={!canEdit} className="crm-input w-full" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
         <Field label="Work end"><input type="time" disabled={!canEdit} className="crm-input w-full" value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
         <Field label="Grace (min)"><input type="number" disabled={!canEdit} min="0" max="120" className="crm-input w-full" value={grace} onChange={(e) => setGrace(e.target.value)} /></Field>
         <Field label="Standard hrs"><input type="number" disabled={!canEdit} min="1" max="16" step="0.5" className="crm-input w-full" value={stdHours} onChange={(e) => setStdHours(e.target.value)} /></Field>
+        <Field label="Stipend after (hrs)"><input type="number" disabled={!canEdit} required min="1" max="16" step="0.5" className="crm-input w-full" value={stipendHours} onChange={(e) => setStipendHours(e.target.value)} /></Field>
         {canEdit && (
           <button type="submit" disabled={busy} className="crm-btn-primary h-9">{busy ? 'Saving…' : 'Save Settings'}</button>
         )}

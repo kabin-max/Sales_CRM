@@ -149,7 +149,7 @@ export async function createGoal(ctx: HrContext, body: unknown): Promise<Goal> {
   });
 
   if (profileId) {
-    await ctx.notify([profileId], 'hr.performance.goal', `New goal assigned: ${title}`, `KPI: ${kpiName} · Due ${dueDate}`, '/me/performance');
+    await ctx.notify([profileId], 'hr.performance.goal', `New goal assigned: ${title}`, `KPI: ${kpiName} · Due ${dueDate}`, '/overview');
     await logEmployeeHistory(ctx, profileId, 'performance', `Goal assigned: ${title} (due ${dueDate})`);
   }
   return created;
@@ -304,7 +304,7 @@ async function launchReviewsForCycle(ctx: HrContext, cycle: ReviewCycle): Promis
       'hr.performance.cycle',
       `Performance review opened: ${cycle.name}`,
       `Submit your self-assessment by ${cycle.due_date}`,
-      '/me/performance',
+      '/overview',
     );
   }
   return active.length;
@@ -491,7 +491,7 @@ export async function actOnReview(ctx: HrContext, id: string, body: unknown): Pr
       const approvers = (await ctx.directory()).filter((p) => p.status === 'active' && p.org_role === 'admin').map((p) => p.id);
       await ctx.notify(approvers, 'hr.performance.approval', `Appraisal approval needed: ${emp?.full_name ?? 'Employee'}`, `${salaryRev ? `Salary +${salaryPct ?? 0}%` : ''} ${promo ? 'Promotion recommended' : ''}`.trim(), '/hr/performance');
     } else {
-      await ctx.notify([rev.profile_id], 'hr.performance.completed', 'Performance review completed', `Final rating: ${finalRating}/5`, '/me/performance');
+      await ctx.notify([rev.profile_id], 'hr.performance.completed', 'Performance review completed', `Final rating: ${finalRating}/5`, '/overview');
       await logEmployeeHistory(ctx, rev.profile_id, 'performance', `Performance review completed (rating ${finalRating}/5)`);
     }
     return updated;
@@ -518,7 +518,7 @@ export async function actOnReview(ctx: HrContext, id: string, body: unknown): Pr
     },
     rev.version,
   );
-  await ctx.notify([rev.profile_id, ...(await ctx.hrTeamIds())], 'hr.performance.completed', 'Appraisal approved & completed', `Final rating: ${finalRating ?? '—'}/5`, '/me/performance');
+  await ctx.notify([rev.profile_id, ...(await ctx.hrTeamIds())], 'hr.performance.completed', 'Appraisal approved & completed', `Final rating: ${finalRating ?? '—'}/5`, '/overview');
   await logEmployeeHistory(ctx, rev.profile_id, 'performance', `Appraisal approved by management (rating ${finalRating ?? '—'}/5)`, { reason: approvalNotes });
   return updated;
 }
@@ -609,7 +609,7 @@ export async function createPip(ctx: HrContext, body: unknown): Promise<Pip> {
     updated_at: nowIso,
   });
 
-  await ctx.notify([profileId], 'hr.performance.pip', 'Performance Improvement Plan initiated', `${startDate} to ${endDate}`, '/me/performance');
+  await ctx.notify([profileId], 'hr.performance.pip', 'Performance Improvement Plan initiated', `${startDate} to ${endDate}`, '/overview');
   await logEmployeeHistory(ctx, profileId, 'performance', `Performance Improvement Plan started (${startDate} to ${endDate})`);
   return created;
 }
@@ -695,10 +695,10 @@ export async function sendPerformanceReminders(ctx: HrContext): Promise<number> 
         employee_name: target.full_name,
         review_name: cycle.name,
         due_date: cycle.due_date,
-        portal_link: `${settings.portal_url}/${r.status === 'pending_self' ? 'me/performance' : 'hr/performance'}`,
+        portal_link: `${settings.portal_url}/${r.status === 'pending_self' ? 'overview' : 'hr/performance'}`,
       },
     });
-    await ctx.notify([target.id], 'hr.performance.reminder', `Reminder: ${cycle.name}`, `Due ${cycle.due_date}`, r.status === 'pending_self' ? '/me/performance' : '/hr/performance');
+    await ctx.notify([target.id], 'hr.performance.reminder', `Reminder: ${cycle.name}`, `Due ${cycle.due_date}`, r.status === 'pending_self' ? '/overview' : '/hr/performance');
     await ctx.repo.update('hr_performance_reviews', r.id, { reminder_sent_at: ctx.iso(), updated_at: ctx.iso() }, r.version);
     sent += 1;
   }

@@ -1,56 +1,74 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MagnifyingGlass, X, ArrowRight } from '@phosphor-icons/react';
+import { ArrowRight, Buildings, MagnifyingGlass, Plus, UserPlus, X, type IconProps } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
-import { Client } from '../../types/crm';
+import type { Client, Lead } from '../../types/crm';
 import {
   PERMISSIONS,
-  getVisibleNavItems,
+  buildNavSections,
+  getQuickActions,
   hasPermission,
-  resolveOrgRole,
-  resolvePermissions,
+  navItemHref,
+  resolveNavViewer,
 } from '../../lib/rbac';
 import { logLoadError } from '../../lib/logLoadError';
 
 interface CommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelectClient?: (client: Client) => void;
 }
 
-export const CommandPalette: React.FC<CommandPaletteProps> = ({
-  isOpen,
-  onClose,
-  onSelectClient,
-}) => {
+interface Result {
+  key: string;
+  title: string;
+  detail?: string;
+  path: string;
+  icon: React.ComponentType<IconProps>;
+}
+
+const has = (q: string, ...values: Array<string | null | undefined>) =>
+  values.some((v) => (v || '').toLowerCase().includes(q));
+
+export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose }) => {
   const { profile } = useAuth();
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState(0);
   const [clients, setClients] = useState<Client[]>([]);
+  const [leads, setLeads] = useState<Lead[]>([]);
 
-  const granted = resolvePermissions(profile);
-  const canSearchClients = hasPermission(granted, [
-    PERMISSIONS.LEAD_MANAGE,
-    PERMISSIONS.CLIENT_VIEW_ALL,
-  ]);
+  const viewer = useMemo(() => resolveNavViewer(profile), [profile]);
+  const canSearchLeads = hasPermission(viewer.granted, PERMISSIONS.LEAD_MANAGE);
+  const canSearchClients = hasPermission(viewer.granted, [PERMISSIONS.LEAD_MANAGE, PERMISSIONS.CLIENT_VIEW_ALL]);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      if (canSearchClients) {
-        crmStore.getClients().then(setClients).catch(logLoadError('clients'));
-      } else {
-        setClients([]);
-      }
-      setTimeout(() => inputRef.current?.focus(), 40);
+    if (!isOpen) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    setQuery('');
+    setSelected(0);
+    setClients([]);
+    setLeads([]);
+    let active = true;
+    if (canSearchClients) {
+      crmStore.getClients().then((rows) => active && setClients(rows)).catch(logLoadError('clients'));
     }
-  }, [isOpen, canSearchClients]);
+    if (canSearchLeads) {
+      crmStore.getLeads().then((rows) => active && setLeads(rows)).catch(logLoadError('leads'));
+    }
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      previouslyFocused?.focus?.();
+    };
+  }, [isOpen, canSearchClients, canSearchLeads]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (isOpen) onClose();
         else window.dispatchEvent(new CustomEvent('open-command-palette'));
@@ -58,143 +76,180 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onClose();
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  const groups = useMemo<Array<{ label: string; results: Result[] }>>(() => {
+    if (!isOpen) return [];
+    const q = query.trim().toLowerCase();
+
+    const pages: Result[] = buildNavSections(viewer).flatMap((section) =>
+      section.groups.flatMap((group) =>
+        group.items
+          .filter((item) => !q || has(q, item.label, section.label, group.label))
+          .map((item) => ({
+            key: `page:${item.id}`,
+            title: item.label,
+            detail: section.label,
+            path: navItemHref(item),
+            icon: ArrowRight,
+          })),
+      ),
+    );
+    if (!q || has(q, 'My Profile')) {
+      pages.push({ key: 'page:profile', title: 'My Profile', detail: 'My Workspace', path: '/profile', icon: ArrowRight });
+    }
+    const actions: Result[] = getQuickActions(viewer)
+      .filter((a) => !q || has(q, a.label))
+      .map((a) => ({ key: `action:${a.id}`, title: a.label, path: a.path, icon: Plus }));
+
+    // Records only once something is typed: an unfiltered list is just noise.
+    const clientResults: Result[] = !q
+      ? []
+      : clients
+          .filter((c) =>
+            has(q, c.name, c.contact_name, c.company, c.company_name, c.is_contact_hidden ? '' : c.phone),
+          )
+          .slice(0, 5)
+          .map((c) => ({
+            key: `client:${c.id}`,
+            title: c.name || c.contact_name || 'Unnamed client',
+            detail: [c.company || c.company_name, c.is_contact_hidden ? 'Private contact' : c.phone].filter(Boolean).join(' · '),
+            path: `/clients?clientId=${encodeURIComponent(c.id)}`,
+            icon: Buildings,
+          }));
+    const leadResults: Result[] = !q
+      ? []
+      : leads
+          .filter((l) => l.status !== 'converted' && has(q, l.name, l.company_name, l.is_contact_hidden ? '' : l.phone))
+          .slice(0, 5)
+          .map((l) => ({
+            key: `lead:${l.id}`,
+            title: l.name || l.company_name || 'Unnamed lead',
+            detail: [l.company_name, l.is_contact_hidden ? 'Private contact' : l.phone].filter(Boolean).join(' · '),
+            path: `/leads/pipeline/${encodeURIComponent(l.id)}`,
+            icon: UserPlus,
+          }));
+
+    return [
+      { label: 'Leads', results: leadResults },
+      { label: 'Clients', results: clientResults },
+      { label: 'Quick actions', results: actions },
+      { label: 'Pages', results: pages },
+    ].filter((g) => g.results.length > 0);
+  }, [isOpen, query, viewer, clients, leads]);
+
+  const flat = groups.flatMap((g) => g.results);
+  const current = Math.min(selected, Math.max(0, flat.length - 1));
+
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [current, query]);
+
   if (!isOpen) return null;
 
-  const filteredClients = query.trim()
-    ? clients
-        .filter(
-          (c) =>
-            (c.name || c.contact_name || '').toLowerCase().includes(query.toLowerCase()) ||
-            (c.company || c.company_name || '').toLowerCase().includes(query.toLowerCase()) ||
-            (c.phone || '').includes(query)
-        )
-        .slice(0, 5)
-    : clients.slice(0, 3);
+  const open = (result: Result | undefined) => {
+    if (!result) return;
+    onClose();
+    navigate(result.path);
+  };
 
-  const navigationShortcuts = getVisibleNavItems(granted, {
-    orgRole: resolveOrgRole(profile),
-  })
-    .map((item) => ({
-      title: item.label,
-      path:
-        item.id === 'fin-handoff'
-          ? '/handoff?tab=accounts'
-          : item.id === 'sup-handoff'
-            ? '/handoff?tab=ops'
-            : item.path,
-    }))
-    .filter((item) => item.title.toLowerCase().includes(query.toLowerCase()));
+  const onInputKey = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || flat.length === 0) return;
+    if (e.key === 'ArrowDown') setSelected((current + 1) % flat.length);
+    else if (e.key === 'ArrowUp') setSelected((current - 1 + flat.length) % flat.length);
+    else if (e.key === 'Enter') open(flat[current]);
+    else return;
+    e.preventDefault();
+  };
 
-  const hasResults =
-    filteredClients.length > 0 || navigationShortcuts.length > 0;
-
+  let index = -1;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/45 pt-16 sm:pt-20 p-4"
+      className="fixed inset-0 z-[60] flex items-start justify-center bg-slate-900/45 p-3 pt-4 sm:p-4 sm:pt-20"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Search workspace"
-        className="relative w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+        className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl sm:max-h-[min(34rem,calc(100dvh-6rem))]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center border-b border-slate-100 px-4 py-2.5">
-          <MagnifyingGlass aria-hidden="true" weight="bold" className="h-4 w-4 text-slate-400 mr-2.5 shrink-0" />
+        <div className="flex shrink-0 items-center border-b border-slate-100 px-4 py-2.5">
+          <MagnifyingGlass aria-hidden="true" weight="bold" className="mr-2.5 h-4 w-4 shrink-0 text-slate-400" />
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="command-palette-results"
+            aria-activedescendant={flat[current] ? `cp-${current}` : undefined}
+            autoComplete="off"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search clients or pages"
-            placeholder="Search clients or pages..."
-            className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelected(0);
+            }}
+            onKeyDown={onInputKey}
+            aria-label={canSearchClients ? 'Search pages, actions and clients' : 'Search pages and actions'}
+            placeholder={
+              canSearchLeads
+                ? 'Search pages, leads or clients...'
+                : canSearchClients
+                  ? 'Search pages or clients...'
+                  : 'Search pages...'
+            }
+            className="min-w-0 flex-1 bg-transparent text-base text-slate-900 placeholder:text-slate-400 focus:outline-none sm:text-sm"
           />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close search"
-            className="crm-icon-btn"
-          >
+          <button type="button" onClick={onClose} aria-label="Close search" className="crm-icon-btn">
             <X weight="bold" size={15} />
           </button>
         </div>
 
-        <div className="max-h-96 overflow-y-auto p-2 space-y-3">
-          {!hasResults ? (
-            <div className="py-8 text-center text-xs text-slate-500">
-              No matching clients or pages.
-            </div>
-          ) : (
-            <>
-              {filteredClients.length > 0 && (
-                <div>
-                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Clients
-                  </div>
-                  <div className="space-y-0.5">
-                    {filteredClients.map((client) => (
-                      <button
-                        key={client.id}
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          if (onSelectClient) onSelectClient(client);
-                          else navigate('/clients');
-                        }}
-                        className="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs hover:bg-slate-50 transition-colors text-left"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-medium text-slate-900 truncate">{client.name}</div>
-                          <div className="text-[11px] text-slate-500 truncate">
-                            {client.company ? `${client.company} · ` : ''}
-                            {client.is_contact_hidden ? 'Private contact' : client.phone}
-                          </div>
-                        </div>
-                        <ArrowRight aria-hidden="true" weight="bold" size={12} className="text-slate-400 shrink-0" />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {navigationShortcuts.length > 0 && (
-                <div>
-                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Pages
-                  </div>
-                  <div className="space-y-0.5">
-                    {navigationShortcuts.map((item) => (
-                      <button
-                        key={item.path}
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          navigate(item.path);
-                        }}
-                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-slate-50 transition-colors text-left"
-                      >
-                        <span className="font-medium text-slate-700">{item.title}</span>
-                        <ArrowRight aria-hidden="true" weight="bold" size={12} className="text-slate-400" />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
+        <div ref={listRef} id="command-palette-results" role="listbox" aria-label="Results" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2">
+          {flat.length === 0 && (
+            <div className="py-8 text-center text-[13px] text-slate-500">Nothing matches “{query.trim()}”.</div>
           )}
+          {groups.map((group) => (
+            <div key={group.label} role="group" aria-label={group.label}>
+              <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">{group.label}</div>
+              {group.results.map((result) => {
+                index += 1;
+                const i = index;
+                const isSelected = i === current;
+                const Icon = result.icon;
+                return (
+                  <button
+                    key={result.key}
+                    id={`cp-${i}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    tabIndex={-1}
+                    onClick={() => open(result)}
+                    onMouseMove={() => i !== current && setSelected(i)}
+                    className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left text-[13px] ${
+                      isSelected ? 'bg-blue-50 text-blue-700' : 'text-slate-700'
+                    }`}
+                  >
+                    <Icon aria-hidden="true" weight="bold" size={13} className={isSelected ? 'text-blue-600' : 'text-slate-400'} />
+                    <span className="truncate font-medium">{result.title}</span>
+                    {result.detail && (
+                      <span className="ml-auto max-w-[55%] shrink-0 truncate text-xs text-slate-500">{result.detail}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </div>
 
-        <div className="flex items-center justify-end border-t border-slate-100 bg-slate-50/70 px-4 py-1.5 text-[11px] text-slate-500">
-          <span>
-            Press <kbd className="font-mono font-medium text-slate-700">Esc</kbd> to close
-          </span>
+        <div className="hidden shrink-0 items-center gap-4 border-t border-slate-100 bg-slate-50/70 px-4 py-2 text-xs text-slate-500 sm:flex">
+          <span><kbd className="font-mono font-medium text-slate-700">↑ ↓</kbd> to move</span>
+          <span><kbd className="font-mono font-medium text-slate-700">Enter</kbd> to open</span>
+          <span><kbd className="font-mono font-medium text-slate-700">Esc</kbd> to close</span>
         </div>
       </div>
     </div>

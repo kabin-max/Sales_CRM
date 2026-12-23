@@ -34,7 +34,9 @@ import type { CandidateOfferView } from '../../../supabase/functions/_shared/hrm
 import type { EmployeeDirectoryResponse, EmployeeListItem, EmployeeProfileDetail, OrgTreeNode } from '../../../supabase/functions/_shared/hrms/employees.ts';
 import type { AttendanceDashboard, MonthlyAttendanceSummaryRow } from '../../../supabase/functions/_shared/hrms/attendance.ts';
 import type { LeaveBalanceView, LeaveRequestView } from '../../../supabase/functions/_shared/hrms/leave.ts';
-import type { PayrollRunDetail, SalaryStructureView } from '../../../supabase/functions/_shared/hrms/payroll.ts';
+import type { OvertimePreview, OvertimeRequestView } from '../../../supabase/functions/_shared/hrms/overtime.ts';
+import type { WorkingTimeView } from '../../../supabase/functions/_shared/hrms/workingTime.ts';
+import type { PayrollRunDetail, RunBankDetail, SalaryStructureView } from '../../../supabase/functions/_shared/hrms/payroll.ts';
 import type { GoalView, PerformanceReviewView, PipView } from '../../../supabase/functions/_shared/hrms/performance.ts';
 import type { HrAnalyticsSummary } from '../../../supabase/functions/_shared/hrms/analytics.ts';
 import type {
@@ -75,7 +77,11 @@ export type {
   MonthlyAttendanceSummaryRow,
   LeaveBalanceView,
   LeaveRequestView,
+  OvertimePreview,
+  WorkingTimeView,
+  OvertimeRequestView,
   PayrollRunDetail,
+  RunBankDetail,
   SalaryStructureView,
   GoalView,
   PerformanceReviewView,
@@ -110,7 +116,7 @@ export interface OnboardingDetail {
   sensitive: Record<SensitiveField, string | null>;
   sensitive_provided: boolean;
   missing_for_verification: string[];
-  email_request: { id: string; status: string; provisioned_email: string | null } | null;
+  email_request: { id: string; status: string; provisioned_email: string | null; rejection_reason: string | null } | null;
   can: { reveal_sensitive: boolean; view_sensitive_documents: boolean; cancel: boolean };
   people: Record<string, string>;
 }
@@ -304,6 +310,9 @@ export const hrApi = {
   // Phase 7a: attendance
   attendanceSettings: () => hrRequest<AttendanceSettings>('GET', '/attendance/settings'),
   saveAttendanceSettings: (body: Record<string, unknown>) => hrRequest<AttendanceSettings>('PUT', '/attendance/settings', body),
+  workingTime: (department?: string) => hrRequest<WorkingTimeView>('GET', '/attendance/working-time', undefined, { department }),
+  saveWorkingTime: (body: { department_code: string; work_start_time: string; work_end_time: string; stipend_after_hours: number }) =>
+    hrRequest<WorkingTimeView>('PUT', '/attendance/working-time', body),
   holidays: (year?: number) => hrRequest<PublicHoliday[]>('GET', '/holidays', undefined, year ? { year: String(year) } : undefined),
   saveHoliday: (body: Record<string, unknown>) => hrRequest<PublicHoliday>('POST', '/holidays', body),
   deleteHoliday: (id: string) => hrRequest<{ ok: true }>('DELETE', `/holidays/${id}`),
@@ -311,7 +320,7 @@ export const hrApi = {
   checkOut: (body: { notes?: string } = {}) => hrRequest<AttendanceRecord>('POST', '/attendance/check-out', body),
   attendanceDashboard: (date?: string) => hrRequest<AttendanceDashboard>('GET', '/attendance/dashboard', undefined, date ? { date } : undefined),
   attendanceRecords: (q: { profile_id?: string; from?: string; to?: string; mine?: boolean } = {}) =>
-    hrRequest<{ records: AttendanceRecord[]; today: AttendanceRecord | null; settings: AttendanceSettings }>('GET', '/attendance/records', undefined, {
+    hrRequest<{ records: AttendanceRecord[]; today: AttendanceRecord | null; open_shift: AttendanceRecord | null; settings: AttendanceSettings }>('GET', '/attendance/records', undefined, {
       profile_id: q.profile_id,
       from: q.from,
       to: q.to,
@@ -335,6 +344,14 @@ export const hrApi = {
     hrRequest<AttendanceCorrection>('POST', `/attendance/corrections/${id}/decide`, body),
   attendanceAudit: (profileId?: string) =>
     hrRequest<AttendanceAuditLog[]>('GET', '/attendance/audit', undefined, profileId ? { profile_id: profileId } : undefined),
+
+  // Overtime stipend requests
+  overtimePreview: (month: string) => hrRequest<OvertimePreview>('GET', '/overtime/preview', undefined, { month }),
+  overtimeRequests: (q: { mine?: boolean } = {}) =>
+    hrRequest<OvertimeRequestView[]>('GET', '/overtime/requests', undefined, { mine: q.mine ? '1' : undefined }),
+  requestOvertime: (body: { month: string; note?: string }) => hrRequest<OvertimeRequestView>('POST', '/overtime/requests', body),
+  decideOvertime: (id: string, body: { decision: 'approve' | 'reject'; note?: string }) =>
+    hrRequest<{ id: string; status: OvertimeRequestView['status'] }>('POST', `/overtime/requests/${id}/decide`, body),
 
   // Phase 7b: leave
   leaveTypes: () => hrRequest<HrLeaveType[]>('GET', '/leave/types'),
@@ -374,6 +391,12 @@ export const hrApi = {
   payrollRun: (runId: string) => hrRequest<PayrollRunDetail>('GET', `/payroll/runs/${runId}`),
   advancePayrollRun: (runId: string, body: Record<string, unknown>) =>
     hrRequest<PayrollRunDetail>('POST', `/payroll/runs/${runId}/workflow`, body),
+  /** Full bank details for the run. Every call is logged. */
+  payrollBankDetails: (runId: string) => hrRequest<RunBankDetail[]>('POST', `/payroll/runs/${runId}/bank-details`, {}),
+  recordSsfDeposit: (runId: string, body: { amount: number; deposit_date: string; reference: string }) =>
+    hrRequest<PayrollRunDetail>('POST', `/payroll/runs/${runId}/ssf-deposit`, body),
+  updatePayslipPayment: (payslipId: string, body: Record<string, unknown>) =>
+    hrRequest<PayrollRunDetail>('POST', `/payroll/payslips/${payslipId}/payment`, body),
   adjustPayslip: (payslipId: string, body: Record<string, unknown>) =>
     hrRequest<PayrollRunDetail>('PATCH', `/payroll/payslips/${payslipId}`, body),
   myPayslips: () => hrRequest<Payslip[]>('GET', '/payroll/my-payslips'),

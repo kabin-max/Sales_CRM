@@ -11,6 +11,7 @@ import {
 } from '@/types/marketing';
 import { canManageProject, isProjectOverdue, projectProgress, isTaskOverdue } from '@/lib/marketing/dmDomain';
 import { toDmActor } from '@/lib/marketing/dmService';
+import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
 import { ProjectFormModal } from '@/components/marketing/DmForms';
 import {
   ErrorBlock,
@@ -39,6 +40,10 @@ export const ProjectsPage: React.FC = () => {
   const [memberId, setMemberId] = useState<string>('all');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<DmProject | null>(null);
+  useOpenFromQuery(() => {
+    setEditing(null);
+    setFormOpen(true);
+  }, data?.capabilities.canCreateProject);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -74,14 +79,11 @@ export const ProjectsPage: React.FC = () => {
   return (
     <div className="crm-page">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">Projects</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {data.capabilities.isLead
-              ? 'Plan campaigns, assign the team and track delivery across all Digital Marketing projects.'
-              : 'Projects you own or are a member of.'}
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          {data.capabilities.isLead
+            ? 'Plan campaigns, assign the team and track delivery across all Digital Marketing projects.'
+            : 'Projects you own or are a member of.'}
+        </p>
         {data.capabilities.canCreateProject && (
           <button
             type="button"

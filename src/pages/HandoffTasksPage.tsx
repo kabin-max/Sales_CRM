@@ -11,7 +11,6 @@ import {
   BuildingOffice,
   CloudArrowUp,
   GraduationCap,
-  Sparkle,
   X,
   CircleNotch,
   Money,
@@ -170,6 +169,13 @@ export const HandoffTasksPage: React.FC = () => {
       return true;
     });
   }, [tasks, activeTab, statusFilter, unpaidOnly, searchQuery]);
+
+  useEffect(() => {
+    if (!selectedTask) return;
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && !isUpdating && setSelectedTask(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedTask, isUpdating]);
 
   const handleOpenEdit = (task: HandoffTask) => {
     setSelectedTask(task);
@@ -586,18 +592,25 @@ export const HandoffTasksPage: React.FC = () => {
       {/* Task Update Modal */}
       {selectedTask && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200">
-          <div className="relative w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="handoff-modal-title"
+            className="relative w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
                   <ClipboardText weight="bold" className="h-5 w-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Update Handoff Task</h3>
+                  <h3 id="handoff-modal-title" className="text-base font-bold text-slate-900">Update Handoff Task</h3>
                   <p className="text-xs text-slate-500">{selectedTask.company_name} — {selectedTask.title}</p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Close"
                 onClick={() => setSelectedTask(null)}
                 className="text-slate-400 hover:text-slate-600 p-1"
               >

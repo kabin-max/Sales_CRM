@@ -137,7 +137,7 @@ export function createHrmsHandler(env: HrmsEnv, deps: HrmsDeps): (req: Request) 
       const body = await readBody(req, pub ? PUBLIC_BODY_BYTES : /\/(signed|documents?|leave\/requests)$/.test(path) ? UPLOAD_BODY_BYTES : DEFAULT_BODY_BYTES);
       const repo = deps.repo();
       const make = (actor: Actor, r: HrRepo) =>
-        new HrContext({ actor, repo: r, files: deps.files(), mailer: deps.mailer(), ats: deps.ats?.() ?? null, now: deps.now, requestId });
+        new HrContext({ actor, repo: r, files: deps.files(), mailer: deps.mailer(), ats: deps.ats?.() ?? null, now: deps.now, requestId, companyDomains: env.identity.allowedDomains });
 
       if (path === '/internal/run-scheduled' && req.method === 'POST') {
         const secret = req.headers.get('x-cron-secret') ?? '';

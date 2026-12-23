@@ -164,6 +164,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [user?.id, refreshCurrentUser]);
 
+  // The session is shared by every tab. If another tab signs out or signs in as
+  // someone else, this tab must follow, or it would show one person while
+  // sending requests as another.
+  const currentEmail = user?.email?.toLowerCase();
+  useEffect(() => {
+    if (!currentEmail || typeof window === 'undefined') return;
+    const handleOtherTab = (event: StorageEvent) => {
+      if (event.key !== GOOGLE_SESSION_STORAGE_KEY && event.key !== null) return;
+      const saved = loadSavedGoogleSession();
+      if (saved?.email.toLowerCase() === currentEmail) return;
+      queryClient.clear();
+      // A different person: start again at their own home page, so nothing
+      // already loaded for the previous person stays on screen.
+      if (saved) window.location.assign('/');
+      else void refreshCurrentUser();
+    };
+    window.addEventListener('storage', handleOtherTab);
+    return () => window.removeEventListener('storage', handleOtherTab);
+  }, [currentEmail, queryClient, refreshCurrentUser]);
+
   const signInWithGoogle = async (): Promise<Profile> => {
     setAuthError(null);
     try {
@@ -281,6 +301,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     </AuthContext.Provider>
   );
 };
+
+export function useOptionalAuth(): AuthContextValue | undefined {
+  return useContext(AuthContext);
+}
 
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);

@@ -87,12 +87,9 @@ export const MarketingTeamPage: React.FC = () => {
 
   return (
     <div className="crm-page">
-      <div>
-        <h2 className="font-display text-lg font-bold text-slate-900">Team Management</h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          Digital Marketing team workload, assignments and performance. Team members come from the CRM employee directory.
-        </p>
-      </div>
+      <p className="text-xs text-slate-500">
+        Digital Marketing team workload, assignments and performance. Team members come from the CRM employee directory.
+      </p>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="crm-card p-4">
@@ -223,7 +220,7 @@ export const MarketingTeamPage: React.FC = () => {
                               </>
                             )}
                             {isAdmin && s.member.org_role !== 'team_lead' && (
-                              <button type="button" className="crm-btn-ghost h-8 px-2 text-[11px]" onClick={() => setLeadCandidate(s.member)}>
+                              <button type="button" className="crm-btn-secondary h-8 px-2.5 text-xs" onClick={() => setLeadCandidate(s.member)}>
                                 Make Lead
                               </button>
                             )}

@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import { OwnershipHistoryNote } from '../handover/OwnershipHistoryNote';
 import { Link } from 'react-router-dom';
 import { X, Phone, EnvelopeSimple, LockKey } from '@phosphor-icons/react';
 import { Client, Activity, Profile, LEAD_SOURCE_LABELS, CurrencyCode } from '../../types/crm';
 import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, formatKathmanduDateTime } from '../../lib/formatters';
-import { canViewDepartmentRecords } from '../../lib/rbac';
+import { canViewDepartmentRecords, resolveDepartmentCode } from '../../lib/rbac';
 import { LogActivityModal } from '../activities/LogActivityModal';
 import { logLoadError } from '../../lib/logLoadError';
 
@@ -78,6 +79,7 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
                 {(client.company || client.company_name) ? `${client.company || client.company_name} · ` : ''}
                 Owner: <span className="font-medium text-slate-700">{ownerName}</span>
               </div>
+              <OwnershipHistoryNote recordTable="clients" recordId={client.id} className="mt-1" />
             </div>
             <button
               type="button"
@@ -207,7 +209,9 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
                 Onboarded value
               </span>
               <span className="font-mono font-semibold tabular-nums text-slate-900">
-                {formatCurrency(Number(client.onboarded_value_npr) || 0, CurrencyCode.NPR)}
+                {isHiddenContact && resolveDepartmentCode(profile) !== 'finance'
+                  ? 'Private'
+                  : formatCurrency(Number(client.onboarded_value_npr) || 0, CurrencyCode.NPR)}
               </span>
             </div>
 

@@ -47,15 +47,32 @@ export function sectionOwnerSwitch(text: string): InvoiceOwner | null {
 export function buildAccountPageMap(pageLines: readonly (readonly string[])[]): PageOwnership[] {
   const pages: PageOwnership[] = [];
   let owner: InvoiceOwner = 'cover';
+  let pendingSummaryHeader = false;
 
   for (const lines of pageLines) {
     const startOwner = owner;
     const owners = new Set<InvoiceOwner>();
     for (const line of lines) {
+      const t = line.trim();
+      if (pendingSummaryHeader) {
+        const m = t.match(ACCOUNT_ID_RE);
+        if (m) {
+          owner = m[1];
+          owners.add(owner);
+          pendingSummaryHeader = false;
+          continue;
+        }
+        if (t.length > 0) pendingSummaryHeader = false;
+      }
+
       const next = sectionOwnerSwitch(line);
       if (next) {
         owner = next;
         owners.add(owner);
+        continue;
+      }
+      if (/summary for linked account/i.test(t) && !ACCOUNT_ID_RE.test(t)) {
+        pendingSummaryHeader = true;
         continue;
       }
       // Repeated page headers/footers carry no amounts; only count lines with money on them.
@@ -146,8 +163,9 @@ export function removeForeignRows(params: {
   targetAccountId: string;
   allowCover: boolean;
   foreignAccountIds: readonly string[];
+  foreignAccountNames?: readonly string[];
 }): ForeignRowRemoval {
-  const { stream, hexToChar, targetAccountId, allowCover, foreignAccountIds } = params;
+  const { stream, hexToChar, targetAccountId, allowCover, foreignAccountIds, foreignAccountNames = [] } = params;
   const blocks = parseTextBlocks(stream, hexToChar);
   const rows = new Map<number, StreamTextBlock[]>();
   for (const b of blocks) {
@@ -165,8 +183,11 @@ export function removeForeignRows(params: {
     const text = rowBlocks.map((b) => b.text).join(' ');
     owner = sectionOwnerSwitch(text) ?? owner;
 
+    const lowerText = text.toLowerCase();
     const allowedOwner = owner === targetAccountId || (allowCover && owner === 'cover');
-    const namesForeign = foreignAccountIds.some((id) => text.includes(id));
+    const namesForeign =
+      foreignAccountIds.some((id) => text.includes(id)) ||
+      foreignAccountNames.some((name) => lowerText.includes(name));
     if (!allowedOwner || namesForeign) {
       toRemove.push(...rowBlocks);
       removedRows += 1;

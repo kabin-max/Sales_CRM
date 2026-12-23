@@ -12,6 +12,7 @@ import {
   type OnboardingStatus,
   type SensitiveField,
 } from '@/lib/hrms/api';
+import { HrClientError } from '@/lib/hrms/client';
 import { useToast } from '@/context/ToastContext';
 import { Badge, Empty, ErrorState, errorText, Field, fmtDate, fmtDateTime, FormError, KeyValue, Loading, Modal, PageHeader, PersonSelect, Section, useHrLoad, useSubmit } from './ui';
 
@@ -265,6 +266,8 @@ const Detail: React.FC<{ d: OnboardingDetail }> = ({ d }) => {
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<null | 'changes' | 'cancel' | 'reveal' | 'task'>(null);
+  const [linkMessage, setLinkMessage] = useState<string | null>(null);
+  const refusedRequest = d.email_request && ['rejected', 'cancelled'].includes(d.email_request.status) ? d.email_request : null;
   const [reject, setReject] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<Record<SensitiveField, string | null> | null>(null);
   const run = async (fn: () => Promise<unknown>, msg: string) => {
@@ -274,6 +277,19 @@ const Detail: React.FC<{ d: OnboardingDetail }> = ({ d }) => {
       showToast(msg);
     } catch (err) {
       showToast(errorText(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const complete = async (linkExisting = false) => {
+    setBusy(true);
+    try {
+      const res = await hrApi.onboardingAction(o.id, 'complete', linkExisting ? { link_existing: true } : {});
+      setLinkMessage(null);
+      showToast(res.status === 'completed' ? 'Hired — linked to the employee account' : 'Hired — company account requested');
+    } catch (err) {
+      if (err instanceof HrClientError && err.code === 'ACCOUNT_EXISTS') setLinkMessage(err.message);
+      else showToast(errorText(err), 'error');
     } finally {
       setBusy(false);
     }
@@ -310,8 +326,8 @@ const Detail: React.FC<{ d: OnboardingDetail }> = ({ d }) => {
                   <CheckCircle size={14} weight="bold" /> Mark verified
                 </button>
               )}
-              {(o.status === 'verified' || (o.status === 'account_requested' && d.email_request && ['rejected', 'cancelled'].includes(d.email_request.status))) && (
-                <button className="crm-btn-primary" disabled={busy} onClick={() => run(() => hrApi.onboardingAction(o.id, 'complete'), 'Hired — company account requested')}>
+              {(o.status === 'verified' || (o.status === 'account_requested' && refusedRequest)) && (
+                <button className="crm-btn-primary" disabled={busy} onClick={() => void complete()}>
                   <UserPlus size={14} weight="bold" /> Complete & request account
                 </button>
               )}
@@ -328,7 +344,33 @@ const Detail: React.FC<{ d: OnboardingDetail }> = ({ d }) => {
       {o.status === 'submitted' && d.missing_for_verification.length > 0 && (
         <div className="crm-card border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900">Before verifying: {d.missing_for_verification.join('; ')}.</div>
       )}
-      {o.status === 'account_requested' && (
+      {refusedRequest && ['verified', 'account_requested'].includes(o.status) && (
+        <div className="crm-card border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900">
+          The administrator {refusedRequest.status} the company account request{refusedRequest.rejection_reason ? `: ${refusedRequest.rejection_reason}` : ''}. Correct the employment details if needed, then request the
+          account again.
+        </div>
+      )}
+      {linkMessage && (
+        <Modal
+          open
+          title="This company email is already in use"
+          onClose={() => setLinkMessage(null)}
+          busy={busy}
+          footer={
+            <>
+              <button className="crm-btn-secondary" onClick={() => setLinkMessage(null)} disabled={busy}>
+                Go back
+              </button>
+              <button className="crm-btn-primary" onClick={() => void complete(true)} disabled={busy}>
+                Same person — link account
+              </button>
+            </>
+          }
+        >
+          <p className="text-xs text-slate-700">{linkMessage}</p>
+        </Modal>
+      )}
+      {o.status === 'account_requested' && !refusedRequest && (
         <div className="crm-card border-blue-200 bg-blue-50/60 p-3 text-xs text-blue-900">
           Hired. The company account was requested from the administrator ({d.email_request?.status ?? 'pending'}). This record links to the new employee automatically once the
           account exists.{' '}
@@ -542,7 +584,7 @@ const AssignmentCard: React.FC<{ d: OnboardingDetail }> = ({ d }) => {
   const [edit, setEdit] = useState(false);
   const [form, setForm] = useState({ joining_date: o.joining_date ?? '', job_title: o.job_title ?? '', workspace_department_code: o.workspace_department_code ?? '', manager_id: o.manager_id ?? '', requested_company_email: o.requested_company_email ?? '' });
   const { busy, error, fields, submit } = useSubmit();
-  const editable = !['account_requested', 'completed', 'cancelled'].includes(o.status);
+  const editable = !['completed', 'cancelled'].includes(o.status) && (o.status !== 'account_requested' || ['rejected', 'cancelled'].includes(d.email_request?.status ?? ''));
   return (
     <Section
       title="Employment"

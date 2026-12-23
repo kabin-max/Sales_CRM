@@ -659,7 +659,9 @@ export function employeeCanWriteTable(
     case 'partner_contracts':
     case 'partner_kyc':
     case 'partner_announcements':
-      return dept === 'sales' || dept === 'finance';
+      // Sales employees lack partner_onboarding.manage (Team Lead only) and the
+      // read filter already hides these tables from them.
+      return dept === 'finance';
     case 'partner_billing':
     case 'admin_settings':
       return dept === 'finance';

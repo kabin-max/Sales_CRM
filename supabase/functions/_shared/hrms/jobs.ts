@@ -31,8 +31,37 @@ import {
 // Organisational departments and designations
 // ---------------------------------------------------------------------------
 
-export async function listDepartments(ctx: HrContext): Promise<OrgDepartment[]> {
+const DEFAULT_DEPARTMENTS = [
+  ['sales', 'Sales'],
+  ['marketing', 'Digital Marketing'],
+  ['hr', 'Human Resources'],
+  ['finance', 'Finance'],
+  ['support', 'Support'],
+] as const;
+
+/** The company's departments. The five CRM departments are added on first use. */
+export async function ensureDepartments(ctx: HrContext): Promise<OrgDepartment[]> {
   const rows = await ctx.repo.list<OrgDepartment>('hr_org_departments');
+  if (rows.length) return rows;
+  for (const [code, name] of DEFAULT_DEPARTMENTS) {
+    try {
+      await ctx.repo.insert('hr_org_departments', { code: `DEP-${code.toUpperCase()}`, name, workspace_department_code: code, status: 'active', created_at: ctx.iso() });
+    } catch (err) {
+      // Another request may have added it at the same moment.
+      if (!(await ctx.repo.list<OrgDepartment>('hr_org_departments')).some((d) => d.name === name)) throw err;
+    }
+  }
+  return ctx.repo.list<OrgDepartment>('hr_org_departments');
+}
+
+/** The HR department of an employee: the one HR assigned, else the one for their CRM department. */
+export function departmentOf(depts: readonly OrgDepartment[], assignedId: string | null | undefined, workspaceCode: string): OrgDepartment | undefined {
+  if (assignedId) return depts.find((d) => d.id === assignedId);
+  return depts.find((d) => d.status === 'active' && d.workspace_department_code === workspaceCode);
+}
+
+export async function listDepartments(ctx: HrContext): Promise<OrgDepartment[]> {
+  const rows = await ensureDepartments(ctx);
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
 

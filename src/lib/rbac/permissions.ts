@@ -241,6 +241,18 @@ export function profileRoleBadgeLabel(
   return `${departmentDisplayName(dept)} · ${orgRoleDisplayName(orgRole)}`;
 }
 
+/**
+ * HR codes the HRMS backend only honours for an HR administrator (the HR Team
+ * Lead, see hrms/policy.ts isHrAdmin). HR employees don't get them, so the UI
+ * never offers screens whose every call would be refused.
+ */
+export const HR_ADMIN_ONLY_PERMISSIONS: readonly PermissionCode[] = [
+  PERMISSIONS.PAYROLL_RUN,
+  PERMISSIONS.SALARY_MANAGE,
+  PERMISSIONS.EVALUATION_WRITE_HR,
+  PERMISSIONS.ATTENDANCE_MANAGE,
+];
+
 export const EMPLOYEE_RESTRICTED_PERMISSIONS: readonly PermissionCode[] = [
   PERMISSIONS.EMPLOYEE_MANAGE,
   PERMISSIONS.EMAIL_PROVISION_MANAGE,
@@ -282,12 +294,24 @@ export function resolvePermissions(
       base.add(PERMISSIONS.BLOG_PUBLISH);
       base.add(PERMISSIONS.PROJECT_MANAGE);
     }
+    // Finance Team Lead approves payroll for payment (mirrors the HRMS
+    // isFinanceApprover rule and migration 034).
+    if (dept === 'finance') {
+      base.add(PERMISSIONS.PAYROLL_APPROVE);
+    }
     return base;
   }
 
-  if (profile.org_role === 'employee') {
+  // A profile with no org_role is an employee (resolveOrgRole); strip the
+  // restricted codes for it too, not only for an explicit 'employee'.
+  if (resolveOrgRole(profile) === 'employee') {
     for (const perm of EMPLOYEE_RESTRICTED_PERMISSIONS) {
       base.delete(perm);
+    }
+    if (dept === 'hr') {
+      for (const perm of HR_ADMIN_ONLY_PERMISSIONS) {
+        base.delete(perm);
+      }
     }
   }
   return base;
@@ -309,8 +333,9 @@ export function hasPermission(
  * Lead (within their team). Mirrors resolveSalesRecordOwner in crmStore.
  */
 export function canAssignSalesRecordOwner(
-  profile: Pick<Profile, 'role' | 'department_code' | 'org_role'> | null | undefined,
+  profile: (Pick<Profile, 'role' | 'department_code' | 'org_role'> & { status?: Profile['status'] }) | null | undefined,
 ): boolean {
+  if (profile?.status !== undefined && profile.status !== 'active') return false;
   const orgRole = resolveOrgRole(profile);
   return orgRole === 'admin' || (orgRole === 'team_lead' && resolveDepartmentCode(profile) === 'sales');
 }

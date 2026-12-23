@@ -108,12 +108,9 @@ export const CareersPage: React.FC = () => {
   return (
     <div className="crm-page">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">Career Manager</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage open job postings and hiring opportunities at Digo Solution.
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          Manage open job postings and hiring opportunities at Digo Solution.
+        </p>
         <button
           type="button"
           onClick={() => navigate('/marketing/careers/new')}

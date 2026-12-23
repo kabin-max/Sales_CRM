@@ -45,11 +45,13 @@ export const AuditSecurityPage: React.FC = () => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [logs, deleted] = await Promise.all([
+      const [logs, deleted, people] = await Promise.all([
         crmStore.getAuditLogs(),
         crmStore.getDeletedRecords(),
+        crmStore.getProfiles(),
       ]);
-      setAuditLogs(logs);
+      const names = new Map(people.map((p) => [p.id, p.full_name || p.email]));
+      setAuditLogs(logs.map((log) => ({ ...log, userName: names.get(log.actor_id ?? '') ?? log.userName })));
       setDeletedRecords(deleted);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load activity history';

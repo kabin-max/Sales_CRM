@@ -111,8 +111,8 @@ const ModalShell: React.FC<{
 
 const DetailGrid: React.FC<{ items: Array<{ label: string; value: React.ReactNode }> }> = ({ items }) => (
   <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-xs sm:grid-cols-2">
-    {items.map((item) => (
-      <div key={item.label} className="min-w-0">
+    {items.map((item, index) => (
+      <div key={`${item.label}-${index}`} className="min-w-0">
         <dt className="crm-kpi-label">{item.label}</dt>
         <dd className="mt-1 whitespace-pre-wrap break-words text-slate-800">{item.value}</dd>
       </div>

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X } from '@phosphor-icons/react';
 import type { AdminModuleConfig, AdminRowAction } from '@/lib/adminList/types';
 
@@ -15,6 +15,12 @@ export function AdminDetailDrawer<T>({
   onClose: () => void;
   onAction: (action: AdminRowAction<T>) => Promise<void>;
 }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40" onClick={onClose}>
       <div

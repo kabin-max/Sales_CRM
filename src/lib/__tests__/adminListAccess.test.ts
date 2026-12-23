@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { crmStore } from '@/lib/crmStore';
+import { __setHrActorForTests } from '@/lib/hrms/client';
 import { getAdminModuleConfig } from '@/lib/adminList/registry';
 import { ADMIN_MODULE_ROUTES } from '@/lib/adminList/routes';
 import { getVisibleNavItems, resolvePermissions } from '@/lib/rbac';
@@ -43,6 +44,7 @@ describe('Admin-wide module pages and access control', () => {
 
   it('lets Admin load every module and shows records from multiple employees', async () => {
     setActor(TEST_USERS.ADMIN_AARAV);
+    __setHrActorForTests({ id: TEST_USERS.ADMIN_AARAV, email: 'admin@digosolution.com', role: 'admin', department_code: 'admin', org_role: 'admin', status: 'active', full_name: 'Admin' });
     const leads = await getAdminModuleConfig('sales-leads')!.load({ page: 1, pageSize: 100 });
     const clients = await getAdminModuleConfig('sales-clients')!.load({ page: 1, pageSize: 100 });
     const followUps = await getAdminModuleConfig('sales-follow-ups')!.load({

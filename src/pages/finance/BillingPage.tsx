@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, MagnifyingGlass, Plus, Sparkle, X } from '@phosphor-icons/react';
+import { ArrowRight, MagnifyingGlass, Plus, Receipt, X } from '@phosphor-icons/react';
 import { cmsService } from '../../lib/cmsService';
 import { crmStore } from '../../lib/crmStore';
 import { generatePartnerInvoicePdf } from '../../lib/invoicePdfGenerator';
@@ -358,15 +358,12 @@ export const BillingPage: React.FC = () => {
     <div className="crm-page">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">Invoices &amp; Billing</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Bill partners and track CRM client invoices with 13% VAT and 1.5% TDS.
-            {followupDays !== null && (
-              <> Unpaid bills get a reminder {followupDays} days after the due date (set in Digo CMS).</>
-            )}
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          Bill partners and track CRM client invoices with 13% VAT and 1.5% TDS.
+          {followupDays !== null && (
+            <> Unpaid bills get a reminder {followupDays} days after the due date (set in Digo CMS).</>
+          )}
+        </p>
 
         <div className="flex flex-wrap items-center gap-2">
           {customFieldsEnabled && (
@@ -375,7 +372,7 @@ export const BillingPage: React.FC = () => {
             </Link>
           )}
           <Link to="/finance/aws-cleaner" className="crm-btn-primary h-8">
-            <Sparkle weight="bold" size={14} />
+            <Receipt weight="bold" size={14} />
             <span>Clean AWS Bill</span>
           </Link>
         </div>

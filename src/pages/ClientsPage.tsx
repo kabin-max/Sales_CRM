@@ -23,7 +23,14 @@ import { Client, Profile, LEAD_SOURCE_LABELS, UserRole } from '../types/crm';
 import { formatNpr } from '../lib/formatters';
 import { CreateClientModal } from '../components/clients/CreateClientModal';
 import { ClientDrawer } from '../components/clients/ClientDrawer';
+import { HandoverBadge } from '../components/handover/HandoverBadge';
 import { logLoadError } from '../lib/logLoadError';
+import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
+
+/** Clients hold either a lead source code or the wording from the client form. */
+const sourceLabel = (value: string): string =>
+  LEAD_SOURCE_LABELS[value as keyof typeof LEAD_SOURCE_LABELS] || value.replace(/_/g, ' ') || 'Direct';
+const clientSource = (client: Client): string => sourceLabel(String(client.leadSource || client.source || ''));
 
 export const ClientsPage: React.FC = () => {
   const { user, profile } = useAuth();
@@ -52,6 +59,8 @@ export const ClientsPage: React.FC = () => {
   const canCreateClient = isAdmin || resolveDepartmentCode(profile) === 'sales';
   const canViewSalesDashboard =
     isAdmin || hasPermission(resolvePermissions(profile), PERMISSIONS.LEAD_MANAGE, 'any');
+
+  useOpenFromQuery(() => setIsCreateClientOpen(true), canCreateClient);
 
   const loadData = async () => {
     try {
@@ -86,7 +95,7 @@ export const ClientsPage: React.FC = () => {
 
   useEffect(() => {
     const source = searchParams.get('source');
-    if (source) setSelectedSource(source);
+    if (source) setSelectedSource(source === 'all' ? 'all' : sourceLabel(source));
   }, [searchParams]);
 
   useEffect(() => {
@@ -123,8 +132,10 @@ export const ClientsPage: React.FC = () => {
       client.is_contact_hidden || (!canManageDepartment && ownerId && ownerId !== user?.id)
     );
   };
+  // Finance invoices every client, so it sees values even where contacts are private.
+  const seesAllValues = resolveDepartmentCode(profile) === 'finance';
   const onboardedValueNpr = clients
-    .filter((c) => !isClientHidden(c))
+    .filter((c) => seesAllValues || !isClientHidden(c))
     .reduce((sum, c) => sum + (Number(c.onboarded_value_npr) || 0), 0);
 
   const myClientsCount = useMemo(
@@ -142,9 +153,16 @@ export const ClientsPage: React.FC = () => {
     setSearchParams({});
   };
 
+  // Only sources that clients really have, so no choice leads to an empty list.
+  const sourceOptions = useMemo(() => {
+    const labels = new Set(clients.map(clientSource));
+    if (selectedSource !== 'all') labels.add(selectedSource);
+    return [...labels].sort((a, b) => a.localeCompare(b));
+  }, [clients, selectedSource]);
+
   const filteredClients = useMemo(() => {
     return clients.filter((client) => {
-      if (selectedSource !== 'all' && (client.leadSource || client.source) !== selectedSource) {
+      if (selectedSource !== 'all' && clientSource(client) !== selectedSource) {
         return false;
       }
       const ownerId = client.ownerId ?? client.owner_id;
@@ -225,7 +243,7 @@ export const ClientsPage: React.FC = () => {
         {canViewSalesDashboard ? (
           <Link to="/dashboard" className="crm-kpi-card group">
             <span className="crm-kpi-label">Onboarded Value</span>
-            <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
+            <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 w-full">
               <span className="crm-kpi-value">{formatNpr(onboardedValueNpr)}</span>
               <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600">
                 Dashboard <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
@@ -237,7 +255,7 @@ export const ClientsPage: React.FC = () => {
             <span className="crm-kpi-label">Onboarded Value</span>
             <div className="mt-2 flex items-baseline justify-between gap-2 w-full">
               <span className="crm-kpi-value">{formatNpr(onboardedValueNpr)}</span>
-              <span className="text-xs text-slate-500">Your clients</span>
+              <span className="text-xs text-slate-500">{seesAllValues ? 'All clients' : 'Your clients'}</span>
             </div>
           </div>
         )}
@@ -289,8 +307,8 @@ export const ClientsPage: React.FC = () => {
               className="crm-select"
             >
               <option value="all">All Sources</option>
-              {Object.entries(LEAD_SOURCE_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
+              {sourceOptions.map((label) => (
+                <option key={label} value={label}>
                   {label}
                 </option>
               ))}
@@ -442,6 +460,7 @@ export const ClientsPage: React.FC = () => {
                         >
                           {client.name || client.contact_name || 'Unnamed Client'}
                         </button>
+                        <HandoverBadge table="clients" recordId={client.id} ownerId={clientOwnerId} className="ml-1.5 align-middle" />
                         {(client.company || client.company_name) && (
                           <div className="mt-0.5 truncate max-w-[230px] text-xs text-slate-500">
                             {client.company || client.company_name}
@@ -483,14 +502,7 @@ export const ClientsPage: React.FC = () => {
 
                       <td>
                         <span className="crm-badge crm-badge-neutral">
-                          {(() => {
-                            const sourceKey = String(client.leadSource || client.source || '');
-                            return (
-                              LEAD_SOURCE_LABELS[sourceKey as keyof typeof LEAD_SOURCE_LABELS] ||
-                              sourceKey.replace('_', ' ') ||
-                              'Direct'
-                            );
-                          })()}
+                          {clientSource(client)}
                         </span>
                         {client.source_lead_id && (
                           <Link
@@ -508,7 +520,7 @@ export const ClientsPage: React.FC = () => {
                       </td>
 
                       <td className="text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
-                        {isHiddenContact ? '—' : formatNpr(Number(client.onboarded_value_npr) || 0)}
+                        {isHiddenContact && !seesAllValues ? '—' : formatNpr(Number(client.onboarded_value_npr) || 0)}
                       </td>
 
                       <td className="text-right tabular-nums text-slate-500 whitespace-nowrap">

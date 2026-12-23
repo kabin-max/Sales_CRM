@@ -1,4 +1,5 @@
 ﻿import React, { useEffect, useMemo, useState } from 'react';
+import { OwnershipHistoryNote } from '../../handover/OwnershipHistoryNote';
 import { Link } from 'react-router-dom';
 import {
   X,
@@ -475,6 +476,7 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                       </option>
                     ))}
                   </select>
+                  <OwnershipHistoryNote recordTable="leads" recordId={lead.id} className="mt-1" />
                 </div>
                 <div className="col-span-2">
                   <label className={labelClass}>Services</label>

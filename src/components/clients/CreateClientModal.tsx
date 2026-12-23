@@ -32,6 +32,7 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
   const [company, setCompany] = useState('');
   const [leadSource, setLeadSource] = useState('Google / Website');
   const [address, setAddress] = useState('');
+  const [valueNpr, setValueNpr] = useState('');
   const [notes, setNotes] = useState('');
   // Admins outside Sales can't own sales records, so they must pick a rep.
   const defaultOwnerId = profile && isAssignableSalesOwner(profile) ? user?.id || '' : '';
@@ -47,6 +48,7 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
       setEmail('');
       setCompany('');
       setAddress('');
+      setValueNpr('');
       setNotes('');
       setDuplicateWarning(null);
       setAssignedOwnerId(defaultOwnerId);
@@ -109,6 +111,11 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
       showToast('Cannot add duplicate client', 'error');
       return;
     }
+    const parsedValue = valueNpr.trim() ? Number(valueNpr) : 0;
+    if (!Number.isFinite(parsedValue) || parsedValue < 0) {
+      showToast('Client value must be 0 or greater', 'error');
+      return;
+    }
 
     try {
       setLoading(true);
@@ -119,6 +126,7 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
         company: company.trim() || undefined,
         leadSource: leadSource || undefined,
         address: address.trim() || undefined,
+        onboarded_value_npr: Math.round(parsedValue),
         notes: notes.trim() || undefined,
         ownerId: assignedOwnerId || user?.id || '',
         tags: [],
@@ -264,6 +272,25 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
                   className="crm-input w-full"
                 />
               </div>
+            </div>
+
+            <div>
+              <label htmlFor="client-value-npr" className="crm-label">
+                Client Value (NPR)
+              </label>
+              <input
+                id="client-value-npr"
+                type="number"
+                min="0"
+                step="1"
+                value={valueNpr}
+                onChange={(e) => setValueNpr(e.target.value)}
+                placeholder="e.g. 50000"
+                className="crm-input w-full tabular-nums"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Counts toward your monthly confirmed earning target.
+              </p>
             </div>
 
             {canAssignOwner && (

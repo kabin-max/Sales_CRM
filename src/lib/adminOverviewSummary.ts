@@ -555,7 +555,8 @@ export function buildWorkspaceSection(
       ? '/daily-progress'
       : undefined;
   const leavePath = isAdminViewer ? '/admin/workspace/leave' : '/me/leave';
-  const requestsPath = isAdminViewer ? '/admin/workspace/requests' : '/me/requests';
+  // Internal requests are only handled in the admin queue; the employee portal has no requests page.
+  const requestsPath = isAdminViewer ? '/admin/workspace/requests' : undefined;
 
   const employees = input.profiles.map((profile) => {
     const nameKey = profileNameKey(profile);
@@ -629,9 +630,9 @@ export function buildWorkspaceSection(
         ? 'Team Workspace'
         : 'My Workspace',
     subtitle: isEmployeeViewer
-      ? 'Your submitted check-ins, leave applications, and internal requests.'
+      ? 'Your submitted check-ins and leave applications.'
       : isTeamLeadViewer
-        ? 'Daily progress check-ins, leave requests, and internal requests across your department.'
+        ? 'Daily progress check-ins and leave requests across your department.'
         : 'Aggregated employee daily progress logs, leave requests, and internal requests across the company.',
     dashboardPath: isAdminViewer
       ? '/admin/workspace/dashboard'
@@ -666,12 +667,16 @@ export function buildWorkspaceSection(
         subtext: `${pendingLeaves.length} pending`,
         to: leavePath,
       },
-      {
-        label: 'Internal Requests',
-        value: input.requests.length,
-        subtext: `${openRequests.length} open`,
-        to: requestsPath,
-      },
+      ...(isAdminViewer
+        ? [
+            {
+              label: 'Internal Requests',
+              value: input.requests.length,
+              subtext: `${openRequests.length} open`,
+              to: requestsPath,
+            },
+          ]
+        : []),
     ],
     quickLinks: isAdminViewer
       ? [
@@ -682,7 +687,6 @@ export function buildWorkspaceSection(
       : [
           ...(canManageLeads ? [{ label: 'Daily Report', to: '/daily-progress' }] : []),
           { label: 'My Leave', to: '/me/leave' },
-          { label: 'My Requests', to: '/me/requests' },
           ...(isEmployeeViewer ? [{ label: 'My Profile', to: '/profile' }] : []),
         ],
     employees,

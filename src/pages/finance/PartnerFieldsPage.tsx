@@ -133,8 +133,7 @@ export const PartnerFieldsPage: React.FC = () => {
           <Link to="/finance/billing" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800">
             <ArrowLeft size={12} /> Invoices &amp; Billing
           </Link>
-          <h2 className="font-display mt-1 text-lg font-bold text-slate-900">Partner custom fields</h2>
-          <p className="mt-0.5 text-xs text-slate-500">Fields Finance has added to individual partners. To add one, open the partner from Invoices &amp; Billing.</p>
+          <p className="mt-1 text-xs text-slate-500">Fields Finance has added to individual partners. To add one, open the partner from Invoices &amp; Billing.</p>
         </div>
         <div className="flex gap-2">
           <button type="button" className="crm-btn-secondary" onClick={() => void exportAs('csv')} disabled={loading}>

@@ -29,6 +29,8 @@ import * as jobs from './jobs.ts';
 import * as leave from './leave.ts';
 import * as offers from './offers.ts';
 import * as onboarding from './onboarding.ts';
+import * as workingTime from './workingTime.ts';
+import * as overtime from './overtime.ts';
 import * as payroll from './payroll.ts';
 import * as performance from './performance.ts';
 import * as recruitment from './recruitment.ts';
@@ -222,7 +224,7 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
   if (method === 'POST' && match(`/onboarding/${ID}/tasks`)) return ok(await onboarding.setTask(ctx, m![1], b));
   if (method === 'POST' && match(`/onboarding/${ID}/request-changes`)) return ok(await onboarding.requestChanges(ctx, m![1], b));
   if (method === 'POST' && match(`/onboarding/${ID}/verify`)) return ok(await onboarding.verifyOnboarding(ctx, m![1]));
-  if (method === 'POST' && match(`/onboarding/${ID}/complete`)) return ok(await onboarding.completeOnboarding(ctx, m![1]));
+  if (method === 'POST' && match(`/onboarding/${ID}/complete`)) return ok(await onboarding.completeOnboarding(ctx, m![1], b));
   if (method === 'POST' && match(`/onboarding/${ID}/cancel`)) return ok(await onboarding.cancelOnboarding(ctx, m![1], b));
   if (method === 'POST' && match(`/onboarding/${ID}/sensitive`)) return ok(await onboarding.revealSensitive(ctx, m![1], b));
   if (method === 'GET' && match(`/onboarding/${ID}/access-log`)) return ok(await onboarding.accessLog(ctx, m![1]));
@@ -292,6 +294,10 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
     if (method === 'GET') return ok(await attendance.getAttendanceSettings(ctx));
     if (method === 'PUT') return ok(await attendance.saveAttendanceSettings(ctx, b));
   }
+  if (path === '/attendance/working-time') {
+    if (method === 'GET') return ok(await workingTime.getWorkingTime(ctx, q('department')));
+    if (method === 'PUT') return ok(await workingTime.saveWorkingTime(ctx, b));
+  }
   if (path === '/holidays') {
     if (method === 'GET') return ok(await attendance.listHolidays(ctx, q('year') ? Number(q('year')) : undefined));
     if (method === 'POST') return ok(await attendance.saveHoliday(ctx, b), 201);
@@ -319,6 +325,14 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
   }
   if (method === 'POST' && match(`/attendance/corrections/${ID}/decide`)) return ok(await attendance.decideCorrection(ctx, m![1], b));
   if (method === 'GET' && path === '/attendance/audit') return ok(await attendance.listAttendanceAudit(ctx, q('profile_id')));
+
+  // ---- overtime stipend requests -------------------------------------------
+  if (method === 'GET' && path === '/overtime/preview') return ok(await overtime.previewOvertime(ctx, q('month')));
+  if (path === '/overtime/requests') {
+    if (method === 'GET') return ok(await overtime.listOvertimeRequests(ctx, { mine: q('mine') === '1' }));
+    if (method === 'POST') return ok(await overtime.requestOvertime(ctx, b), 201);
+  }
+  if (method === 'POST' && match(`/overtime/requests/${ID}/decide`)) return ok(await overtime.decideOvertime(ctx, m![1], b));
 
   // ---- Phase 7b: leave management (on existing leave_* tables) -------------
   if (path === '/leave/types') {
@@ -351,6 +365,9 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
   }
   if (method === 'GET' && match(`/payroll/runs/${ID}`)) return ok(await payroll.getPayrollRun(ctx, m![1]));
   if (method === 'POST' && match(`/payroll/runs/${ID}/workflow`)) return ok(await payroll.advancePayrollRun(ctx, m![1], b));
+  if (method === 'POST' && match(`/payroll/runs/${ID}/bank-details`)) return ok(await payroll.getRunBankDetails(ctx, m![1]));
+  if (method === 'POST' && match(`/payroll/runs/${ID}/ssf-deposit`)) return ok(await payroll.recordSsfDeposit(ctx, m![1], b));
+  if (method === 'POST' && match(`/payroll/payslips/${ID}/payment`)) return ok(await payroll.updatePayslipPayment(ctx, m![1], b));
   if (method === 'PATCH' && match(`/payroll/payslips/${ID}`)) return ok(await payroll.adjustPayslip(ctx, m![1], b));
   if (method === 'GET' && path === '/payroll/my-payslips') return ok(await payroll.listMyPayslips(ctx));
   if (method === 'GET' && match(`/payroll/payslips/${ID}/pdf`)) return ok(await payroll.getPayslipPdf(ctx, m![1]));

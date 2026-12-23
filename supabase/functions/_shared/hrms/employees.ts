@@ -13,6 +13,7 @@
  */
 import type { HrContext } from './context.ts';
 import { readUpload } from './intake.ts';
+import { departmentOf, ensureDepartments } from './jobs.ts';
 import { DOC_MAX_BYTES, DOC_TYPES, mask } from './onboarding.ts';
 import { ensure } from './policy.ts';
 import { fields } from './validate.ts';
@@ -24,6 +25,7 @@ import {
   invalid,
   notFound,
   PROBATION_STATUSES,
+  FINANCE_SENSITIVE_FIELDS,
   SENSITIVE_FIELDS,
   WORK_ARRANGEMENTS,
   type AttendanceRecord,
@@ -217,17 +219,16 @@ export async function listEmployees(
 
   const [records, depts, desigs] = await Promise.all([
     ctx.repo.list<EmployeeRecord>('hr_employee_records'),
-    ctx.repo.list<OrgDepartment>('hr_org_departments'),
+    ensureDepartments(ctx),
     ctx.repo.list<Designation>('hr_designations'),
   ]);
   const recByProfile = new Map(records.map((r) => [r.profile_id, r]));
-  const deptById = new Map(depts.map((d) => [d.id, d]));
   const desigById = new Map(desigs.map((d) => [d.id, d]));
   const nameById = new Map(dir.map((p) => [p.id, p.full_name]));
 
   let items: EmployeeListItem[] = visibleProfiles.map((p) => {
     const r = recByProfile.get(p.id);
-    const d = r?.org_department_id ? deptById.get(r.org_department_id) : undefined;
+    const d = departmentOf(depts, r?.org_department_id, p.department_code);
     const des = r?.designation_id ? desigById.get(r.designation_id) : undefined;
     return {
       profile_id: p.id,
@@ -238,7 +239,7 @@ export async function listEmployees(
       workspace_department_code: p.department_code,
       org_role: p.org_role,
       account_status: p.status,
-      org_department_id: r?.org_department_id ?? null,
+      org_department_id: d?.id ?? null,
       org_department_name: d?.name ?? null,
       designation_id: r?.designation_id ?? null,
       designation_name: des?.name ?? null,
@@ -314,17 +315,16 @@ export async function getOrgHierarchy(ctx: HrContext): Promise<{ roots: OrgTreeN
   const dir = (await ctx.directory()).filter((p) => p.status === 'active');
   const [records, depts, desigs] = await Promise.all([
     ctx.repo.list<EmployeeRecord>('hr_employee_records'),
-    ctx.repo.list<OrgDepartment>('hr_org_departments'),
+    ensureDepartments(ctx),
     ctx.repo.list<Designation>('hr_designations'),
   ]);
   const recByProfile = new Map(records.map((r) => [r.profile_id, r]));
-  const deptById = new Map(depts.map((d) => [d.id, d]));
   const desigById = new Map(desigs.map((d) => [d.id, d]));
 
   const nodes = new Map<string, OrgTreeNode>();
   for (const p of dir) {
     const r = recByProfile.get(p.id);
-    const dept = r?.org_department_id ? deptById.get(r.org_department_id) : undefined;
+    const dept = departmentOf(depts, r?.org_department_id, p.department_code);
     const des = r?.designation_id ? desigById.get(r.designation_id) : undefined;
     nodes.set(p.id, {
       profile_id: p.id,
@@ -531,6 +531,7 @@ export async function getEmployeeProfile(ctx: HrContext, profileId: string): Pro
   const canViewPayroll = isSelf || roles.isHrAdmin || roles.isFinance || roles.isFinalApprover || roles.isAdmin;
   const visiblePayslips = payslips
     .filter((p) => (isSelf && !roles.isHrAdmin && !roles.isFinance && !roles.isAdmin ? p.status === 'approved' || p.status === 'paid' : true))
+    .map((p) => (isSelf && !roles.isHrAdmin && !roles.isFinance ? { ...p, payment_note: null } : p))
     .sort((a, b) => b.year - a.year || b.month - a.month);
   const sortedSalaries = [...salaries].sort((a, b) => b.effective_from.localeCompare(a.effective_from));
 
@@ -620,7 +621,7 @@ export async function getEmployeeProfile(ctx: HrContext, profileId: string): Pro
     can: {
       edit_profile: roles.isHrAdmin,
       view_sensitive: canViewSensitive,
-      reveal_sensitive: roles.isHrAdmin,
+      reveal_sensitive: roles.isHrAdmin || roles.isFinance,
       manage_documents: roles.isHrAdmin || roles.isRecruiter,
       view_payroll: canViewPayroll,
       edit_salary: roles.isHrAdmin,
@@ -763,12 +764,13 @@ export async function updateEmployeeRecord(ctx: HrContext, profileId: string, bo
 }
 
 // ---------------------------------------------------------------------------
-// Sensitive Identity & Bank Info (HR Admin only, logged reveal)
+// Sensitive Identity & Bank Info (logged reveal: HR Admin all, Finance bank + PAN)
 // ---------------------------------------------------------------------------
 
 export async function revealEmployeeSensitive(ctx: HrContext, profileId: string, body: unknown): Promise<Record<SensitiveField, string | null>> {
   const roles = await ctx.roles();
-  ensure(roles.isHrAdmin, 'Only an HR administrator can reveal sensitive employee records.');
+  ensure(roles.isHrAdmin || roles.isFinance, 'Only an HR administrator or Finance can reveal sensitive employee records.');
+  const allowed = roles.isHrAdmin ? SENSITIVE_FIELDS : FINANCE_SENSITIVE_FIELDS;
   const f = fields(body);
   const purpose = f.requiredText('purpose', 'Reason for viewing', 500);
   f.done();
@@ -777,7 +779,7 @@ export async function revealEmployeeSensitive(ctx: HrContext, profileId: string,
   if (!p) throw notFound('The employee');
 
   const info = (await ctx.repo.list<SensitiveInfo>('hr_sensitive_info', { profile_id: profileId }))[0] ?? null;
-  const presentFields = SENSITIVE_FIELDS.filter((k) => Boolean(info?.[k]));
+  const presentFields = allowed.filter((k) => Boolean(info?.[k]));
 
   await ctx.repo.insert<SensitiveAccessLog>('hr_sensitive_access_log', {
     onboarding_id: info?.onboarding_id ?? null,
@@ -790,8 +792,9 @@ export async function revealEmployeeSensitive(ctx: HrContext, profileId: string,
     created_at: ctx.iso(),
   });
 
-  const out = {} as Record<SensitiveField, string | null>;
-  for (const k of SENSITIVE_FIELDS) out[k] = info?.[k] ?? null;
+  // Fields this role may not reveal stay masked.
+  const out = maskedSensitive(info);
+  for (const k of allowed) out[k] = info?.[k] ?? null;
   return out;
 }
 

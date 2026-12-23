@@ -1,4 +1,4 @@
-﻿import { hrApplicationsPath } from '@/lib/hrms/availability';
+import { hrApplicationsPath } from '@/lib/hrms/availability';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowClockwise, ArrowRight, ArrowUpRight, EnvelopeSimple, Plus } from '@phosphor-icons/react';
@@ -25,6 +25,7 @@ import {
 import { RequestEmailModal } from '../components/hr/RequestEmailModal';
 import { AdminGroupedSummarySection } from '../components/admin/AdminDomainSummarySection';
 import { WeeklyReportsSection } from '../components/admin/WeeklyReportsSection';
+import { loadLeaveQueue } from '../lib/leaveQueue';
 import { TeamLeadDepartmentTabs } from '../components/admin/TeamLeadDepartmentTabs';
 import {
   buildAdminOverviewSectionMap,
@@ -32,6 +33,7 @@ import {
 } from '../lib/adminOverviewSummary';
 import type { AdminOverviewSummaryInput } from '../lib/adminOverviewSummaryShared';
 import { resolveAdminOverviewVisibility, scopeAdminOverviewSummaryInput } from '../lib/adminOverview';
+import { EmployeeOverview } from '../components/overview/EmployeeOverview';
 import { formatCurrency, getKathmanduDateString } from '../lib/formatters';
 import {
   ADMIN_DEPARTMENT_CONFIGS,
@@ -79,7 +81,6 @@ export type WorkspaceViewKind =
   | 'support-queries'
   | 'sales-partner-onboarding'
   | 'me-leave'
-  | 'me-requests'
   | 'me-profile';
 
 interface DepartmentWorkspacePageProps {
@@ -139,9 +140,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveStart, setLeaveStart] = useState(todayStr);
   const [leaveEnd, setLeaveEnd] = useState(todayStr);
-  const [myRequests, setMyRequests] = useState<WorkspaceRequestItem[]>([]);
   const [allRequests, setAllRequests] = useState<WorkspaceRequestItem[]>([]);
-  const [requestSubject, setRequestSubject] = useState('');
   const [emailRequests, setEmailRequests] = useState<EmailProvisioningRequest[]>([]);
   const [isRequestEmailOpen, setIsRequestEmailOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -227,7 +226,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
 
           const profileMap = new Map(p.map((prof) => [prof.id, prof]));
           const [leaveRows, requestRows] = await Promise.all([
-            crmStore.getWorkspaceLeaveRequests().catch(() => []),
+            loadLeaveQueue().catch(() => []),
             crmStore.getWorkspaceInternalRequests().catch(() => []),
           ]);
 
@@ -306,7 +305,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             cmsService.listCareerApplications(undefined, profile),
             crmStore.getEmailProvisioningRequests().catch(() => []),
           ]);
-          const leaveRows = await crmStore.getWorkspaceLeaveRequests().catch(() => []);
+          const leaveRows = await loadLeaveQueue().catch(() => []);
           const profileMap = new Map(p.map((prof) => [prof.id, prof]));
           const queue: WorkspaceLeaveItem[] = leaveRows.map((row) => ({
             id: row.id,
@@ -338,7 +337,9 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             view.startsWith('support-') ? cmsService.listProductQueries() : Promise.resolve([]),
           ]);
           if (isCancelled()) return;
-          setHandoffs(h);
+          // Admin sees every queue; each dashboard shows only its own.
+          const queue = view.startsWith('finance-') ? 'accounts' : 'ops';
+          setHandoffs(h.filter((task) => task.department === queue));
           setCmsTickets(t);
           setCmsInquiries(inq);
           setCmsConsultations(cons);
@@ -361,22 +362,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           }));
           if (isCancelled()) return;
           setMyLeaves(rows);
-        } else if (view === 'me-requests') {
-          const requestRows = await crmStore
-            .getWorkspaceInternalRequests({ userId: user?.id })
-            .catch(() => []);
-          const rows: WorkspaceRequestItem[] = requestRows.map((row) => ({
-            id: row.id,
-            userId: row.userId,
-            employee: row.employee,
-            dept: row.dept,
-            type: row.type,
-            subject: row.subject,
-            status: row.status,
-            created: row.created,
-          }));
-          if (isCancelled()) return;
-          setMyRequests(rows);
         }
       } catch (err: unknown) {
         if (!isCancelled() && view === 'admin-overview') {
@@ -481,9 +466,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
     const scopedPendingLeaves = scopedSummaryInput.leaves.filter(
       (leave) => leave.status === 'pending',
     ).length;
-    const scopedOpenRequests = scopedSummaryInput.requests.filter(
-      (req) => req.status === 'open' || req.status === 'pending',
-    ).length;
 
     const ownQueueSummary = (() => {
       if (deptCode === 'sales') {
@@ -578,21 +560,36 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
         };
       }
       return {
-        label: 'Team Tickets & Inquiries',
-        value: scopedSummaryInput.tickets.length,
-        subtext: `${scopedSummaryInput.inquiries.length} inquiries`,
-        to: '/support/tickets',
+        label: 'My Assigned Inquiries',
+        value: scopedSummaryInput.inquiries.length,
+        subtext: `${scopedSummaryInput.tickets.length} support tickets`,
+        to: '/support/inquiries',
       };
     })();
+
+    // Regular employees get a short, plain-language page about their own work and review.
+    if (adminOverviewVisibility.orgRole === 'employee') {
+      const fullName = (profile?.full_name || profile?.fullName || '').trim();
+      return (
+        <EmployeeOverview
+          firstName={fullName.split(/\s+/)[0] || 'there'}
+          departmentName={myDeptName}
+          departmentHomePath={myHomePath}
+          isSales={deptCode === 'sales'}
+          isMarketing={deptCode === 'marketing'}
+          mainWork={ownQueueSummary}
+          leaves={scopedSummaryInput.leaves}
+          loading={loading}
+          onRefresh={() => void loadWorkspaceData()}
+        />
+      );
+    }
 
     return (
       <div className="crm-page">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-display text-lg font-bold text-slate-900">
-                {adminOverviewVisibility.title}
-              </h2>
               <span
                 className={`crm-badge ${
                   adminOverviewVisibility.orgRole === 'admin'
@@ -608,13 +605,13 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                     ? 'Team Lead Scope'
                     : 'Employee Scope'}
               </span>
+              <span className="text-xs text-slate-500">
+                {adminOverviewVisibility.scopeDescription}
+              </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {adminOverviewVisibility.scopeDescription}
-            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void loadWorkspaceData()}
@@ -641,20 +638,10 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                   <ArrowRight aria-hidden="true" weight="bold" size={12} />
                 </Link>
               </>
-            ) : adminOverviewVisibility.orgRole === 'team_lead' ? (
+            ) : (
               <>
                 <Link to="/team" className="crm-btn-secondary h-8">
                   <span>My Team &amp; Targets</span>
-                </Link>
-                <Link to={myHomePath} className="crm-btn-primary h-8">
-                  <span>Open {myDeptName}</span>
-                  <ArrowRight aria-hidden="true" weight="bold" size={12} />
-                </Link>
-              </>
-            ) : (
-              <>
-                <Link to="/profile" className="crm-btn-secondary h-8">
-                  <span>My Profile</span>
                 </Link>
                 <Link to={myHomePath} className="crm-btn-primary h-8">
                   <span>Open {myDeptName}</span>
@@ -810,8 +797,8 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
 
                 <WeeklyReportsSection />
               </>
-            ) : adminOverviewVisibility.orgRole === 'team_lead' ? (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            ) : (
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
                 <Link to="/team" className="crm-kpi-card group">
                   <span className="crm-kpi-label">Active Team Members</span>
                   <div className="mt-2 crm-kpi-value">
@@ -850,64 +837,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                   </div>
                 </Link>
 
-                <Link to="/me/requests" className="crm-kpi-card group">
-                  <span className="crm-kpi-label">Open Team Requests</span>
-                  <div className="mt-2 crm-kpi-value">{scopedOpenRequests}</div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                    <span>{scopedSummaryInput.requests.length} total</span>
-                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                      Queue <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                    </span>
-                  </div>
-                </Link>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <Link to={myHomePath} className="crm-kpi-card group">
-                  <span className="crm-kpi-label">My Department</span>
-                  <div className="mt-2 text-base font-bold text-slate-900 truncate">
-                    {myDeptName}
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                    <span>{orgRoleDisplayName(resolveOrgRole(profile))}</span>
-                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                      Portal <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                    </span>
-                  </div>
-                </Link>
-
-                <Link to={ownQueueSummary.to} className="crm-kpi-card group">
-                  <span className="crm-kpi-label">{ownQueueSummary.label}</span>
-                  <div className="mt-2 crm-kpi-value">{ownQueueSummary.value}</div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                    <span>{ownQueueSummary.subtext}</span>
-                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                      Open <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                    </span>
-                  </div>
-                </Link>
-
-                <Link to="/me/leave" className="crm-kpi-card group">
-                  <span className="crm-kpi-label">My Leave</span>
-                  <div className="mt-2 crm-kpi-value">{scopedSummaryInput.leaves.length}</div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                    <span>{scopedPendingLeaves} pending</span>
-                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                      Apply <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                    </span>
-                  </div>
-                </Link>
-
-                <Link to="/me/requests" className="crm-kpi-card group">
-                  <span className="crm-kpi-label">My Requests</span>
-                  <div className="mt-2 crm-kpi-value">{scopedSummaryInput.requests.length}</div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-                    <span>{scopedOpenRequests} open</span>
-                    <span className="inline-flex items-center gap-0.5 font-medium text-blue-600">
-                      View <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
-                    </span>
-                  </div>
-                </Link>
               </div>
             )}
 
@@ -1626,15 +1555,15 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
       <div className="crm-page">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <Link
-            to={isFin ? '/handoff?tab=accounts' : '/support/tickets'}
-            className={`crm-kpi-card group ${!isFin && view === 'support-tickets' ? 'crm-kpi-card-active' : ''}`}
+            to={isFin ? '/handoff?tab=accounts' : '/handoff?tab=ops'}
+            className="crm-kpi-card group"
           >
-            <span className="crm-kpi-label">{isAdmin ? 'Department Queue' : 'Assigned to Me'}</span>
+            <span className="crm-kpi-label">{resolveOrgRole(profile) === 'employee' ? 'My Queue' : 'Department Queue'}</span>
             <div className="mt-2 crm-kpi-value">{handoffs.length}</div>
             <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
-              <span>{isFin ? 'Billing items' : 'Delivery & support'}</span>
+              <span>{isFin ? 'Billing items' : 'Delivery tasks'}</span>
               <span className="inline-flex items-center gap-0.5 shrink-0 font-medium text-blue-600">
-                {isFin ? 'Queue' : 'Tickets'} <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
+                Queue <ArrowUpRight aria-hidden="true" weight="bold" size={12} />
               </span>
             </div>
           </Link>
@@ -2003,7 +1932,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
               <h2 className="crm-section-title">
                 {isFin ? 'Billing Queue' : 'Delivery Handoffs'}
               </h2>
-              <Link to="/handoff" className="crm-btn-primary h-8">
+              <Link to={isFin ? '/handoff?tab=accounts' : '/handoff?tab=ops'} className="crm-btn-primary h-8">
                 <span>Open Queue</span>
                 <ArrowRight aria-hidden="true" weight="bold" size={12} />
               </Link>
@@ -2033,7 +1962,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                       <tr key={item.id}>
                         <td className="font-semibold text-slate-900">{item.title}</td>
                         <td>{item.company_name}</td>
-                        <td className="font-mono text-[11px] tabular-nums text-slate-500">{item.due_date}</td>
+                        <td className="whitespace-nowrap font-mono text-[11px] tabular-nums text-slate-500">{item.due_date}</td>
                         <td>
                           <span className="crm-badge crm-badge-neutral capitalize">
                             {item.status.replace('_', ' ')}
@@ -2226,103 +2155,6 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
     );
   }
 
-  if (view === 'me-requests') {
-    return (
-      <div className="crm-page">
-        <div className="crm-card p-5">
-          <h2 className="crm-section-title pb-3 border-b border-slate-100">New Internal Request</h2>
-          <form
-            className="mt-4 flex flex-col sm:flex-row gap-2.5 sm:items-end"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const trimmed = requestSubject.trim();
-              if (trimmed.length < 3) {
-                showToast('Please enter request details (at least 3 characters).', 'error');
-                return;
-              }
-              try {
-                const created = await crmStore.createWorkspaceInternalRequest({
-                  subject: trimmed,
-                  type: 'other',
-                });
-                const newReq: WorkspaceRequestItem = {
-                  id: created.id,
-                  userId: created.userId,
-                  employee: created.employee,
-                  dept: created.dept,
-                  type: created.type,
-                  subject: created.subject,
-                  status: created.status,
-                  created: created.created,
-                };
-                setMyRequests((prev) => [newReq, ...prev]);
-              } catch (err) {
-                showToast(
-                  err instanceof Error ? err.message : 'Failed to submit request.',
-                  'error',
-                );
-                return;
-              }
-              setRequestSubject('');
-              showToast('Request submitted', 'success');
-            }}
-          >
-            <div className="flex-1">
-              <label htmlFor="internal-req-subject" className="crm-label">
-                Request Details <span className="text-rose-500">*</span>
-              </label>
-              <input
-                id="internal-req-subject"
-                type="text"
-                required
-                value={requestSubject}
-                onChange={(e) => setRequestSubject(e.target.value)}
-                placeholder="Equipment, document, or system access..."
-                className="crm-input w-full"
-              />
-            </div>
-            <button type="submit" className="crm-btn-primary shrink-0">
-              Submit Request
-            </button>
-          </form>
-        </div>
-
-        <div className="crm-card overflow-hidden">
-          <div className="crm-section-header">
-            <h2 className="crm-section-title">My Requests</h2>
-          </div>
-          {myRequests.length === 0 ? (
-            <div className="crm-empty py-10">
-              <p className="text-xs text-slate-500">No internal requests submitted yet.</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="crm-table">
-                <thead>
-                  <tr>
-                    <th>Subject</th>
-                    <th>Submitted</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {myRequests.map((r) => (
-                    <tr key={r.id}>
-                      <td className="font-semibold text-slate-900">{r.subject}</td>
-                      <td className="font-mono text-[11px] tabular-nums text-slate-500">{r.created}</td>
-                      <td>
-                        <span className="crm-badge crm-badge-blue capitalize">{r.status}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="crm-page">

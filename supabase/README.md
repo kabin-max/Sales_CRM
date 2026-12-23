@@ -146,6 +146,20 @@ in the dev Team page with the requested company email and run
   the portal (Office / Remote / Field, Nepal Time UTC+05:45). Attendance is never
   fabricated; manual entry requires HR Admin + audit reason (`hr_attendance_audit_log`,
   append-only). Corrections follow Employee → Reporting Manager → HR verification.
+- **Overtime stipends (requested on `/me/attendance`; reviewed on `/team` and `/hr/payroll`, migration 035)**:
+  time beyond `hr_attendance_settings.stipend_after_hours` (default 6) on days checked in as
+  Office, calculated from attendance. Employees request a finished month → Team Lead → HR
+  administrator. Payroll pays overtime **only** from approved requests (the next generated run
+  includes them); it no longer pays hours over `standard_hours` automatically. Apply 035
+  before redeploying the `hrms` function: payroll reads the new table. With no team lead
+  left to review, HR decides. Someone who left still gets an approved stipend, on a payslip
+  with only that on it.
+- **Working time per department (migration 037, team lead on `/team`)**: office hours and the
+  overtime limit, from the day it is saved; earlier days keep theirs. Departments without
+  one use `hr_attendance_settings`. Apply it before redeploying the `hrms` function.
+- **Incentive requests (migration 036)**: shared table `public.incentive_requests`, changed
+  only through `crm_request_incentive` / `crm_review_incentive`. Apply it before deploying
+  the matching web app.
 - **Leave Management (`/me/leave`, `/hr/leave`)**: Server-backed on `public.leave_types`,
   `leave_balances`, and `leave_requests`. Approved leave syncs to attendance without
   double-counting absence in payroll.
@@ -153,7 +167,14 @@ in the dev Team page with the requested company email and run
   Nepal tax slabs and SSF rates in `hr_payroll_config` (must be validated before
   generating runs). Workflow: Draft → HR Verify → Finance Approve → Finance Mark Paid →
   PDF payslips (`payslips/` in `hr-private`) & email notification.
-- **Performance (`/hr/performance`, `/me/performance`)**: Goals & KPIs, review cycles
+- **Salary payments (migration 038)**: every Finance member (and HR administrators) can open the
+  full bank details, PAN and SSF number of everyone in a run; each opening is written to
+  `hr_sensitive_access_log`. Citizenship details stay with HR administrators. The Finance Team
+  Lead records payments per employee (reference, method, date) or for everyone pending, can hold
+  a payment, and records the month's Social Security Fund deposit. The run becomes `paid` when
+  nobody is left unpaid; once any payment is recorded it can't return to draft. The payslip shows
+  the bank (last four digits), SSF and tax split. Apply 038 before redeploying `hrms`.
+- **Performance (`/hr/performance`; employees see their review on `/overview`)**: Goals & KPIs, review cycles
   (self → manager → HR → management approval), and confidential PIPs.
 - **HR Analytics (`/hr/analytics`)**: Cross-module workforce, recruitment, attendance,
   leave, payroll, and performance metrics.

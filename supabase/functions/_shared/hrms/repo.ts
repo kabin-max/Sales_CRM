@@ -174,7 +174,7 @@ export const TABLES = {
   email_provisioning_requests: {
     columns: [
       'id', 'full_name', 'requested_company_email', 'personal_email', 'phone', 'job_title', 'department_id', 'department_code',
-      'requested_by', 'notes', 'status', 'provisioned_email', 'provisioned_user_id', 'created_at',
+      'requested_by', 'notes', 'status', 'provisioned_email', 'provisioned_user_id', 'rejection_reason', 'created_at',
     ],
   },
   /** CRM workspaces (migration 005), read-only. */
@@ -206,9 +206,14 @@ export const TABLES = {
   },
   // ---- Phase 7: attendance & leave ----
   hr_attendance_settings: {
-    columns: ['id', 'work_start_time', 'work_end_time', 'grace_minutes', 'standard_hours', 'half_day_hours', 'weekend_days', 'overtime_enabled', 'updated_at'],
+    columns: ['id', 'work_start_time', 'work_end_time', 'grace_minutes', 'standard_hours', 'half_day_hours', 'weekend_days', 'overtime_enabled', 'stipend_after_hours', 'updated_at'],
     json: ['weekend_days'],
-    numeric: ['standard_hours', 'half_day_hours'],
+    numeric: ['standard_hours', 'half_day_hours', 'stipend_after_hours'],
+  },
+  hr_department_working_time: {
+    columns: ['id', 'department_code', 'effective_from', 'work_start_time', 'work_end_time', 'stipend_after_hours', 'updated_by', 'updated_at'],
+    dates: ['effective_from'],
+    numeric: ['stipend_after_hours'],
   },
   hr_public_holidays: {
     columns: ['id', 'name', 'holiday_date', 'year', 'is_optional', 'description', 'created_at'],
@@ -230,6 +235,16 @@ export const TABLES = {
       'hr_decided_at', 'created_at', 'updated_at', 'version',
     ],
     dates: ['work_date'],
+    versioned: true,
+  },
+  hr_overtime_requests: {
+    columns: [
+      'id', 'profile_id', 'year', 'month', 'status', 'days', 'overtime_minutes', 'threshold_hours', 'hourly_rate',
+      'amount', 'currency', 'note', 'team_lead_id', 'team_lead_note', 'team_lead_decided_at', 'hr_id', 'hr_note',
+      'hr_decided_at', 'payslip_id', 'created_at', 'updated_at', 'version',
+    ],
+    json: ['days'],
+    numeric: ['threshold_hours', 'hourly_rate', 'amount'],
     versioned: true,
   },
   hr_attendance_audit_log: {
@@ -286,11 +301,12 @@ export const TABLES = {
       'id', 'run_code', 'year', 'month', 'period_start', 'period_end', 'currency', 'status',
       'total_gross', 'total_deductions', 'total_employer_ssf', 'total_net', 'employee_count',
       'config_snapshot', 'prepared_by', 'verified_by', 'verified_at', 'approved_by', 'approved_at',
-      'paid_by', 'paid_at', 'payment_reference', 'payment_method', 'notes', 'created_at', 'updated_at', 'version',
+      'paid_by', 'paid_at', 'payment_reference', 'payment_method', 'ssf_deposit_amount', 'ssf_deposit_date',
+      'ssf_deposit_reference', 'ssf_deposited_by', 'ssf_deposited_at', 'notes', 'created_at', 'updated_at', 'version',
     ],
     json: ['config_snapshot'],
-    numeric: ['total_gross', 'total_deductions', 'total_employer_ssf', 'total_net'],
-    dates: ['period_start', 'period_end'],
+    numeric: ['total_gross', 'total_deductions', 'total_employer_ssf', 'total_net', 'ssf_deposit_amount'],
+    dates: ['period_start', 'period_end', 'ssf_deposit_date'],
     versioned: true,
   },
   hr_payslips: {
@@ -300,7 +316,8 @@ export const TABLES = {
       'overtime_hours', 'basic_salary', 'house_rent_allowance', 'transport_allowance', 'other_allowances',
       'overtime_pay', 'bonus', 'incentive', 'gross_salary', 'ssf_employee', 'ssf_employer',
       'income_tax', 'unpaid_leave_deduction', 'other_deductions', 'total_deductions', 'net_salary',
-      'status', 'payment_reference', 'paid_at', 'pdf_path', 'notified_at', 'created_at', 'updated_at',
+      'status', 'payment_reference', 'payment_method', 'on_hold', 'payment_note', 'paid_bank_name',
+      'paid_account_last4', 'paid_at', 'pdf_path', 'notified_at', 'created_at', 'updated_at',
     ],
     json: ['other_allowances', 'other_deductions'],
     numeric: [

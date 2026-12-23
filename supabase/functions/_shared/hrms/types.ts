@@ -852,6 +852,9 @@ export const SENSITIVE_FIELDS = [
 ] as const;
 export type SensitiveField = (typeof SENSITIVE_FIELDS)[number];
 
+/** What Finance needs to pay salaries and file tax. Citizenship details stay with HR administrators. */
+export const FINANCE_SENSITIVE_FIELDS: readonly SensitiveField[] = ['pan_no', 'bank_name', 'bank_branch', 'bank_account_name', 'bank_account_no'];
+
 export interface SensitiveAccessLog {
   id: string;
   onboarding_id: string | null;
@@ -879,6 +882,7 @@ export interface EmailProvisioningRequest {
   status: 'pending' | 'provisioned' | 'rejected' | 'cancelled';
   provisioned_email: string | null;
   provisioned_user_id: string | null;
+  rejection_reason?: string | null;
   created_at: string;
 }
 
@@ -1005,6 +1009,20 @@ export interface AttendanceSettings {
   /** Day-of-week indices (0=Sun..6=Sat). Nepal default: [6] (Saturday). */
   weekend_days: number[];
   overtime_enabled: boolean;
+  /** Office hours per day after which time counts towards the overtime stipend. */
+  stipend_after_hours: number;
+  updated_at: string;
+}
+
+/** One department's working time from a date on (see workingTime.ts). */
+export interface DepartmentWorkingTime {
+  id: string;
+  department_code: string;
+  effective_from: string;
+  work_start_time: string;
+  work_end_time: string;
+  stipend_after_hours: number;
+  updated_by: string | null;
   updated_at: string;
 }
 
@@ -1017,6 +1035,7 @@ export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
   half_day_hours: 4,
   weekend_days: [6],
   overtime_enabled: true,
+  stipend_after_hours: 6,
   updated_at: '',
 };
 
@@ -1074,6 +1093,42 @@ export interface AttendanceCorrection {
   hr_id: string | null;
   hr_note: string | null;
   hr_decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+}
+
+export interface OvertimeDay {
+  date: string;
+  /** The daily limit in force that day. */
+  limit_hours: number;
+  worked_minutes: number;
+  overtime_minutes: number;
+}
+
+export type OvertimeRequestStatus = 'pending_team_lead' | 'pending_hr' | 'approved' | 'rejected';
+
+export interface OvertimeRequest {
+  id: string;
+  profile_id: string;
+  year: number;
+  month: number;
+  status: OvertimeRequestStatus;
+  days: OvertimeDay[];
+  overtime_minutes: number;
+  threshold_hours: number;
+  hourly_rate: number;
+  amount: number;
+  currency: string;
+  note: string | null;
+  team_lead_id: string | null;
+  team_lead_note: string | null;
+  team_lead_decided_at: string | null;
+  hr_id: string | null;
+  hr_note: string | null;
+  hr_decided_at: string | null;
+  /** The payslip that pays it; null until a payroll run picks it up. */
+  payslip_id: string | null;
   created_at: string;
   updated_at: string;
   version: number;
@@ -1248,6 +1303,12 @@ export interface PayrollRun {
   paid_at: string | null;
   payment_reference: string | null;
   payment_method: string | null;
+  /** The month's Social Security Fund deposit (employee + employer shares), recorded by Finance. */
+  ssf_deposit_amount: number | null;
+  ssf_deposit_date: string | null;
+  ssf_deposit_reference: string | null;
+  ssf_deposited_by: string | null;
+  ssf_deposited_at: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -1286,6 +1347,14 @@ export interface Payslip {
   net_salary: number;
   status: 'draft' | 'verified' | 'approved' | 'paid' | 'cancelled';
   payment_reference: string | null;
+  payment_method: string | null;
+  /** Finance is holding this payment back; "mark paid" for the run skips it. */
+  on_hold: boolean;
+  /** Finance's own note. Never sent to the employee. */
+  payment_note: string | null;
+  /** The account that was paid, copied at payment time. */
+  paid_bank_name: string | null;
+  paid_account_last4: string | null;
   paid_at: string | null;
   pdf_path: string | null;
   notified_at: string | null;

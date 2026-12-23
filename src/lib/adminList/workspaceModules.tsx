@@ -70,11 +70,11 @@ export const workspaceLeaveConfig = createModuleConfig({
   ],
   searchPlaceholder: 'Search employee, department, reason…',
   loadRows: async () => {
-    const [{ crmStore }, map] = await Promise.all([
-      import('@/lib/crmStore'),
+    const [{ loadLeaveQueue }, map] = await Promise.all([
+      import('@/lib/leaveQueue'),
       buildOwnerMap(),
     ]);
-    const leaves = await crmStore.getAdminWorkspaceLeaveRequests();
+    const leaves = await loadLeaveQueue();
     return leaves.map((leave) => ({
       id: leave.id,
       raw: leave,

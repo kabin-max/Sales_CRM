@@ -23,6 +23,8 @@ export const DraggableLeadCard: React.FC<{
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      // The card inside is the button; one button must not contain another.
+      role="group"
       style={{
         transform: transform
           ? `translate3d(${transform.x}px, ${transform.y}px, 0)`

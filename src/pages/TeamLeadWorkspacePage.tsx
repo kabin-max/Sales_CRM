@@ -1,6 +1,7 @@
-import { hrApplicationsPath } from '@/lib/hrms/availability';
+import { hrApplicationsPath, hrmsAvailable } from '@/lib/hrms/availability';
+import { HRMS_UPDATED_EVENT, hrApi, type OvertimeRequestView } from '@/lib/hrms/api';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   CalendarCheck,
@@ -28,7 +29,10 @@ import {
   resolvePermissions,
 } from '../lib/rbac';
 import { formatCurrency } from '../lib/formatters';
-import { CurrencyCode, DepartmentCode, Profile, SalesPersonPerformance, UserStatus } from '../types/crm';
+import { decideLeaveRequest, loadLeaveQueue } from '../lib/leaveQueue';
+import { CurrencyCode, DepartmentCode, IncentiveRequest, Profile, SalesPersonPerformance, UserStatus } from '../types/crm';
+import { OvertimeReviewSection } from './hr/workspace/OvertimeSections';
+import { WorkingTimeSection } from './hr/workspace/WorkingTimeSection';
 import { SetTargetModal } from '../components/admin/SetTargetModal';
 
 type WorkspaceTab = 'members' | 'progress' | 'approvals';
@@ -43,17 +47,6 @@ interface LeaveApprovalItem {
   days: number;
   reason: string;
   status: string;
-}
-
-interface InternalRequestItem {
-  id: string;
-  userId?: string;
-  employee?: string;
-  dept?: string;
-  type: string;
-  subject: string;
-  status: string;
-  created: string;
 }
 
 const OPERATIONAL_DEPARTMENTS = DEPARTMENTS.filter(
@@ -106,13 +99,15 @@ export const TeamLeadWorkspacePage: React.FC = () => {
   const [selectedDept, setSelectedDept] = useState<Exclude<DepartmentCode, 'admin'>>(defaultDept);
   const activeDept = isAdmin ? selectedDept : defaultDept;
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('members');
+  const [searchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(searchParams.get('tab') === 'approvals' ? 'approvals' : 'members');
   const [loading, setLoading] = useState(true);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [performanceList, setPerformanceList] = useState<SalesPersonPerformance[]>([]);
   const [dailyLogs, setDailyLogs] = useState<Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>>([]);
   const [leaveItems, setLeaveItems] = useState<LeaveApprovalItem[]>([]);
-  const [requestItems, setRequestItems] = useState<InternalRequestItem[]>([]);
+  const [incentiveItems, setIncentiveItems] = useState<IncentiveRequest[]>([]);
+  const [overtimeItems, setOvertimeItems] = useState<OvertimeRequestView[]>([]);
   const [selectedMemberId, setSelectedMemberId] = useState<string>('all');
   const [targetModalState, setTargetModalState] = useState<{
     profile: Profile;
@@ -136,9 +131,9 @@ export const TeamLeadWorkspacePage: React.FC = () => {
       setPerformanceList(perf);
       setDailyLogs(logs);
 
-      const [leaves, requests] = await Promise.all([
-        crmStore.getWorkspaceLeaveRequests().catch(() => []),
-        crmStore.getWorkspaceInternalRequests().catch(() => []),
+      const [leaves, incentives] = await Promise.all([
+        loadLeaveQueue().catch(() => []),
+        crmStore.listIncentiveRequests().catch(() => []),
       ]);
 
       setLeaveItems(
@@ -154,18 +149,7 @@ export const TeamLeadWorkspacePage: React.FC = () => {
           status: row.status,
         }))
       );
-      setRequestItems(
-        requests.map((row) => ({
-          id: row.id,
-          userId: row.userId,
-          employee: row.employee || 'Employee',
-          dept: row.dept || 'Workspace',
-          type: row.type,
-          subject: row.subject,
-          status: row.status,
-          created: row.created,
-        }))
-      );
+      setIncentiveItems(incentives);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load department workspace';
       showToast(msg, 'error');
@@ -180,6 +164,27 @@ export const TeamLeadWorkspacePage: React.FC = () => {
     window.addEventListener('crm-data-updated', onRefresh);
     return () => window.removeEventListener('crm-data-updated', onRefresh);
   }, [loadData]);
+
+  const loadOvertime = useCallback(async () => {
+    if (!hrmsAvailable()) return;
+    try {
+      setOvertimeItems(await hrApi.overtimeRequests());
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to load overtime requests', 'error');
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    loadOvertime();
+    window.addEventListener(HRMS_UPDATED_EVENT, loadOvertime);
+    return () => window.removeEventListener(HRMS_UPDATED_EVENT, loadOvertime);
+  }, [loadOvertime]);
+
+  const deptOvertimeItems = useMemo(
+    // Reviewers also see requests from outside the department that wait for them.
+    () => overtimeItems.filter((r) => r.department_code === activeDept || (!isAdmin && r.can_review)),
+    [overtimeItems, activeDept, isAdmin]
+  );
 
   const deptMembers = useMemo(
     () => profiles.filter((p) => resolveDepartmentCode(p) === activeDept),
@@ -204,17 +209,30 @@ export const TeamLeadWorkspacePage: React.FC = () => {
     });
   }, [leaveItems, deptMemberIds, activeDept]);
 
-  const deptRequestItems = useMemo(() => {
-    return requestItems.filter((item) => {
-      if (item.userId && deptMemberIds.has(item.userId)) return true;
-      if (item.dept) return normalizeDepartmentCode(item.dept) === activeDept;
-      return isAdmin;
+  const deptIncentiveItems = useMemo(() => {
+    return incentiveItems.filter((item) => {
+      if (activeDept === 'hr') {
+        return (
+          item.status === 'forwarded_to_hr' ||
+          item.status === 'approved' ||
+          (item.status === 'rejected' && Boolean(item.hrReviewedAt)) ||
+          item.deptCode === 'hr'
+        );
+      }
+      return item.deptCode === activeDept;
     });
-  }, [requestItems, deptMemberIds, activeDept, isAdmin]);
+  }, [incentiveItems, activeDept]);
+
+  const pendingIncentiveCount = deptIncentiveItems.filter((item) =>
+    activeDept === 'hr'
+      ? item.status === 'forwarded_to_hr' || (item.deptCode === 'hr' && item.status === 'pending_team_lead')
+      : item.status === 'pending_team_lead'
+  ).length;
 
   const pendingApprovalsCount =
     deptLeaveItems.filter((l) => l.status === 'pending').length +
-    deptRequestItems.filter((r) => r.status === 'open' || r.status === 'pending').length;
+    pendingIncentiveCount +
+    deptOvertimeItems.filter((r) => r.can_review).length;
 
   const handleLeaveDecision = async (item: LeaveApprovalItem, nextStatus: 'approved' | 'rejected') => {
     if (item.userId && currentUser?.id && item.userId === currentUser.id) {
@@ -223,7 +241,7 @@ export const TeamLeadWorkspacePage: React.FC = () => {
     }
 
     try {
-      await crmStore.decideWorkspaceLeaveRequest(item.id, nextStatus);
+      await decideLeaveRequest(item.id, nextStatus);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update leave request.', 'error');
       return;
@@ -233,23 +251,29 @@ export const TeamLeadWorkspacePage: React.FC = () => {
     loadData();
   };
 
-  const handleRequestDecision = async (
-    item: InternalRequestItem,
-    nextStatus: 'approved' | 'rejected'
+  const handleIncentiveDecision = async (
+    item: IncentiveRequest,
+    action: 'forward_to_hr' | 'approve' | 'reject'
   ) => {
-    if (item.userId && currentUser?.id && item.userId === currentUser.id) {
-      showToast('Self-approval is not allowed for your own request.', 'error');
+    if (item.userId && currentUser?.id && item.userId === currentUser.id && !isAdmin) {
+      showToast('Self-approval is not allowed for your own incentive request.', 'error');
       return;
     }
 
     try {
-      await crmStore.updateWorkspaceInternalRequestStatus(item.id, nextStatus);
+      await crmStore.reviewIncentiveRequest(item.id, { action });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update internal request.', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to update incentive request.', 'error');
       return;
     }
 
-    showToast(`Request ${nextStatus}: ${item.subject}`, 'success');
+    const label =
+      action === 'forward_to_hr'
+        ? 'verified & forwarded to HR Team Lead'
+        : action === 'approve'
+          ? 'approved'
+          : 'rejected';
+    showToast(`Incentive request ${label} for ${item.employeeName}`, 'success');
     loadData();
   };
 
@@ -265,17 +289,12 @@ export const TeamLeadWorkspacePage: React.FC = () => {
     <div className="crm-page">
       {/* Header + Admin Dept Switcher */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">
-            {deptLabel} Team Workspace
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {currentLead
-              ? `Team Lead: ${currentLead.fullName || currentLead.full_name || currentLead.email}`
-              : 'No Team Lead assigned yet'}{' '}
-            · Manage department targets, daily progress logs, and leave approvals.
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          {currentLead
+            ? `Team Lead: ${currentLead.fullName || currentLead.full_name || currentLead.email}`
+            : 'No Team Lead assigned yet'}{' '}
+          · Manage department targets, daily progress logs, and leave approvals.
+        </p>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {DEPT_QUEUE_LINKS[activeDept].map((q) => (
@@ -333,7 +352,7 @@ export const TeamLeadWorkspacePage: React.FC = () => {
           <span className="crm-kpi-label">Pending Approvals</span>
           <div className="mt-2 flex items-baseline justify-between gap-2">
             <span className="crm-kpi-value">{pendingApprovalsCount}</span>
-            <span className="text-xs text-slate-500">Leave &amp; internal requests</span>
+            <span className="text-xs text-slate-500">Leave, incentive &amp; overtime requests</span>
           </div>
         </div>
       </div>
@@ -393,6 +412,8 @@ export const TeamLeadWorkspacePage: React.FC = () => {
           <div className="h-10 crm-skeleton" />
         </div>
       ) : activeTab === 'members' ? (
+        <div className="space-y-4">
+        {hrmsAvailable() && <WorkingTimeSection key={activeDept} department={activeDept} />}
         <div className="crm-card overflow-hidden">
           {deptMembers.length === 0 ? (
             <div className="crm-empty">
@@ -514,6 +535,7 @@ export const TeamLeadWorkspacePage: React.FC = () => {
             </div>
           )}
         </div>
+        </div>
       ) : activeTab === 'progress' ? (
         <div className="crm-card overflow-hidden">
           <div className="crm-toolbar">
@@ -582,7 +604,7 @@ export const TeamLeadWorkspacePage: React.FC = () => {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Leave Queue */}
-          <div className="crm-card overflow-hidden">
+          <div className="crm-card overflow-hidden lg:col-span-2">
             <div className="crm-section-header">
               <h3 className="crm-section-title">Department Leave Requests</h3>
             </div>
@@ -657,61 +679,104 @@ export const TeamLeadWorkspacePage: React.FC = () => {
             )}
           </div>
 
-          {/* Internal Requests Queue */}
-          <div className="crm-card overflow-hidden">
+          {/* Incentive Requests Queue */}
+          <div className="crm-card overflow-hidden lg:col-span-2">
             <div className="crm-section-header">
-              <h3 className="crm-section-title">Internal Requests</h3>
+              <h3 className="crm-section-title">
+                {activeDept === 'hr' ? 'Incentive Requests (Forwarded to HR)' : 'Incentive Requests'}
+              </h3>
             </div>
-            {deptRequestItems.length === 0 ? (
+            {deptIncentiveItems.length === 0 ? (
               <div className="crm-empty">
-                <p className="text-xs text-slate-500">No internal requests for {deptLabel}.</p>
+                <p className="text-xs text-slate-500">
+                  {activeDept === 'hr'
+                    ? 'No incentive requests forwarded to HR yet.'
+                    : `No incentive requests for ${deptLabel}.`}
+                </p>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {deptRequestItems.map((item) => {
+                {deptIncentiveItems.map((item) => {
                   const isSelf = Boolean(item.userId && currentUser?.id && item.userId === currentUser.id);
-                  const isOpen = item.status === 'open' || item.status === 'pending';
+                  const canTeamLeadForward =
+                    item.status === 'pending_team_lead' && item.deptCode === activeDept;
+                  const canHrApprove =
+                    item.status === 'forwarded_to_hr' && (activeDept === 'hr' || isAdmin);
+                  const badgeTone =
+                    item.status === 'approved'
+                      ? 'crm-badge-emerald'
+                      : item.status === 'rejected'
+                        ? 'crm-badge-rose'
+                        : item.status === 'forwarded_to_hr'
+                          ? 'crm-badge-blue'
+                          : 'crm-badge-amber';
+                  const statusLabel =
+                    item.status === 'pending_team_lead'
+                      ? 'Pending Team Lead'
+                      : item.status === 'forwarded_to_hr'
+                        ? 'Forwarded to HR'
+                        : item.status === 'approved'
+                          ? 'Approved by HR'
+                          : 'Rejected';
+
                   return (
                     <div key={item.id} className="p-4 space-y-2">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <div className="text-xs font-semibold text-slate-900">{item.subject}</div>
+                          <div className="text-xs font-semibold text-slate-900">
+                            {item.employeeName} · {item.periodMonth}
+                            {item.requestedAmountNpr
+                              ? ` (${formatCurrency(item.requestedAmountNpr, CurrencyCode.NPR)})`
+                              : ''}
+                          </div>
                           <div className="text-[11px] text-slate-500">
-                            {item.type} · {item.employee || 'Team member'} · {item.created}
+                            {item.targetSnapshot.clientTarget > 0
+                              ? `Clients: ${item.targetSnapshot.clientsAchieved}/${item.targetSnapshot.clientTarget}`
+                              : ''}
+                            {item.targetSnapshot.clientTarget > 0 && item.targetSnapshot.earningTargetNpr > 0
+                              ? ' · '
+                              : ''}
+                            {item.targetSnapshot.earningTargetNpr > 0
+                              ? `Earnings: ${formatCurrency(item.targetSnapshot.earningAchievedNpr, CurrencyCode.NPR)} / ${formatCurrency(item.targetSnapshot.earningTargetNpr, CurrencyCode.NPR)}`
+                              : ''}
+                            {item.teamLeadReviewedByName ? ` · Verified by ${item.teamLeadReviewedByName}` : ''}
                           </div>
                         </div>
-                        <span
-                          className={`crm-badge ${
-                            item.status === 'approved'
-                              ? 'crm-badge-emerald'
-                              : item.status === 'rejected'
-                                ? 'crm-badge-rose'
-                                : 'crm-badge-amber'
-                          }`}
-                        >
-                          {item.status}
-                        </span>
+                        <span className={`crm-badge ${badgeTone}`}>{statusLabel}</span>
                       </div>
-                      {isOpen && (
+                      {item.note && <p className="text-xs text-slate-600">{item.note}</p>}
+                      {(canTeamLeadForward || canHrApprove) && (
                         <div className="flex items-center gap-2 pt-1">
-                          {isSelf ? (
+                          {isSelf && !isAdmin ? (
                             <span className="inline-flex items-center gap-1 text-[11px] text-amber-700">
                               <ClockCountdown size={13} />
                               Self-approval disabled
                             </span>
                           ) : (
                             <>
+                              {canTeamLeadForward && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleIncentiveDecision(item, 'forward_to_hr')}
+                                  className="crm-btn-primary h-7 px-2.5 text-xs bg-blue-600 hover:bg-blue-700"
+                                >
+                                  <CheckCircle size={13} weight="bold" />
+                                  <span>Verify &amp; Forward to HR</span>
+                                </button>
+                              )}
+                              {canHrApprove && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleIncentiveDecision(item, 'approve')}
+                                  className="crm-btn-primary h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700"
+                                >
+                                  <CheckCircle size={13} weight="bold" />
+                                  <span>Approve Incentive</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => handleRequestDecision(item, 'approved')}
-                                className="crm-btn-primary h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700"
-                              >
-                                <CheckCircle size={13} weight="bold" />
-                                <span>Approve</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRequestDecision(item, 'rejected')}
+                                onClick={() => handleIncentiveDecision(item, 'reject')}
                                 className="crm-btn-secondary h-7 px-2.5 text-xs text-rose-600 hover:bg-rose-50"
                               >
                                 <XCircle size={13} weight="bold" />
@@ -727,6 +792,10 @@ export const TeamLeadWorkspacePage: React.FC = () => {
               </div>
             )}
           </div>
+
+          {hrmsAvailable() && (
+            <OvertimeReviewSection requests={deptOvertimeItems} onChanged={loadOvertime} className="lg:col-span-2" />
+          )}
         </div>
       )}
 

@@ -4,6 +4,22 @@ import { seedCmsTestState } from './testFixtures';
 import { generatePartnerInvoicePdf } from '../invoicePdfGenerator';
 import { getVisibleNavItems, resolvePermissions } from '../rbac';
 
+// The local CMS store now resolves the signed-in user for writes that take no
+// actor (ticket status, takeover, reply), so sign in a Support Team Lead.
+function signInSupportLead(): void {
+  const lead = {
+    id: 'usr-sup-1',
+    email: 'support@digo.com.np',
+    full_name: 'Support Lead',
+    role: 'support',
+    department_code: 'support',
+    org_role: 'team_lead',
+    status: 'active',
+  };
+  window.localStorage.setItem('digo_sales_crm_db_v5', JSON.stringify({ profiles: [lead] }));
+  window.localStorage.setItem('digo_sales_crm_active_user_v1', lead.id);
+}
+
 describe('CMS Service, RBAC & Invoice PDF Parity', () => {
   beforeEach(() => {
     seedCmsTestState();
@@ -61,7 +77,8 @@ describe('CMS Service, RBAC & Invoice PDF Parity', () => {
   });
 
   it('isolates inquiries by role: support manages all while sales sees only assigned inquiries', async () => {
-    const supportActor = { id: 'usr-sup-1', role: 'support' as const, status: 'active' as const };
+    // A profile without org_role is an employee; managing every inquiry is the Team Lead's job.
+    const supportActor = { id: 'usr-sup-1', role: 'support' as const, org_role: 'team_lead' as const, status: 'active' as const };
     const allInquiries = await cmsService.listInquiries(supportActor);
     expect(allInquiries.length).toBeGreaterThanOrEqual(2);
 
@@ -70,7 +87,7 @@ describe('CMS Service, RBAC & Invoice PDF Parity', () => {
       assigned_to: 'usr-sales-rep-9',
       assigned_name: 'Ramesh Thapa',
       status: 'in_progress',
-    });
+    }, supportActor);
 
     const salesRepActor = { id: 'usr-sales-rep-9', role: 'sales' as const, status: 'active' as const };
     const salesVisible = await cmsService.listInquiries(salesRepActor);
@@ -83,6 +100,7 @@ describe('CMS Service, RBAC & Invoice PDF Parity', () => {
   });
 
   it('handles support ticket AI takeover, reply workflow, and escalated badge count', async () => {
+    signInSupportLead();
     const initialEscalated = await cmsService.getEscalatedTicketCount();
     const tickets = await cmsService.listSupportTickets();
     const escalatedTicket = tickets.find((t) => t.status === 'escalated') ?? tickets[0];

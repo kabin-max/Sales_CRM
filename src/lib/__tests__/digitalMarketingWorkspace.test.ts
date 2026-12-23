@@ -7,6 +7,7 @@ import {
   executeDmCommand,
   isTaskOverdue,
   normalizeHashtags,
+  projectMemberContributions,
   projectProgress,
   selectVisibleState,
   toDmMember,
@@ -258,6 +259,37 @@ describe('Digital Marketing tasks', () => {
     const late = { ...state.tasks.find((t) => t.id === a.id)!, status: 'in_progress' as const };
     expect(isTaskOverdue(late, '2026-01-05')).toBe(true);
     expect(isTaskOverdue(state.tasks.find((t) => t.id === a.id)!, '2026-01-05')).toBe(false);
+  });
+
+  it('distributes task share and completed contribution percentages per employee', () => {
+    const p = run<DmProject>(LEAD, { type: 'project.create', input: { name: 'Launch', member_ids: [EMP_A.id, EMP_B.id] } });
+    const a1 = run<DmTask>(LEAD, { type: 'task.create', input: { project_id: p.id, title: 'A1', assignee_id: EMP_A.id } });
+    const a2 = run<DmTask>(LEAD, { type: 'task.create', input: { project_id: p.id, title: 'A2', assignee_id: EMP_A.id } });
+    const a3 = run<DmTask>(LEAD, { type: 'task.create', input: { project_id: p.id, title: 'A3', assignee_id: EMP_A.id } });
+    const b1 = run<DmTask>(LEAD, { type: 'task.create', input: { project_id: p.id, title: 'B1', assignee_id: EMP_B.id } });
+    run<DmTask>(LEAD, { type: 'task.create', input: { project_id: p.id, title: 'Open unassigned' } });
+
+    run(LEAD, { type: 'task.move', id: a1.id, status: 'completed' });
+    run(LEAD, { type: 'task.move', id: a2.id, status: 'completed' });
+    run(LEAD, { type: 'task.move', id: a3.id, status: 'in_progress' });
+    run(LEAD, { type: 'task.move', id: b1.id, status: 'completed' });
+
+    const contrib = projectMemberContributions(p.id, state.tasks, [EMP_A.id, EMP_B.id], '2026-01-10');
+    expect(contrib.totalTasks).toBe(5);
+    expect(contrib.totalCompleted).toBe(3);
+    expect(contrib.unassignedCount).toBe(1);
+
+    const empA = contrib.byUserId.get(EMP_A.id)!;
+    expect(empA.assignedCount).toBe(3);
+    expect(empA.completedCount).toBe(2);
+    expect(empA.taskSharePercent).toBe(60);
+    expect(empA.contributionPercent).toBe(67);
+
+    const empB = contrib.byUserId.get(EMP_B.id)!;
+    expect(empB.assignedCount).toBe(1);
+    expect(empB.completedCount).toBe(1);
+    expect(empB.taskSharePercent).toBe(20);
+    expect(empB.contributionPercent).toBe(33);
   });
 
   it('supports attachments by assignee and removes them safely', () => {

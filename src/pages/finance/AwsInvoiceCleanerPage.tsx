@@ -8,7 +8,6 @@ import {
   FilePdf,
   PaperPlaneTilt,
   Receipt,
-  Sparkle,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
@@ -264,14 +263,9 @@ const AwsInvoiceCleanerPage: React.FC = () => {
     <div className="crm-page">
       {/* Header & Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">
-            AWS Bill Cleaner &amp; Linked Accounts
-          </h1>
-          <p className="text-xs text-slate-500">
-            Vector PDF invoice cleaner: strips AWS credits &amp; reseller discounts, recalculates totals, and syncs to Partner Billing.
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          Vector PDF invoice cleaner: strips AWS credits &amp; reseller discounts, recalculates totals, and syncs to Partner Billing.
+        </p>
 
         <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
           <button
@@ -283,7 +277,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Sparkle aria-hidden="true" weight="duotone" size={14} />
+            <Receipt aria-hidden="true" weight="duotone" size={14} />
             <span>AWS Bill Cleaner &amp; Recalculator</span>
           </button>
           <button
@@ -482,6 +476,7 @@ const AwsInvoiceCleanerPage: React.FC = () => {
                 </div>
                 <div className="relative h-[520px] w-full bg-slate-100" aria-busy={isProcessing}>
                   <iframe
+                    key={result.pdfUrl}
                     title="Cleaned AWS Invoice Preview"
                     src={result.pdfUrl}
                     className={`h-full w-full border-0 transition-opacity ${isProcessing ? 'opacity-40' : ''}`}

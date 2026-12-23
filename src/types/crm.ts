@@ -356,6 +356,10 @@ export interface Profile {
   status: UserStatus;
   deactivated_at?: string | null;
   deactivated_by?: string | null;
+  /** Set when a Team Lead marks the employee as leaving (handover pending). */
+  leaving_marked_at?: string | null;
+  leaving_marked_by?: string | null;
+  leaving_note?: string | null;
   /** Set only by the local development seed script (never by production auth). */
   dev_seed_id?: string;
   /** PBKDF2 hash used only by the development credential login form. */
@@ -678,6 +682,79 @@ export interface OwnershipTransfer {
   };
   reason: string;
   created_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Employee handover (offboarding): moving a departing employee's work
+// ---------------------------------------------------------------------------
+
+/** Where a handed-over record lives. */
+export type HandoverSource = 'crm' | 'marketing' | 'support';
+
+/** What kind of record moved. Each maps to one owner field. */
+export type HandoverItemKind =
+  | 'client' // clients.owner_id
+  | 'deal' // deals.owner_id (open deals)
+  | 'lead' // leads.owner_id
+  | 'activity' // activities.user_id (upcoming meetings, open follow-ups and tasks)
+  | 'intro_task' // a drafted "meet your new contact" task created by the handover
+  | 'project' // dm_projects.owner_id / member_ids
+  | 'dm_task' // dm_tasks.assignee_id
+  | 'content' // social_contents.creator_id
+  | 'ticket'; // support_tickets.assigned_to
+
+export interface HandoverItem {
+  source: HandoverSource;
+  kind: HandoverItemKind;
+  record_id: string;
+  label: string;
+  from_user_id: string;
+  to_user_id: string;
+  /** Marketing projects: the receiver was already on the team before the handover. */
+  to_was_member?: boolean;
+}
+
+export type HandoverStatus = 'completed' | 'undone';
+
+export interface EmployeeHandover {
+  id: string;
+  from_user_id: string;
+  from_user_name?: string | null;
+  performed_by: string;
+  performed_by_name?: string | null;
+  department_code: string | null;
+  reason: string;
+  status: HandoverStatus;
+  items: HandoverItem[];
+  recipient_ids: string[];
+  /** Count of moved records per kind, e.g. { client: 3, lead: 5 }. */
+  counts: Partial<Record<HandoverItemKind, number>>;
+  draft_client_intro: boolean;
+  undo_deadline: string;
+  undone_at?: string | null;
+  undone_by?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+/** "Owned by X until <date>" trail for a record that changed hands. */
+export interface OwnershipHistoryEntry {
+  id: string;
+  record_table: 'clients' | 'deals' | 'leads' | 'activities';
+  record_id: string;
+  from_user_id: string;
+  from_user_name?: string | null;
+  to_user_id: string;
+  to_user_name?: string | null;
+  owned_until: string;
+  handover_id: string | null;
+  created_at: string;
+  /**
+   * Local dev DB only: set when the handover is undone. The entry is kept so
+   * the undo reaches other browsers (a deleted row would come back on sync).
+   */
+  undone_at?: string | null;
+  updated_at?: string;
 }
 
 export interface AuditLog {
@@ -1323,6 +1400,51 @@ export interface AddTeamUserInput {
   personalEmail?: string;
   jobTitle?: string;
   phone?: string;
+}
+
+export type IncentiveRequestStatus =
+  | 'pending_team_lead'
+  | 'forwarded_to_hr'
+  | 'approved'
+  | 'rejected';
+
+export interface IncentiveTargetSnapshot {
+  clientTarget: number;
+  clientsAchieved: number;
+  earningTargetNpr: number;
+  earningAchievedNpr: number;
+  targetMet: boolean;
+}
+
+export interface MyTargetProgress extends IncentiveTargetSnapshot {
+  periodMonth: string;
+  hasTarget: boolean;
+  simulatedEarningNpr: number;
+  departmentCode: DepartmentCode;
+}
+
+export interface IncentiveRequest {
+  id: string;
+  userId: string;
+  employeeName: string;
+  employeeEmail: string;
+  deptCode: DepartmentCode;
+  periodMonth: string;
+  requestedAmountNpr?: number | null;
+  note: string;
+  targetSnapshot: IncentiveTargetSnapshot;
+  status: IncentiveRequestStatus;
+  createdAt: string;
+  updatedAt: string;
+  teamLeadReviewedBy?: string | null;
+  teamLeadReviewedByName?: string | null;
+  teamLeadReviewedAt?: string | null;
+  teamLeadNote?: string | null;
+  hrReviewedBy?: string | null;
+  hrReviewedByName?: string | null;
+  hrReviewedAt?: string | null;
+  hrNote?: string | null;
+  rejectionReason?: string | null;
 }
 
 

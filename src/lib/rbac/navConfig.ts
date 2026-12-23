@@ -105,6 +105,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
     showInAdminSidebar: true,
   },
   {
+    id: 'admin-handover',
+    label: 'Employee Handover',
+    path: '/team/handover',
+    section: 'admin',
+    anyOf: [],
+    showInAdminSidebar: true,
+    adminOnly: true,
+  },
+  {
     id: 'admin-audit',
     label: 'Audit & Security',
     path: '/admin/audit-security',
@@ -249,7 +258,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     ? [
         { id: 'hr-directory', label: 'People & Org', path: '/hr/directory', section: 'hr' as const, anyOf: [PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY] },
         { id: 'hr-attendance', label: 'Attendance', path: '/hr/attendance', section: 'hr' as const, anyOf: [PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY] },
-        { id: 'hr-payroll', label: 'Payroll', path: '/hr/payroll', section: 'hr' as const, anyOf: [PERMISSIONS.PAYROLL_RUN, PERMISSIONS.SALARY_MANAGE, PERMISSIONS.PAYROLL_APPROVE] },
+        { id: 'hr-payroll', label: 'Payroll', path: '/hr/payroll', section: 'hr' as const, anyOf: [PERMISSIONS.SALARY_MANAGE] },
         { id: 'hr-performance', label: 'Performance', path: '/hr/performance', section: 'hr' as const, anyOf: [PERMISSIONS.EVALUATION_WRITE_HR, PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY] },
         { id: 'hr-analytics', label: 'HR Analytics', path: '/hr/analytics', section: 'hr' as const, anyOf: [PERMISSIONS.EMPLOYEE_VIEW_DIRECTORY] },
       ]
@@ -282,6 +291,13 @@ export const NAV_ITEMS: readonly NavItem[] = [
     id: 'fin-aws',
     label: 'AWS Invoice Cleaner',
     path: '/finance/aws-cleaner',
+    section: 'finance',
+    anyOf: [PERMISSIONS.INVOICE_MANAGE],
+  },
+  {
+    id: 'fin-partner-fields',
+    label: 'Partner Custom Fields',
+    path: '/finance/partner-fields',
     section: 'finance',
     anyOf: [PERMISSIONS.INVOICE_MANAGE],
   },
@@ -350,6 +366,14 @@ export const NAV_ITEMS: readonly NavItem[] = [
     anyOf: [PERMISSIONS.TARGET_MANAGE],
   },
   {
+    id: 'team-handover',
+    label: 'Employee Handover',
+    path: '/team/handover',
+    section: 'common',
+    anyOf: [],
+    teamLeadOnly: true,
+  },
+  {
     id: 'common-leave',
     label: 'My Leave',
     path: '/me/leave',
@@ -360,7 +384,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
     ? [
         { id: 'common-attendance', label: 'My Attendance', path: '/me/attendance', section: 'common' as const, anyOf: [] },
         { id: 'common-payslips', label: 'My Payslips', path: '/me/payslips', section: 'common' as const, anyOf: [PERMISSIONS.SALARY_VIEW_OWN] },
-        { id: 'common-performance', label: 'My Performance', path: '/me/performance', section: 'common' as const, anyOf: [] },
       ]
     : []),
   // Interviews and hiring decisions belong to each department's team lead,
@@ -368,13 +391,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
   ...(hrmsAvailable()
     ? [{ id: 'common-hiring', label: 'Interviews & Hiring', path: '/hr/recruitment/interviews', section: 'common' as const, anyOf: [], teamLeadOnly: true }]
     : []),
-  {
-    id: 'common-requests',
-    label: 'My Requests',
-    path: '/me/requests',
-    section: 'common',
-    anyOf: [PERMISSIONS.REQUEST_CREATE],
-  },
 ];
 
 export function getVisibleNavItems(
@@ -386,6 +402,10 @@ export function getVisibleNavItems(
     orgRole?: OrgRole;
   }
 ): NavItem[] {
+  // resolvePermissions() returns an empty set for a deactivated (or missing)
+  // profile, while every active user holds at least the common codes. No
+  // permissions means no navigation at all, whatever isAdmin / orgRole says.
+  if (grantedPermissions.size === 0) return [];
   const isAdmin =
     options?.isAdmin ??
     (options?.orgRole === 'admin' ||

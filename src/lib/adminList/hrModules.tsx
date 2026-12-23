@@ -92,11 +92,11 @@ export const hrLeaveRequestsConfig = createModuleConfig({
   ],
   searchPlaceholder: 'Search employee, department, reason…',
   loadRows: async () => {
-    const [{ crmStore }, map] = await Promise.all([
-      import('@/lib/crmStore'),
+    const [{ loadLeaveQueue }, map] = await Promise.all([
+      import('@/lib/leaveQueue'),
       buildOwnerMap(),
     ]);
-    const leaves = await crmStore.getAdminWorkspaceLeaveRequests();
+    const leaves = await loadLeaveQueue();
     return leaves.map((leave) => ({
       id: leave.id,
       raw: leave,
@@ -113,8 +113,8 @@ export const hrLeaveRequestsConfig = createModuleConfig({
       label: 'Approve',
       isVisible: (row) => row.status === 'pending',
       run: async (row) => {
-        const { crmStore } = await import('@/lib/crmStore');
-        await crmStore.decideWorkspaceLeaveRequest(row.id, 'approved');
+        const { decideLeaveRequest } = await import('@/lib/leaveQueue');
+        await decideLeaveRequest(row.id, 'approved');
       },
     },
     {
@@ -123,8 +123,8 @@ export const hrLeaveRequestsConfig = createModuleConfig({
       tone: 'danger',
       isVisible: (row) => row.status === 'pending',
       run: async (row) => {
-        const { crmStore } = await import('@/lib/crmStore');
-        await crmStore.decideWorkspaceLeaveRequest(row.id, 'rejected');
+        const { decideLeaveRequest } = await import('@/lib/leaveQueue');
+        await decideLeaveRequest(row.id, 'rejected');
       },
     },
   ],

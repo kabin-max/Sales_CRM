@@ -206,7 +206,7 @@ describe('HRMS onboarding', () => {
     as('hr-lead');
     for (const doc of (await hrApi.onboarding(o.id)).documents) await hrApi.reviewOnboardingDocument(doc.id, { decision: 'verified' });
     await hrApi.onboardingAction(o.id, 'verify');
-    const done = await hrApi.onboardingAction(o.id, 'complete');
+    const done = await hrApi.onboardingAction(o.id, 'complete', { link_existing: true });
     expect(done).toMatchObject({ status: 'completed', profile_id: 'existing' });
     expect(await repo.list('email_provisioning_requests')).toHaveLength(0);
     // existing values are not overwritten

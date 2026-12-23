@@ -279,8 +279,9 @@ describe('Digo Solution Enterprise HRMS (23-step E2E + security)', () => {
     expect(sitaSlip.absent_days).toBe(0); // Dec 2 is unpaid leave, NOT double-counted as absent!
     expect(sitaSlip.ssf_employee).toBe(6600); // 11% of 60,000 basic
     expect(sitaSlip.ssf_employer).toBe(12000); // 20% of 60,000 basic
-    expect(sitaSlip.overtime_hours).toBe(1);
-    expect(sitaSlip.overtime_pay).toBeGreaterThan(0);
+    // Overtime is paid only through an approved stipend request (hrmsOvertime.test.ts).
+    expect(sitaSlip.overtime_hours).toBe(0);
+    expect(sitaSlip.overtime_pay).toBe(0);
 
     // HR verifies -> Finance approves -> Finance marks paid
     await hrApi.advancePayrollRun(draftRun.run.id, { action: 'hr_verify' });

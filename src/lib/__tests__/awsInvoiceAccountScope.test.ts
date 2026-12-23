@@ -84,6 +84,14 @@ describe('buildAccountPageMap / selectPagesForAccount', () => {
     ]);
     expect(selectPagesForAccount(coverWithDetail, ACME)).toEqual({ keep: [0, 1], mixed: [0] });
   });
+
+  it('handles Summary for Linked Account split across two lines', () => {
+    const split = buildAccountPageMap([
+      ['TOTAL USD 1.00'],
+      ['Summary for Linked Account', `Khalti Private Limited (${ACME})`, 'Charges USD 12.00'],
+    ]);
+    expect(selectPagesForAccount(split, ACME)).toEqual({ keep: [0, 1], mixed: [] });
+  });
 });
 
 // --- Content-stream helpers -------------------------------------------------

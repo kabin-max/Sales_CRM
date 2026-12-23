@@ -34,6 +34,8 @@ export interface ResolvedRoles {
   isRecruiter: boolean;
   isFinalApprover: boolean;
   isFinance: boolean;
+  /** May approve payroll, record payment and change payroll rates: Finance Team Lead, Admin or an explicit finance_approver grant. */
+  isFinanceApprover: boolean;
 }
 
 export function normalizeDept(raw: string | null | undefined): string {
@@ -55,13 +57,14 @@ export function resolveRoles(actor: Actor, grants: readonly RoleGrant[]): Resolv
   const isRecruiter = isHrAdmin || dept === 'hr' || mine.has('recruiter');
   const isFinalApprover = isAdmin || mine.has('final_approver');
   const isFinance = isAdmin || dept === 'finance' || mine.has('finance_approver');
+  const isFinanceApprover = isAdmin || (dept === 'finance' && actor.org_role === 'team_lead') || mine.has('finance_approver');
   const roles: HrRole[] = ['employee'];
   if (isAdmin) roles.push('admin');
   if (isHrAdmin) roles.push('hr_admin');
   if (isRecruiter) roles.push('recruiter');
   if (isFinalApprover) roles.push('final_approver');
   if (isFinance) roles.push('finance');
-  return { roles, isAdmin, isHrAdmin, isRecruiter, isFinalApprover, isFinance };
+  return { roles, isAdmin, isHrAdmin, isRecruiter, isFinalApprover, isFinance, isFinanceApprover };
 }
 
 /**

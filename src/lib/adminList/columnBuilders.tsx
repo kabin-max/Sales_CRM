@@ -57,9 +57,9 @@ export function personColumn(
     key,
     label,
     render: (row) => (
-      <div className="min-w-0">
+      <div className="min-w-0 max-w-xs">
         <div className="font-semibold text-slate-900">{getName(row)}</div>
-        {getMeta && <div className="truncate text-[11px] text-slate-500">{getMeta(row) || '—'}</div>}
+        {getMeta && <div title={getMeta(row)} className="truncate text-[11px] text-slate-500">{getMeta(row) || '—'}</div>}
       </div>
     ),
     csv: getName,

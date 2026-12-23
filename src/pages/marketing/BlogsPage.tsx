@@ -123,12 +123,9 @@ export const BlogsPage: React.FC = () => {
     <div className="crm-page">
       {/* Header Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-bold text-slate-900">Content Library</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Manage articles, destination channels (Digo Solution &amp; Digo Academy), and SEO metadata.
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          Manage articles, destination channels (Digo Solution &amp; Digo Academy), and SEO metadata.
+        </p>
         <button
           type="button"
           onClick={() => navigate('/marketing/blogs/new')}

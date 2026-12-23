@@ -455,7 +455,7 @@ export const TaskDetailDrawer: React.FC<{
             {(isAssignee || manager) && (
               <>
                 <input ref={fileRef} type="file" className="hidden" onChange={upload} />
-                <button type="button" className="crm-btn-ghost h-7 px-2 text-[11px]" disabled={busy} onClick={() => fileRef.current?.click()}>
+                <button type="button" className="crm-btn-secondary h-7 px-2.5 text-xs" disabled={busy} onClick={() => fileRef.current?.click()}>
                   <UploadSimple size={13} weight="bold" /> Upload
                 </button>
               </>

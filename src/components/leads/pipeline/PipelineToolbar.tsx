@@ -1,10 +1,10 @@
 import React from 'react';
-import { MagnifyingGlass, Plus, Kanban, CalendarBlank, Table, ArrowsClockwise } from '@phosphor-icons/react';
+import { MagnifyingGlass, Plus, Kanban, CalendarBlank, ArrowsClockwise } from '@phosphor-icons/react';
 import type { LeadInterest, LeadSource } from '@/types/crm';
 import { LEAD_INTERESTS, LEAD_SOURCE_LABELS } from '@/types/crm';
 import type { Profile } from '@/types/crm';
 
-export type PipelineView = 'board' | 'calendar' | 'list';
+export type PipelineView = 'board' | 'calendar';
 
 export interface PipelineToolbarProps {
   view: PipelineView;
@@ -60,7 +60,6 @@ export const PipelineToolbar: React.FC<PipelineToolbarProps> = ({
           {([
             { id: 'board', label: 'Board', icon: Kanban },
             { id: 'calendar', label: 'Calendar', icon: CalendarBlank },
-            { id: 'list', label: 'List', icon: Table },
           ] as const).map(({ id, label, icon: Icon }) => (
             <button
               key={id}

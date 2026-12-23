@@ -142,15 +142,23 @@ export function useRecruitment(): RecruitmentSession {
 
 // ---- layout pieces --------------------------------------------------------------
 
-export const PageHeader: React.FC<{ title: string; subtitle?: string; actions?: React.ReactNode }> = ({ title, subtitle, actions }) => (
-  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-    <div className="min-w-0">
-      <h2 className="font-display text-lg font-bold text-slate-900 truncate">{title}</h2>
-      {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+export const PageHeader: React.FC<{ title: string; subtitle?: string; actions?: React.ReactNode; showTitle?: boolean }> = ({
+  title,
+  subtitle,
+  actions,
+  showTitle = false,
+}) => {
+  if (!showTitle && !subtitle && !actions) return null;
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="min-w-0">
+        {showTitle && <h2 className="font-display text-lg font-bold text-slate-900 truncate">{title}</h2>}
+        {subtitle && <p className={`text-xs text-slate-500 ${showTitle ? 'mt-0.5' : ''}`}>{subtitle}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
-    {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-  </div>
-);
+  );
+};
 
 export const Loading: React.FC<{ rows?: number }> = ({ rows = 3 }) => (
   <div className="p-4 space-y-2.5" aria-busy="true">

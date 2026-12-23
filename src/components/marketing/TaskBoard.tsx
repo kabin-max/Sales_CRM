@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   DndContext,
+  DragOverlay,
   KeyboardSensor,
   PointerSensor,
   closestCorners,
@@ -67,8 +68,11 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
     const task = tasks.find((t) => t.id === String(event.active.id));
     const overId = event.over?.id;
     if (!task || !overId) return;
-    const to = String(overId).replace(/^dm-column:/, '') as DmTaskStatus;
-    if (!DM_TASK_STATUSES.includes(to) || to === task.status) return;
+    const rawOver = String(overId);
+    const to = rawOver.startsWith('dm-column:')
+      ? (rawOver.replace(/^dm-column:/, '') as DmTaskStatus)
+      : tasks.find((t) => t.id === rawOver)?.status;
+    if (!to || !DM_TASK_STATUSES.includes(to) || to === task.status) return;
     onMove(task, to);
   };
 
@@ -104,6 +108,21 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
           </BoardColumn>
         ))}
       </div>
+      <DragOverlay>
+        {dragging ? (
+          <div className="w-72 rotate-1 shadow-xl">
+            <TaskCard
+              task={dragging}
+              project={projectsById.get(dragging.project_id)}
+              assignee={dragging.assignee_id ? membersById.get(dragging.assignee_id) : null}
+              comments={commentCounts.get(dragging.id) ?? 0}
+              overdue={Boolean(dragging.due_date && dragging.status !== 'completed' && dragging.due_date < today)}
+              showProjectKey={showProjectKey}
+              onOpen={() => {}}
+            />
+          </div>
+        ) : null}
+      </DragOverlay>
     </DndContext>
   );
 };
@@ -149,17 +168,15 @@ const DraggableCard: React.FC<{ task: DmTask; disabled: boolean; children: React
   disabled,
   children,
 }) => {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: task.id, disabled });
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task.id, disabled });
   return (
     <div
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      className={disabled ? '' : 'touch-none cursor-grab active:cursor-grabbing'}
       style={{
-        transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
-        opacity: isDragging ? 0.5 : 1,
-        zIndex: isDragging ? 50 : undefined,
-        position: isDragging ? 'relative' : undefined,
+        opacity: isDragging ? 0.35 : 1,
       }}
     >
       {children}
@@ -176,10 +193,17 @@ export const TaskCard: React.FC<{
   showProjectKey?: boolean;
   onOpen: (task: DmTask) => void;
 }> = ({ task, project, assignee, comments, overdue, showProjectKey, onOpen }) => (
-  <button
-    type="button"
+  <div
+    role="button"
+    tabIndex={0}
     onClick={() => onOpen(task)}
-    className={`w-full rounded-lg border bg-white p-2.5 text-left shadow-sm transition hover:border-blue-300 hover:shadow ${
+    onKeyDown={(e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onOpen(task);
+      }
+    }}
+    className={`w-full rounded-lg border bg-white p-2.5 text-left shadow-sm transition hover:border-blue-300 hover:shadow select-none ${
       overdue ? 'border-rose-200' : 'border-slate-200'
     }`}
   >
@@ -218,5 +242,5 @@ export const TaskCard: React.FC<{
         <MemberAvatar member={assignee ?? null} size={20} title={assignee ? `Assignee: ${assignee.full_name}` : 'Unassigned'} />
       </span>
     </div>
-  </button>
+  </div>
 );

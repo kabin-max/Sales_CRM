@@ -793,10 +793,22 @@ export async function cleanAwsInvoiceClientSide(fileOrArrayBuffer, targetAccount
 
   const keep = selection ? selection.keep : pageEntries.map((_, i) => i);
   const mixed = new Set(selection ? selection.mixed : []);
+  if (isLinked && keep.includes(0)) mixed.add(0);
   const foreignAccountIds = isLinked
     ? data.accounts
         .filter(a => a.id !== 'consolidated' && a.id !== target && a.accountId !== data.metadata.masterAccount)
         .map(a => a.accountId)
+    : [];
+  const allowedLowerNames = isLinked
+    ? data.accounts
+        .filter(a => a.id === target || a.id === 'consolidated')
+        .map(a => a.name.replace(/\s*\(\d{12}\)\s*$/, '').replace(/\s*\(consolidated account\)\s*$/i, '').trim().toLowerCase())
+    : [];
+  const foreignAccountNames = isLinked
+    ? data.accounts
+        .filter(a => a.id !== 'consolidated' && a.id !== target && a.accountId !== data.metadata.masterAccount)
+        .map(a => a.name.replace(/\s*\(\d{12}\)\s*$/, '').trim().toLowerCase())
+        .filter(name => name.length >= 4 && !allowedLowerNames.some(allowed => allowed.includes(name)))
     : [];
 
   for (const i of keep) {
@@ -812,6 +824,7 @@ export async function cleanAwsInvoiceClientSide(fileOrArrayBuffer, targetAccount
         targetAccountId: target,
         allowCover: i === 0,
         foreignAccountIds,
+        foreignAccountNames,
       }).stream;
     }
 

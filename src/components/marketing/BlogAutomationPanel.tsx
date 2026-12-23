@@ -9,7 +9,7 @@ import {
   Info,
   MagicWand,
   PencilSimple,
-  Sparkle,
+  Lightning,
   Trash,
   UploadSimple,
   WarningCircle,
@@ -210,7 +210,7 @@ export const BlogAutomationPanel: React.FC<{
       <aside className="relative flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl">
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-5 py-3">
           <div className="flex items-center gap-2">
-            <Sparkle size={18} weight="fill" className="text-blue-600" />
+            <Lightning size={18} weight="fill" className="text-blue-600" />
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Blog Automation</h2>
               <p className="text-[11px] text-slate-500">AI drafts an article for you to review. Nothing is saved or published until you use the editor's buttons.</p>

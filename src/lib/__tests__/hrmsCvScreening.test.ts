@@ -301,7 +301,7 @@ describe('Automated CV filtering workflow (score threshold 70%)', () => {
       application_id: passApp.id,
       round_name: 'Technical Round',
       interview_type: 'technical',
-      date: '2026-12-20',
+      date: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10), // always in the future
       start_time: '11:00',
       end_time: '12:00',
       mode: 'online',

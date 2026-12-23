@@ -24,6 +24,8 @@ export interface DailyReportHistoryProps {
   emptyDescription: string;
   /** Optional label shown next to the date, e.g. the report owner's name. */
   ownerLabel?: string;
+  /** Optional action element rendered on the right side of the section header. */
+  headerAction?: React.ReactNode;
 }
 
 function reportDate(log: DailyProgressLog): string {
@@ -69,6 +71,7 @@ export const DailyReportHistory: React.FC<DailyReportHistoryProps> = ({
   emptyTitle,
   emptyDescription,
   ownerLabel,
+  headerAction,
 }) => {
   return (
     <div className="crm-card overflow-hidden">
@@ -77,11 +80,14 @@ export const DailyReportHistory: React.FC<DailyReportHistoryProps> = ({
           <h2 className="crm-section-title">{title}</h2>
           {subtitle && <p className="mt-0.5 text-[11px] text-slate-500">{subtitle}</p>}
         </div>
-        {!loading && total > 0 && (
-          <span className="crm-badge crm-badge-neutral tabular-nums">
-            {total} {total === 1 ? 'report' : 'reports'}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {!loading && total > 0 && (
+            <span className="crm-badge crm-badge-neutral tabular-nums">
+              {total} {total === 1 ? 'report' : 'reports'}
+            </span>
+          )}
+          {headerAction}
+        </div>
       </div>
 
       {loading ? (

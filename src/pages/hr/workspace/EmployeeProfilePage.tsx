@@ -134,6 +134,7 @@ export const EmployeeProfilePage: React.FC = () => {
   return (
     <div className="crm-page">
       <PageHeader
+        showTitle
         title={profile.full_name}
         subtitle={`${record.employee_code} · ${detail.designation?.name || profile.job_title || 'Employee'} · ${detail.department?.name || profile.department_code}`}
         actions={
@@ -778,7 +779,7 @@ export const EmployeeProfilePage: React.FC = () => {
         open={uploadDocOpen}
         onClose={() => setUploadDocOpen(false)}
         profileId={profile.id}
-        isHrAdmin={detail.can.reveal_sensitive}
+        isHrAdmin={detail.can.edit_profile}
         onSaved={() => {
           setUploadDocOpen(false);
           showToast('Document uploaded', 'success');

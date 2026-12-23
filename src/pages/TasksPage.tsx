@@ -13,12 +13,14 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Activity, ActivityType, Client, Lead } from '../types/crm';
 import { LogActivityModal } from '../components/activities/LogActivityModal';
+import { HandoverBadge } from '../components/handover/HandoverBadge';
 import {
   getFollowUpDueStatus,
   getKathmanduDateString,
   formatKathmanduDateTime,
 } from '../lib/formatters';
 import { toBikramSambat } from '../lib/nepalCalendar';
+import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
 
 const FOLLOW_UP_TYPE_LABELS: Record<string, string> = {
   call: 'Phone Call',
@@ -57,6 +59,7 @@ export const TasksPage: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
+  useOpenFromQuery(() => setIsLogModalOpen(true));
 
   const [completingTask, setCompletingTask] = useState<Activity | null>(null);
   const [outcomeNote, setOutcomeNote] = useState('');
@@ -249,6 +252,12 @@ export const TasksPage: React.FC = () => {
               }`}
             >
               {act.title}
+              <HandoverBadge
+                table="activities"
+                recordId={act.id}
+                ownerId={act.user_id}
+                className="ml-1.5 align-middle"
+              />
             </div>
 
             <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">

@@ -153,12 +153,9 @@ const SupportTicketsPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div>
-            <h1 className="text-lg font-bold tracking-tight text-slate-900">Support Tickets</h1>
-            <p className="text-xs text-slate-500">
-              Partner portal support queue, AI escalations, and human agent conversations.
-            </p>
-          </div>
+          <p className="text-xs text-slate-500">
+            Partner portal support queue, AI escalations, and human agent conversations.
+          </p>
           {counts.escalated > 0 && (
             <button
               type="button"

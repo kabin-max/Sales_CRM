@@ -237,16 +237,13 @@ const InquiriesPage: React.FC = () => {
   return (
     <div className="crm-page">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold tracking-tight text-slate-900">Website Inquiries</h1>
-          <p className="text-xs text-slate-500">
-            {canManageAll
-              ? 'Triage inbound website inquiries, assign team members, and track response progress.'
-              : assigneeOptions.ownDepartment.length > 0
-                ? 'Inquiries held by you and your team. Assign them within your team or transfer to another department’s Team Lead.'
-                : 'Viewing inbound inquiries specifically assigned to you.'}
-          </p>
-        </div>
+        <p className="text-xs text-slate-500">
+          {canManageAll
+            ? 'Triage inbound website inquiries, assign team members, and track response progress.'
+            : assigneeOptions.ownDepartment.length > 0
+              ? 'Inquiries held by you and your team. Assign them within your team or transfer to another department’s Team Lead.'
+              : 'Viewing inbound inquiries specifically assigned to you.'}
+        </p>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">

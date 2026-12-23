@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   MagnifyingGlass,
@@ -12,12 +12,15 @@ import {
   Article,
   Lifebuoy,
   SignOut,
+  ArrowsLeftRight,
   Flask,
+  Plus,
+  CaretRight,
 } from '@phosphor-icons/react';
 import { useAuth } from '../../context/AuthContext';
 import { cmsService } from '../../lib/cmsService';
 import { supabase, isSupabaseConfigured, cmsRealtimeClient } from '../../lib/supabase';
-import { profileRoleBadgeLabel } from '../../lib/rbac';
+import { buildBreadcrumbs, getQuickActions, profileRoleBadgeLabel, resolveNavViewer } from '../../lib/rbac';
 import { toBikramSambat, getKathmanduTodayBs } from '../../lib/nepalCalendar';
 import type { CmsNotificationItem } from '../../types/cms';
 import {
@@ -61,6 +64,7 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/admin/finance/dashboard': 'Finance Management Dashboard',
   '/admin/finance/billing': 'All Partner Bills',
   '/admin/finance/accounts-handoffs': 'Accounts Handoffs',
+  '/admin/operations/dashboard': 'Operations Management Dashboard',
   '/admin/workspace/dashboard': 'Workforce Management Dashboard',
   '/admin/workspace/daily-logs': 'All Daily Logs',
   '/admin/workspace/leave': 'All Leave Requests',
@@ -90,10 +94,19 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/hr/analytics': 'HR Analytics',
   '/hr/applications': 'Job Applications',
   '/hr/recruitment': 'Recruitment',
+  '/hr/recruitment/applications': 'Candidates',
+  '/hr/recruitment/jobs': 'Job Openings',
+  '/hr/recruitment/jobs/new': 'New Job Opening',
+  '/hr/recruitment/interviews': 'Interviews',
+  '/hr/recruitment/onboarding': 'Onboarding',
+  '/hr/recruitment/approvals': 'Hiring Approvals',
+  '/hr/recruitment/templates': 'Email Templates',
+  '/hr/recruitment/settings': 'HR Settings',
   '/hr/leave': 'Leave Approvals',
   '/finance': 'Finance Dashboard',
   '/finance/billing': 'Invoices & Billing',
   '/finance/aws-cleaner': 'AWS Bill Cleaner',
+  '/finance/partner-fields': 'Partner Custom Fields',
   '/support': 'Support Dashboard',
   '/support/tickets': 'Support Tickets',
   '/support/inquiries': 'Inquiries',
@@ -102,10 +115,9 @@ const ROUTE_HEADINGS: Record<string, string> = {
   '/me/attendance': 'My Attendance',
   '/me/leave': 'My Leave',
   '/me/payslips': 'My Payslips',
-  '/me/performance': 'My Performance',
-  '/me/requests': 'My Requests',
   '/profile': 'My Profile',
   '/team': 'Team & Targets',
+  '/team/handover': 'Employee Handover',
   '/blogs': 'Blog Library',
   '/editor': 'New Blog Post',
   '/careers': 'Careers',
@@ -128,6 +140,11 @@ function resolvePageHeading(pathname: string): string {
   if (pathname === '/marketing/careers/new' || pathname === '/career-editor') return 'New Career Opening';
   if (pathname.startsWith('/marketing/careers/') || pathname.startsWith('/career-editor/')) return 'Edit Career Opening';
   if (pathname.startsWith('/marketing/projects/')) return 'Project Workspace';
+  if (pathname.startsWith('/leads/pipeline/')) return 'Leads';
+  if (pathname.startsWith('/admin/team-lead-view/')) return 'Team Lead View';
+  if (pathname.startsWith('/hr/recruitment/applications/')) return 'Candidate';
+  if (pathname.startsWith('/hr/recruitment/jobs/')) return 'Edit Job Opening';
+  if (pathname.startsWith('/hr/recruitment/onboarding/')) return 'New Hire Onboarding';
   if (pathname.startsWith('/hr/recruitment/')) return 'Recruitment';
   if (pathname.startsWith('/hr/directory/')) return 'Employee Profile';
   if (pathname.startsWith('/hr/applications/') || pathname.startsWith('/career-applications/')) return 'Role Applications';
@@ -143,7 +160,7 @@ function resolvePageHeading(pathname: string): string {
   ) {
     return 'Support Ticket Thread';
   }
-  return 'Workspace';
+  return 'Digo CRM';
 }
 
 const NOTIF_ICON_MAP = {
@@ -151,6 +168,7 @@ const NOTIF_ICON_MAP = {
   application: FileText,
   blog: Article,
   ticket: Lifebuoy,
+  handover: ArrowsLeftRight,
 } as const;
 
 export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobileNav }) => {
@@ -160,10 +178,12 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showDevSwitcher, setShowDevSwitcher] = useState(false);
   const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const [showNewMenu, setShowNewMenu] = useState(false);
   const [notifications, setNotifications] = useState<CmsNotificationItem[]>([]);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
   const menuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
+  const newRef = useRef<HTMLDivElement>(null);
   const [bsDateInfo, setBsDateInfo] = useState(() =>
     getKathmanduTodayBs ? getKathmanduTodayBs() : toBikramSambat()
   );
@@ -229,14 +249,18 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setShowNotifMenu(false);
       }
+      if (newRef.current && !newRef.current.contains(e.target as Node)) {
+        setShowNewMenu(false);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowProfileMenu(false);
         setShowNotifMenu(false);
+        setShowNewMenu(false);
       }
     };
-    if (showProfileMenu || showNotifMenu) {
+    if (showProfileMenu || showNotifMenu || showNewMenu) {
       document.addEventListener('mousedown', handleOutside);
       document.addEventListener('keydown', handleKeyDown);
     }
@@ -244,10 +268,22 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showProfileMenu, showNotifMenu]);
+  }, [showProfileMenu, showNotifMenu, showNewMenu]);
 
   const visibleNotifications = notifications.filter((n) => !dismissedIds.has(n.id));
   const pageHeading = resolvePageHeading(location.pathname);
+  const viewer = useMemo(() => resolveNavViewer(profile), [profile]);
+  const quickActions = useMemo(() => getQuickActions(viewer), [viewer]);
+  const crumbs = useMemo(
+    () => buildBreadcrumbs(viewer, location.pathname, location.search, pageHeading),
+    [viewer, location.pathname, location.search, pageHeading],
+  );
+
+  // Tells browser tabs apart when several CRM pages are open.
+  useEffect(() => {
+    document.title = pageHeading === 'Digo CRM' ? pageHeading : `${pageHeading} · Digo CRM`;
+  }, [pageHeading]);
+
   const displayName = profile?.fullName || profile?.full_name || 'User';
   const roleLabel = profileRoleBadgeLabel(profile);
 
@@ -255,34 +291,87 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
     <header className="sticky top-0 z-30 h-14 shrink-0 border-b border-slate-200 bg-white">
       <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 min-w-0">
         {/* Left: Mobile Menu Trigger + Route Heading */}
-        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+        <div className="flex flex-1 items-center gap-2.5 min-w-0">
           {onOpenMobileNav && (
             <button
               type="button"
               onClick={onOpenMobileNav}
               aria-label="Open navigation menu"
-              className="crm-icon-btn -ml-1 md:hidden"
+              className="crm-icon-btn -ml-2 h-10 w-10 md:hidden"
             >
               <List weight="bold" size={18} />
             </button>
           )}
 
-          <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap truncate">
-            {pageHeading}
-          </h1>
+          <div className="min-w-0">
+            {crumbs.length > 0 && (
+              <nav aria-label="Breadcrumb" className="hidden sm:block">
+                <ol className="flex items-center gap-1 text-xs leading-4 text-slate-500">
+                  {crumbs.map((crumb) => (
+                    <li key={crumb.label} className="flex min-w-0 items-center gap-1">
+                      {crumb.to ? (
+                        <Link to={crumb.to} className="truncate rounded hover:text-blue-600 hover:underline">
+                          {crumb.label}
+                        </Link>
+                      ) : (
+                        <span className="truncate">{crumb.label}</span>
+                      )}
+                      <CaretRight aria-hidden="true" weight="bold" size={9} className="shrink-0 text-slate-400" />
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            )}
+            <h1 className="truncate font-display text-base font-bold leading-5 tracking-tight text-slate-900 sm:text-lg sm:leading-6">
+              {pageHeading}
+            </h1>
+          </div>
         </div>
 
         {/* Right: Search, Nepali BS Date, Notifications & Profile Menu */}
         <div className="flex items-center gap-2 shrink-0">
+          {quickActions.length > 0 && (
+            <div ref={newRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewMenu((prev) => !prev);
+                  setShowProfileMenu(false);
+                  setShowNotifMenu(false);
+                }}
+                aria-label="Create new"
+                aria-expanded={showNewMenu}
+                className="crm-btn-secondary px-2.5 font-semibold"
+              >
+                <Plus aria-hidden="true" weight="bold" size={14} className="text-blue-600" />
+                <span className="hidden sm:inline">New</span>
+              </button>
+              {showNewMenu && (
+                <div className="absolute right-0 z-50 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg max-sm:-right-24">
+                  {quickActions.map((action) => (
+                    <Link
+                      key={action.id}
+                      to={action.path}
+                      onClick={() => setShowNewMenu(false)}
+                      className="flex items-center rounded-lg px-2.5 py-2 text-[13px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      {action.label}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            className="flex h-8 w-8 sm:w-52 lg:w-60 shrink-0 items-center justify-center sm:justify-between rounded-lg border border-slate-200 bg-slate-50 px-0 sm:px-2.5 text-xs text-slate-500 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700 transition-colors duration-150"
+            className="flex h-9 w-9 lg:w-56 shrink-0 items-center justify-center lg:justify-between rounded-lg border border-slate-200 bg-slate-50 px-0 lg:px-2.5 text-[13px] text-slate-500 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700 transition-colors duration-150"
             aria-label="Search workspace (Ctrl+K)"
           >
             <span className="flex items-center gap-2 min-w-0">
               <MagnifyingGlass aria-hidden="true" weight="bold" className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-              <span className="hidden sm:inline truncate">Search...</span>
+              <span className="hidden lg:inline truncate">Search or jump to...</span>
             </span>
             <kbd className="hidden lg:inline-flex items-center rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-500">
               Ctrl K
@@ -290,7 +379,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
           </button>
 
           <div
-            className="hidden md:flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-600"
+            className="hidden xl:flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-600"
             title={`${bsDateInfo.fullDateNp} • ${bsDateInfo.fiscalYear}`}
           >
             <CalendarBlank aria-hidden="true" weight="regular" className="h-3.5 w-3.5 text-slate-400 shrink-0" />
@@ -306,10 +395,11 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
               onClick={() => {
                 setShowNotifMenu((prev) => !prev);
                 setShowProfileMenu(false);
+                setShowNewMenu(false);
               }}
               aria-label={`Notifications (${visibleNotifications.length})`}
               aria-expanded={showNotifMenu}
-              className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+              className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
                 showNotifMenu
                   ? 'border-blue-500 bg-blue-50 text-blue-600'
                   : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 hover:text-slate-900'
@@ -327,7 +417,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
               <div
                 role="menu"
                 aria-label="Recent alerts"
-                className="absolute right-0 mt-1.5 w-80 rounded-xl border border-slate-200 bg-white shadow-lg z-50 overflow-hidden"
+                className="absolute right-0 mt-1.5 w-80 max-w-[calc(100vw-1.5rem)] max-sm:-right-12 rounded-xl border border-slate-200 bg-white shadow-lg z-50 overflow-hidden"
               >
                 <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-3 py-2.5">
                   <span className="text-xs font-semibold text-slate-900">Recent Alerts</span>
@@ -391,8 +481,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
               onClick={() => {
                 setShowProfileMenu(!showProfileMenu);
                 setShowNotifMenu(false);
+                setShowNewMenu(false);
               }}
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white pl-1.5 pr-2 hover:bg-slate-50 hover:border-slate-300 transition-colors duration-150"
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white pl-1.5 pr-2 hover:bg-slate-50 hover:border-slate-300 transition-colors duration-150"
               aria-label={`Account menu for ${displayName}`}
               aria-expanded={showProfileMenu}
               aria-haspopup="menu"
@@ -420,6 +511,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
                   <div className="mt-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
                     {roleLabel}
                   </div>
+                  <div className="mt-1 text-[11px] text-slate-500 xl:hidden">{bsDateInfo.topBarDateEn}</div>
                 </div>
 
                 <Link

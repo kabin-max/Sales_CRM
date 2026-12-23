@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Navigate, NavLink, Outlet } from 'react-router-dom';
+import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { hrApi, type HrMe, type Person } from '@/lib/hrms/api';
 import { isTeamLeadProfile } from '@/lib/rbac/permissions';
@@ -37,6 +37,7 @@ export function canOpenRecruitment(me: HrMe, isTeamLead: boolean): boolean {
  */
 export const RecruitmentLayout: React.FC = () => {
   const { profile } = useAuth();
+  const { pathname } = useLocation();
   const isTeamLead = isTeamLeadProfile(profile);
   const { data, error, loading, reload } = useHrLoad(async () => {
     const me = await hrApi.me();
@@ -51,6 +52,10 @@ export const RecruitmentLayout: React.FC = () => {
   }, [data]);
 
   if (session && !canOpenRecruitment(session.me, isTeamLead)) return <Navigate to="/" replace />;
+
+  // A hidden tab's address must not open its screen either.
+  const tab = TABS.find((t) => t.to === pathname.replace(/\/+$/, ''));
+  if (session && tab && !tab.show(session)) return <Navigate to="/hr/recruitment" replace />;
 
   if (!session) {
     return (

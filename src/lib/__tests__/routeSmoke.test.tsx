@@ -16,7 +16,13 @@ const authState: { profile: Profile | null } = { profile: null };
 
 vi.mock('@/context/AuthContext', () => ({
   AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  useAuth: () => ({
+  // Same signed-in state as useAuth: the dashboard strips read it through useOptionalAuth.
+  useOptionalAuth: () => mockAuthValue(),
+  useAuth: () => mockAuthValue(),
+}));
+
+function mockAuthValue() {
+  return {
     user: authState.profile,
     profile: authState.profile,
     isLoading: false,
@@ -28,8 +34,8 @@ vi.mock('@/context/AuthContext', () => ({
     signOut: async () => {},
     clearAuthError: () => {},
     refreshCurrentUser: async () => {},
-  }),
-}));
+  };
+}
 
 import { App } from '../../App';
 import { preloadAllPages } from '@/lib/lazyPage';
@@ -58,21 +64,19 @@ const ROUTES = [
   '/marketing', '/marketing/blogs', '/marketing/blogs/new', '/marketing/blogs/missing-id',
   '/marketing/careers', '/marketing/careers/new', '/marketing/careers/missing-id',
   '/marketing/partners', '/marketing/projects', '/marketing/projects/missing-id', '/marketing/tasks', '/marketing/tasks?scope=review', '/marketing/social', '/marketing/team', '/hr', '/hr/employees', '/hr/applications', '/hr/applications/missing',
-  '/hr/leave', '/finance', '/finance/billing', '/support', '/support/tickets',
-  '/marketing/partners', '/hr', '/hr/employees', '/hr/applications', '/hr/applications/missing',
   '/hr/leave', '/finance', '/finance/billing', '/finance/partner-fields', '/support', '/support/tickets',
   '/support/tickets/00000000-0000-4000-8000-000000000000', '/support/inquiries',
   '/support/consultations', '/support/product-queries', '/blogs', '/editor', '/careers',
   '/career-editor', '/career-applications', '/partners', '/partner-onboarding',
   '/partner-announcements', '/billing', '/inquiries', '/consultations', '/product-queries',
-  '/support/not-a-uuid', '/team', '/me/leave', '/me/requests', '/profile', '/me/profile',
+  '/support/not-a-uuid', '/team', '/team/handover', '/team/handover?tab=history', '/me/leave', '/profile', '/me/profile',
   '/hr/recruitment', '/hr/recruitment/applications', '/hr/recruitment/applications?view=board',
   '/hr/recruitment/applications/missing', '/hr/recruitment/jobs', '/hr/recruitment/jobs/new',
   '/hr/recruitment/jobs/missing', '/hr/recruitment/interviews', '/hr/recruitment/approvals',
   '/hr/recruitment/templates', '/hr/recruitment/settings', '/hr/recruitment/onboarding',
   '/hr/recruitment/onboarding/missing', `/onboarding/${'c'.repeat(64)}`,
   '/hr/directory', '/hr/directory/missing', '/hr/attendance', '/hr/payroll', '/hr/performance', '/hr/analytics',
-  '/me/attendance', '/me/payslips', '/me/performance',
+  '/me/attendance', '/me/payslips',
   '/apply', '/apply/missing', `/offer/${'a'.repeat(64)}`,
   '/totally/unknown',
 ];

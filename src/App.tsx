@@ -17,7 +17,7 @@ import { EmployeeDirectoryPage } from './pages/hr/workspace/EmployeeDirectoryPag
 import { EmployeeProfilePage } from './pages/hr/workspace/EmployeeProfilePage';
 import { HrAttendancePage, MyAttendancePage } from './pages/hr/workspace/AttendancePages';
 import { HrPayrollPage, MyPayslipsPage } from './pages/hr/workspace/PayrollPages';
-import { HrPerformancePage, MyPerformancePage } from './pages/hr/workspace/PerformancePages';
+import { HrPerformancePage } from './pages/hr/workspace/PerformancePages';
 import { HrAnalyticsPage } from './pages/hr/workspace/HrAnalyticsPage';
 import { RecruitmentLayout } from './pages/hr/recruitment/RecruitmentLayout';
 import { RecruitmentOverviewPage } from './pages/hr/recruitment/RecruitmentOverviewPage';
@@ -34,6 +34,7 @@ import { OnboardingPortalPage } from './pages/public/OnboardingPortalPage';
 import { OnboardingDetailPage, OnboardingListPage } from './pages/hr/recruitment/OnboardingPages';
 import { useAuth } from './context/AuthContext';
 import { LoginPage } from './pages/LoginPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { PERMISSIONS, departmentHomePath } from './lib/rbac';
 import { lazyPage } from './lib/lazyPage';
 
@@ -54,6 +55,7 @@ const MyProfilePage = lazyPage(() => import('./pages/MyProfilePage'), 'MyProfile
 const PartnerOnboardingPage = lazyPage(() => import('./pages/sales/PartnerOnboardingPage'), 'PartnerOnboardingPage');
 const PartnerAnnouncementsPage = lazyPage(() => import('./pages/PartnerAnnouncementsPage'), 'PartnerAnnouncementsPage');
 const TeamLeadWorkspacePage = lazyPage(() => import('./pages/TeamLeadWorkspacePage'), 'TeamLeadWorkspacePage');
+const EmployeeHandoverPage = lazyPage(() => import('./pages/team/EmployeeHandoverPage'), 'EmployeeHandoverPage');
 const BlogsPage = lazyPage(() => import('./pages/marketing/BlogsPage'), 'BlogsPage');
 const BlogEditorPage = lazyPage(() => import('./pages/marketing/BlogEditorPage'), 'BlogEditorPage');
 const CareersPage = lazyPage(() => import('./pages/marketing/CareersPage'), 'CareersPage');
@@ -137,7 +139,7 @@ export const App: React.FC = () => {
       >
         <Route path="/" element={<DepartmentHomeRedirect />} />
 
-        {/* Admin (All Departments) ? strictly org_role === 'admin' */}
+        {/* Admin (All Departments): strictly org_role === 'admin' */}
         <Route
           path="/admin"
           element={
@@ -196,9 +198,9 @@ export const App: React.FC = () => {
         <Route
           path="/admin/team"
           element={
-            <RoleGuard requiredOrgRole={['admin', 'team_lead']}>
+            <AdminGuard>
               <TeamPage />
-            </RoleGuard>
+            </AdminGuard>
           }
         />
         <Route
@@ -640,6 +642,15 @@ export const App: React.FC = () => {
           }
         />
 
+        <Route
+          path="/team/handover"
+          element={
+            <RoleGuard requiredOrgRole={['admin', 'team_lead']}>
+              <EmployeeHandoverPage />
+            </RoleGuard>
+          }
+        />
+
         {/* Common Employee Self-Service */}
         <Route
           path="/me/attendance"
@@ -670,24 +681,6 @@ export const App: React.FC = () => {
           }
         />
         <Route
-          path="/me/performance"
-          element={
-            <RoleGuard>
-              <HrmsFeatureGate fallback="/overview">
-                <MyPerformancePage />
-              </HrmsFeatureGate>
-            </RoleGuard>
-          }
-        />
-        <Route
-          path="/me/requests"
-          element={
-            <RoleGuard requiredPermission={PERMISSIONS.REQUEST_CREATE}>
-              <DepartmentWorkspacePage view="me-requests" />
-            </RoleGuard>
-          }
-        />
-        <Route
           path="/profile"
           element={
             <RoleGuard requiredPermission={PERMISSIONS.PROFILE_VIEW_OWN}>
@@ -696,10 +689,8 @@ export const App: React.FC = () => {
           }
         />
         <Route path="/me/profile" element={<Navigate to="/profile" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Route>
-
-      {/* 404 Catch-All */}
-      <Route path="*" element={<DepartmentHomeRedirect />} />
     </Routes>
   );
 };
