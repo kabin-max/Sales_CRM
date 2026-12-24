@@ -170,7 +170,7 @@ export const OnboardingPortalPage: React.FC = () => {
                   <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                     <LockKey size={16} /> Identity and bank details
                   </h2>
-                  <p className="text-xs text-slate-500">Stored securely and visible only to HR administrators. Values already on file are not shown again; type a new value only to change one.</p>
+                  <p className="text-xs text-slate-500">Stored securely. HR administrators can see them, and Finance can see your bank details and PAN to pay your salary. Values already on file are not shown again; type a new value only to change one.</p>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {SENSITIVE.map((f) => (
                       <label key={f.key} className="block">

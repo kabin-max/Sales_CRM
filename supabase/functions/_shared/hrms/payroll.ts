@@ -1,17 +1,21 @@
 /**
  * HRMS — Phase 8: Salary Structures & Monthly Nepal SSF Payroll Management.
  *
- * Workflow:
- *   Attendance Data -> Approved Leave -> Overtime -> Gross Salary Calculation ->
- *   Applicable Deductions (SSF + Nepal Progressive Tax + Unpaid Leave + Custom) ->
- *   Net Salary -> HR Verification -> Finance Approval -> Payment Processing ->
- *   Payslip PDF Generation & Employee Notification.
+ * Workflow: HR sets each salary once and edits it when it changes. Finance opens
+ * the month's salary sheet (salarySheet.ts), selects employees and pays them; the
+ * payslip is calculated and issued at that moment. HR prepares nothing monthly.
+ *
+ * Calculation: attendance, approved leave and overtime stipends -> gross ->
+ * deductions (SSF, Nepal progressive tax, unpaid days, custom) -> net.
+ *
+ * The older run workflow (draft -> HR verify -> Finance approve -> paid) stays in
+ * the API for runs prepared that way; the app no longer starts one.
  *
  * Security & Compliance:
  *   * Nepal tax slabs and SSF rates are NEVER hardcoded; they live in
  *     `hr_payroll_config` and must be explicitly validated against current
  *     regulations (`validated_for_payroll = true`) before generating a run.
- *   * HR Admin manages salary structures and verifies payroll runs.
+ *   * HR Admin manages salary structures.
  *   * Finance controls payment authorization (`finance_approved`) and payment
  *     completion (`paid` with payment reference).
  *   * Every Finance member can open the full bank details for a run; each opening
@@ -40,6 +44,7 @@ import {
   type PayrollConfig,
   type PayrollRun,
   type Payslip,
+  type SalaryAdjustment,
   type SalaryStructure,
   type SensitiveAccessLog,
   type SensitiveInfo,
@@ -48,7 +53,7 @@ import {
 
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 function parseNamedAmounts(raw: unknown, fieldName: string): NamedAmount[] {
   if (!raw) return [];
@@ -393,13 +398,206 @@ function computePayslipNumbers(params: {
   };
 }
 
+/** HR's changes to one employee's pay for one month; null keeps the automatic value. */
+export type PayChanges = Pick<SalaryAdjustment, 'bonus' | 'incentive' | 'absent_days' | 'unpaid_leave_days'>;
+
+export type PayslipFigures = Omit<
+  Payslip,
+  | 'id' | 'run_id' | 'payslip_code' | 'status' | 'payment_reference' | 'payment_method' | 'on_hold' | 'payment_note'
+  | 'paid_bank_name' | 'paid_account_last4' | 'paid_at' | 'pdf_path' | 'notified_at' | 'created_at' | 'updated_at'
+>;
+
+export interface PayCalculation {
+  figures: PayslipFigures;
+  /** Approved overtime stipends paid by this payslip. */
+  stipends: OvertimeRequest[];
+}
+
+export interface PayMonth {
+  year: number;
+  month: number;
+  period_start: string;
+  period_end: string;
+  /** Everyone with something to calculate this month. */
+  eligible: string[];
+  /** null when the employee has no salary for this month. */
+  calculate(profileId: string, changes?: PayChanges | null): PayCalculation | null;
+}
+
+/** The salary in force on `day`: a raise dated next month does not change this month's pay. */
+function salaryOn(rows: readonly SalaryStructure[], day: string): SalaryStructure | null {
+  return (
+    rows
+      .filter((s) => s.effective_from <= day && (!s.effective_to || s.effective_to > day))
+      .sort((a, b) => Number(b.is_current) - Number(a.is_current) || b.created_at.localeCompare(a.created_at))[0] ?? null
+  );
+}
+
+/** Loads what a month's pay is calculated from. Does not check the caller. */
+export async function loadPayMonth(ctx: HrContext, config: PayrollConfig, year: number, month: number): Promise<PayMonth> {
+  const [attSummary, salaries, empRecords, approvedOvertime, dir] = await Promise.all([
+    monthlyAttendanceSummary(ctx, year, month),
+    ctx.repo.list<SalaryStructure>('hr_salary_structures'),
+    ctx.repo.list<EmployeeRecord>('hr_employee_records'),
+    ctx.repo.list<OvertimeRequest>('hr_overtime_requests', { status: 'approved', payslip_id: null }),
+    ctx.directory(),
+  ]);
+  const periodEnd = attSummary.period_end;
+  const byProfile = new Map<string, SalaryStructure[]>();
+  for (const s of salaries) byProfile.set(s.profile_id, [...(byProfile.get(s.profile_id) ?? []), s]);
+  const recByProfile = new Map(empRecords.map((r) => [r.profile_id, r]));
+  const joinsLater = new Set(dir.filter((p) => p.joined_on && p.joined_on > periodEnd).map((p) => p.id));
+  const attByProfile = new Map(attSummary.rows.filter((r) => !joinsLater.has(r.profile_id)).map((r) => [r.profile_id, r]));
+  // Overtime is paid only through approved stipend requests. One approved
+  // after its own month was paid is picked up by the next payslip.
+  const due = approvedOvertime.filter((o) => o.year < year || (o.year === year && o.month <= month));
+
+  const calculate = (profileId: string, changes?: PayChanges | null): PayCalculation | null => {
+    const attendance = attByProfile.get(profileId);
+    const stipends = due.filter((o) => o.profile_id === profileId);
+    // Someone who has left still gets their approved stipend, on a payslip with
+    // nothing else on it: their final salary is not calculated here.
+    if (!attendance && !stipends.length) return null;
+    const rows = byProfile.get(profileId) ?? [];
+    const current = salaryOn(rows, periodEnd) ?? (attendance ? null : rows.find((s) => s.is_current) ?? null);
+    if (!current) return null;
+    const sal = attendance ? current : stipendOnly(current);
+    const att = attendance ?? { working_days: 0, present_days: 0, paid_leave_days: 0, unpaid_leave_days: 0, absent_days: 0 };
+    const rec = recByProfile.get(profileId);
+    const unpaidLeaveDays = changes?.unpaid_leave_days ?? att.unpaid_leave_days;
+    const absentDays = changes?.absent_days ?? att.absent_days;
+    const nums = computePayslipNumbers({
+      salary: sal,
+      config,
+      maritalStatus: rec?.marital_status ?? 'single',
+      ssfEnrolled: rec?.ssf_enrolled ?? true,
+      workingDays: att.working_days,
+      presentDays: att.present_days,
+      paidLeaveDays: att.paid_leave_days,
+      unpaidLeaveDays,
+      absentDays,
+      overtimePay: stipends.reduce((s, o) => s + Number(o.amount), 0),
+      bonus: changes?.bonus ?? Number(sal.default_bonus ?? 0),
+      incentive: changes?.incentive ?? Number(sal.default_incentive ?? 0),
+      otherDeductions: Array.isArray(sal.custom_deductions) ? sal.custom_deductions : [],
+    });
+    return {
+      stipends,
+      figures: {
+        profile_id: profileId,
+        org_department_id: rec?.org_department_id ?? null,
+        year,
+        month,
+        currency: sal.currency || config.currency,
+        working_days: att.working_days,
+        present_days: att.present_days,
+        paid_leave_days: att.paid_leave_days,
+        unpaid_leave_days: unpaidLeaveDays,
+        absent_days: absentDays,
+        overtime_hours: round2(stipends.reduce((s, o) => s + Number(o.overtime_minutes), 0) / 60),
+        ...nums,
+      },
+    };
+  };
+
+  return {
+    year,
+    month,
+    period_start: attSummary.period_start,
+    period_end: periodEnd,
+    eligible: [...byProfile.keys()].filter((id) => calculate(id)),
+    calculate,
+  };
+}
+
+export async function insertPayrollRun(
+  ctx: HrContext,
+  config: PayrollConfig,
+  period: PayMonth,
+  status: 'draft' | 'finance_approved',
+  notes: string | null = null,
+): Promise<PayrollRun> {
+  const mm = String(period.month).padStart(2, '0');
+  const seq = await ctx.repo.nextNumber(`payroll:${period.year}-${mm}`);
+  const nowIso = ctx.iso();
+  const approved = status === 'finance_approved';
+  return ctx.repo.insert<PayrollRun>('hr_payroll_runs', {
+    run_code: seq === 1 ? `PAY-${period.year}-${mm}` : `PAY-${period.year}-${mm}-${seq}`,
+    year: period.year,
+    month: period.month,
+    period_start: period.period_start,
+    period_end: period.period_end,
+    currency: config.currency,
+    status,
+    total_gross: 0,
+    total_deductions: 0,
+    total_employer_ssf: 0,
+    total_net: 0,
+    employee_count: 0,
+    config_snapshot: {
+      fiscal_year: config.fiscal_year,
+      scheme: config.scheme,
+      ssf_employee_rate: config.ssf_employee_rate,
+      ssf_employer_rate: config.ssf_employer_rate,
+      ssf_apply_on: config.ssf_apply_on,
+      working_days_basis: config.working_days_basis,
+      validated_at: config.validated_at,
+    },
+    prepared_by: ctx.actor.profile_id,
+    verified_by: null,
+    verified_at: null,
+    approved_by: approved ? ctx.actor.profile_id : null,
+    approved_at: approved ? nowIso : null,
+    paid_by: null,
+    paid_at: null,
+    payment_reference: null,
+    payment_method: null,
+    ssf_deposit_amount: null,
+    ssf_deposit_date: null,
+    ssf_deposit_reference: null,
+    ssf_deposited_by: null,
+    ssf_deposited_at: null,
+    notes,
+    created_at: nowIso,
+    updated_at: nowIso,
+  });
+}
+
+/** Saves a payslip and links the stipends it pays, so they are paid once. */
+export async function insertPayslip(ctx: HrContext, run: PayrollRun, calc: PayCalculation, status: 'draft' | 'approved'): Promise<Payslip> {
+  const mm = String(run.month).padStart(2, '0');
+  const seq = await ctx.repo.nextNumber(`payslip:${run.year}-${mm}`);
+  const nowIso = ctx.iso();
+  const slip = await ctx.repo.insert<Payslip>('hr_payslips', {
+    run_id: run.id,
+    payslip_code: `SLIP-${run.year}${mm}-${String(seq).padStart(4, '0')}`,
+    ...calc.figures,
+    status,
+    payment_reference: null,
+    payment_method: null,
+    on_hold: false,
+    payment_note: null,
+    paid_bank_name: null,
+    paid_account_last4: null,
+    paid_at: null,
+    pdf_path: null,
+    notified_at: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  });
+  for (const o of calc.stipends) {
+    await ctx.repo.update<OvertimeRequest>('hr_overtime_requests', o.id, { payslip_id: slip.id, updated_at: nowIso }, o.version);
+  }
+  return slip;
+}
+
 function ssfDueFor(slips: readonly Payslip[]): { employee: number; employer: number; total: number } {
   const employee = round2(slips.reduce((s, p) => s + Number(p.ssf_employee), 0));
   const employer = round2(slips.reduce((s, p) => s + Number(p.ssf_employer), 0));
   return { employee, employer, total: round2(employee + employer) };
 }
 
-async function refreshRunTotals(ctx: HrContext, runId: string): Promise<PayrollRun> {
+export async function refreshRunTotals(ctx: HrContext, runId: string): Promise<PayrollRun> {
   const slips = await ctx.repo.list<Payslip>('hr_payslips', { run_id: runId });
   const run = await ctx.repo.get<PayrollRun>('hr_payroll_runs', runId);
   if (!run) throw notFound('The payroll run');
@@ -547,129 +745,14 @@ export async function generatePayrollRun(ctx: HrContext, body: unknown): Promise
     throw conflict(`A payroll run for ${MONTH_NAMES[month - 1]} ${year} already exists.`);
   }
 
-  const [attSummary, salaries, empRecords, approvedOvertime] = await Promise.all([
-    monthlyAttendanceSummary(ctx, year, month),
-    ctx.repo.list<SalaryStructure>('hr_salary_structures', { is_current: true }),
-    ctx.repo.list<EmployeeRecord>('hr_employee_records'),
-    ctx.repo.list<OvertimeRequest>('hr_overtime_requests', { status: 'approved', payslip_id: null }),
-  ]);
-
-  const salByProfile = new Map(salaries.map((s) => [s.profile_id, s]));
-  const recByProfile = new Map(empRecords.map((r) => [r.profile_id, r]));
-  const attByProfile = new Map(attSummary.rows.map((r) => [r.profile_id, r]));
-
-  const isDue = (o: OvertimeRequest) => o.year < year || (o.year === year && o.month <= month);
-  // Someone who has left still gets their approved stipend, on a payslip with
-  // nothing else on it: their final salary is not calculated here.
-  const owed = new Set(approvedOvertime.filter(isDue).map((o) => o.profile_id));
-  const eligible = salaries.filter((s) => attByProfile.has(s.profile_id) || owed.has(s.profile_id));
+  const payMonth = await loadPayMonth(ctx, config, year, month);
+  const eligible = payMonth.eligible;
   if (!eligible.length) {
     throw new HrError(422, 'NO_SALARY_STRUCTURES', 'Configure at least one active employee salary structure before running payroll.', { fields: {} });
   }
 
-  const mm = String(month).padStart(2, '0');
-  const seq = await ctx.repo.nextNumber(`payroll:${year}-${mm}`);
-  const runCode = seq === 1 ? `PAY-${year}-${mm}` : `PAY-${year}-${mm}-${seq}`;
-  const nowIso = ctx.iso();
-
-  const run = await ctx.repo.insert<PayrollRun>('hr_payroll_runs', {
-    run_code: runCode,
-    year,
-    month,
-    period_start: attSummary.period_start,
-    period_end: attSummary.period_end,
-    currency: config.currency,
-    status: 'draft',
-    total_gross: 0,
-    total_deductions: 0,
-    total_employer_ssf: 0,
-    total_net: 0,
-    employee_count: 0,
-    config_snapshot: {
-      fiscal_year: config.fiscal_year,
-      scheme: config.scheme,
-      ssf_employee_rate: config.ssf_employee_rate,
-      ssf_employer_rate: config.ssf_employer_rate,
-      ssf_apply_on: config.ssf_apply_on,
-      working_days_basis: config.working_days_basis,
-      validated_at: config.validated_at,
-    },
-    prepared_by: ctx.actor.profile_id,
-    verified_by: null,
-    verified_at: null,
-    approved_by: null,
-    approved_at: null,
-    paid_by: null,
-    paid_at: null,
-    payment_reference: null,
-    payment_method: null,
-    ssf_deposit_amount: null,
-    ssf_deposit_date: null,
-    ssf_deposit_reference: null,
-    ssf_deposited_by: null,
-    ssf_deposited_at: null,
-    notes,
-    created_at: nowIso,
-    updated_at: nowIso,
-  });
-
-  for (const current of eligible) {
-    const attendance = attByProfile.get(current.profile_id);
-    const sal = attendance ? current : stipendOnly(current);
-    const att = attendance ?? { working_days: 0, present_days: 0, paid_leave_days: 0, unpaid_leave_days: 0, absent_days: 0 };
-    const rec = recByProfile.get(sal.profile_id);
-    // Overtime is paid only through approved stipend requests. One approved
-    // after its own month's payroll is picked up by the next run.
-    const stipends = approvedOvertime.filter((o) => o.profile_id === sal.profile_id && isDue(o));
-    const overtimeHours = round2(stipends.reduce((s, o) => s + Number(o.overtime_minutes), 0) / 60);
-    const nums = computePayslipNumbers({
-      salary: sal,
-      config,
-      maritalStatus: rec?.marital_status ?? 'single',
-      ssfEnrolled: rec?.ssf_enrolled ?? true,
-      workingDays: att.working_days,
-      presentDays: att.present_days,
-      paidLeaveDays: att.paid_leave_days,
-      unpaidLeaveDays: att.unpaid_leave_days,
-      absentDays: att.absent_days,
-      overtimePay: stipends.reduce((s, o) => s + Number(o.amount), 0),
-      bonus: Number(sal.default_bonus ?? 0),
-      incentive: Number(sal.default_incentive ?? 0),
-      otherDeductions: Array.isArray(sal.custom_deductions) ? sal.custom_deductions : [],
-    });
-    const slipSeq = await ctx.repo.nextNumber(`payslip:${year}-${mm}`);
-    const slip = await ctx.repo.insert<Payslip>('hr_payslips', {
-      run_id: run.id,
-      payslip_code: `SLIP-${year}${mm}-${String(slipSeq).padStart(4, '0')}`,
-      profile_id: sal.profile_id,
-      org_department_id: rec?.org_department_id ?? null,
-      year,
-      month,
-      currency: sal.currency || config.currency,
-      working_days: att.working_days,
-      present_days: att.present_days,
-      paid_leave_days: att.paid_leave_days,
-      unpaid_leave_days: att.unpaid_leave_days,
-      absent_days: att.absent_days,
-      overtime_hours: overtimeHours,
-      ...nums,
-      status: 'draft',
-      payment_reference: null,
-      payment_method: null,
-      on_hold: false,
-      payment_note: null,
-      paid_bank_name: null,
-      paid_account_last4: null,
-      paid_at: null,
-      pdf_path: null,
-      notified_at: null,
-      created_at: nowIso,
-      updated_at: nowIso,
-    });
-    for (const o of stipends) {
-      await ctx.repo.update<OvertimeRequest>('hr_overtime_requests', o.id, { payslip_id: slip.id, updated_at: nowIso }, o.version);
-    }
-  }
+  const run = await insertPayrollRun(ctx, config, payMonth, 'draft', notes);
+  for (const profileId of eligible) await insertPayslip(ctx, run, payMonth.calculate(profileId)!, 'draft');
 
   await refreshRunTotals(ctx, run.id);
   return getPayrollRun(ctx, run.id);
@@ -695,10 +778,10 @@ export async function adjustPayslip(ctx: HrContext, payslipId: string, body: unk
   const otherDeductions = 'other_deductions' in raw ? parseNamedAmounts(raw.other_deductions, 'other_deductions') : (slip.other_deductions ?? []);
   const [config, salaries, empRecords] = await Promise.all([
     getPayrollConfig(ctx),
-    ctx.repo.list<SalaryStructure>('hr_salary_structures', { profile_id: slip.profile_id, is_current: true }),
+    ctx.repo.list<SalaryStructure>('hr_salary_structures', { profile_id: slip.profile_id }),
     ctx.repo.list<EmployeeRecord>('hr_employee_records', { profile_id: slip.profile_id }),
   ]);
-  const sal = salaries[0];
+  const sal = salaryOn(salaries, run.period_end) ?? salaries.find((s) => s.is_current);
   if (!sal) throw notFound('The employee salary structure');
   const rec = empRecords[0];
 
@@ -849,14 +932,14 @@ export async function advancePayrollRun(ctx: HrContext, runId: string, body: unk
 
 const PAYMENT_METHODS = ['bank_transfer', 'cheque', 'cash', 'other'] as const;
 
-interface PaymentInput {
+export interface PaymentInput {
   reference: string | null;
   method: (typeof PAYMENT_METHODS)[number];
   paidAt: string;
 }
 
 /** Reads the shared payment fields; the date defaults to now and may not be in the future. */
-function readPayment(ctx: HrContext, f: Fields): PaymentInput {
+export function readPayment(ctx: HrContext, f: Fields): PaymentInput {
   const reference = f.text('payment_reference', { max: 120 });
   const method = f.oneOf('payment_method', PAYMENT_METHODS) ?? 'bank_transfer';
   const date = f.date('payment_date', { label: 'Payment date' });
@@ -866,9 +949,10 @@ function readPayment(ctx: HrContext, f: Fields): PaymentInput {
 
 /**
  * Pays the given payslips, issues their PDFs and tells the employees. The run
- * becomes `paid` once nobody in it is left unpaid.
+ * becomes `paid` once nobody in it is left unpaid, unless `keepOpen` says that
+ * other employees are still to be paid for the month.
  */
-async function payPayslips(ctx: HrContext, run: PayrollRun, due: Payslip[], payment: PaymentInput, note: string | null): Promise<void> {
+export async function payPayslips(ctx: HrContext, run: PayrollRun, due: Payslip[], payment: PaymentInput, note: string | null, keepOpen = false): Promise<void> {
   const nowIso = ctx.iso();
   const periodLabel = `${MONTH_NAMES[(run.month - 1) % 12] ?? run.month} ${run.year}`;
   const [settings, dir, empRecs, depts, desigs, bankRows] = await Promise.all([
@@ -930,6 +1014,7 @@ async function payPayslips(ctx: HrContext, run: PayrollRun, due: Payslip[], paym
     }
   }
 
+  if (keepOpen) return;
   const all = await ctx.repo.list<Payslip>('hr_payslips', { run_id: run.id });
   if (all.some((s) => s.status !== 'paid')) return;
   // The run keeps a reference only when one covers everybody.
@@ -980,8 +1065,7 @@ export async function updatePayslipPayment(ctx: HrContext, payslipId: string, bo
   return getPayrollRun(ctx, run.id);
 }
 
-export interface RunBankDetail {
-  payslip_id: string;
+export interface BankDetail {
   profile_id: string;
   bank_name: string | null;
   bank_branch: string | null;
@@ -992,13 +1076,18 @@ export interface RunBankDetail {
 }
 
 /** Full bank details for everyone in a run. Each employee opened is logged. */
-export async function getRunBankDetails(ctx: HrContext, runId: string): Promise<RunBankDetail[]> {
+export async function getRunBankDetails(ctx: HrContext, runId: string): Promise<BankDetail[]> {
   const roles = await ctx.roles();
   ensure(roles.isFinance || roles.isHrAdmin, 'Only Finance or an HR administrator can view employee bank details.');
   const run = await ctx.repo.get<PayrollRun>('hr_payroll_runs', runId);
   if (!run) throw notFound('The payroll run');
-  const [slips, infos, recs] = await Promise.all([
-    ctx.repo.list<Payslip>('hr_payslips', { run_id: runId }),
+  const slips = await ctx.repo.list<Payslip>('hr_payslips', { run_id: runId });
+  return openBankDetails(ctx, slips.map((s) => s.profile_id), `Salary payment for ${run.run_code}`);
+}
+
+/** Reads and logs full bank details. The caller checks access first. */
+export async function openBankDetails(ctx: HrContext, profileIds: readonly string[], purpose: string): Promise<BankDetail[]> {
+  const [infos, recs] = await Promise.all([
     ctx.repo.list<SensitiveInfo>('hr_sensitive_info'),
     ctx.repo.list<EmployeeRecord>('hr_employee_records'),
   ]);
@@ -1007,34 +1096,33 @@ export async function getRunBankDetails(ctx: HrContext, runId: string): Promise<
 
   // Logged before anything is returned.
   await Promise.all(
-    slips.map((s) => {
-      const info = infoByProfile.get(s.profile_id);
+    profileIds.map((id) => {
+      const info = infoByProfile.get(id);
       const seen = FINANCE_SENSITIVE_FIELDS.filter((k) => Boolean(info?.[k]));
       if (!info || !seen.length) return null;
       return ctx.repo.insert<SensitiveAccessLog>('hr_sensitive_access_log', {
         onboarding_id: info.onboarding_id ?? null,
-        profile_id: s.profile_id,
+        profile_id: id,
         subject: 'payroll_bank_details',
         accessed_by: ctx.actor.profile_id,
         accessed_by_email: ctx.actor.email,
-        purpose: `Salary payment for ${run.run_code}`,
+        purpose,
         fields: seen,
         created_at: ctx.iso(),
       });
     }),
   );
 
-  return slips.map((s) => {
-    const info = infoByProfile.get(s.profile_id);
+  return profileIds.map((id) => {
+    const info = infoByProfile.get(id);
     return {
-      payslip_id: s.id,
-      profile_id: s.profile_id,
+      profile_id: id,
       bank_name: info?.bank_name ?? null,
       bank_branch: info?.bank_branch ?? null,
       bank_account_name: info?.bank_account_name ?? null,
       bank_account_no: info?.bank_account_no ?? null,
       pan_no: info?.pan_no ?? null,
-      ssf_number: recByProfile.get(s.profile_id)?.ssf_number ?? null,
+      ssf_number: recByProfile.get(id)?.ssf_number ?? null,
     };
   });
 }

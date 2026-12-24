@@ -149,7 +149,7 @@ in the dev Team page with the requested company email and run
 - **Overtime stipends (requested on `/me/attendance`; reviewed on `/team` and `/hr/payroll`, migration 035)**:
   time beyond `hr_attendance_settings.stipend_after_hours` (default 6) on days checked in as
   Office, calculated from attendance. Employees request a finished month → Team Lead → HR
-  administrator. Payroll pays overtime **only** from approved requests (the next generated run
+  administrator. Payroll pays overtime **only** from approved requests (the next payslip
   includes them); it no longer pays hours over `standard_hours` automatically. Apply 035
   before redeploying the `hrms` function: payroll reads the new table. With no team lead
   left to review, HR decides. Someone who left still gets an approved stipend, on a payslip
@@ -164,16 +164,30 @@ in the dev Team page with the requested company email and run
   `leave_balances`, and `leave_requests`. Approved leave syncs to attendance without
   double-counting absence in payroll.
 - **Payroll (`/hr/payroll`, `/me/payslips`)**: Monthly payroll in NPR with configurable
-  Nepal tax slabs and SSF rates in `hr_payroll_config` (must be validated before
-  generating runs). Workflow: Draft → HR Verify → Finance Approve → Finance Mark Paid →
-  PDF payslips (`payslips/` in `hr-private`) & email notification.
+  Nepal tax slabs and SSF rates in `hr_payroll_config` (must be validated before paying).
+  HR sets each salary structure once and edits it when it changes; there is no monthly HR
+  step. Under **Pay Salaries**, Finance sees every employee for the month with pay calculated
+  live from the salary, attendance and approved overtime, and the Finance Team Lead pays the
+  selected ones. That creates the PDF payslips (`payslips/` in `hr-private`) and emails.
+  A month is paid at the salary in force on its last day.
+- **Salary setup for new employees (migration 041)**: HR has 7 days from the joining date to complete
+  the bank details, bank document and salary. **Salary Structures** lists what is missing; the
+  scheduled job reminds HR when setup opens, two days before the deadline, and once when it is
+  late (administrators too). 041 makes a bank document required in onboarding. The first salary
+  starts from the accepted offer and the joining date.
+- **Month exceptions (migration 040)**: `hr_salary_adjustments` keeps HR's one-off change for a
+  month and Finance's hold. Apply 040 before redeploying `hrms`. The older run endpoints
+  (`/payroll/runs` generate, verify, approve) still work, but the app no longer uses them;
+  payslips prepared that way are paid from the same screen.
 - **Salary payments (migration 038)**: every Finance member (and HR administrators) can open the
-  full bank details, PAN and SSF number of everyone in a run; each opening is written to
-  `hr_sensitive_access_log`. Citizenship details stay with HR administrators. The Finance Team
-  Lead records payments per employee (reference, method, date) or for everyone pending, can hold
-  a payment, and records the month's Social Security Fund deposit. The run becomes `paid` when
-  nobody is left unpaid; once any payment is recorded it can't return to draft. The payslip shows
-  the bank (last four digits), SSF and tax split. Apply 038 before redeploying `hrms`.
+  employees' full bank details, PAN and SSF number; each opening is written to
+  `hr_sensitive_access_log`. Citizenship details stay with HR administrators. **Payment History**
+  lists each month and records its Social Security Fund deposit. The month becomes `paid` when
+  nobody is left unpaid. The payslip shows the bank (last four digits), SSF and tax split.
+  Apply 038 before redeploying `hrms`.
+- **Security fixes (migration 039)**: closes the internal handover helpers to API callers and removes
+  offer / onboarding link tokens from saved emails. Redeploy `hrms` first, so no new links are saved,
+  then apply 039.
 - **Performance (`/hr/performance`; employees see their review on `/overview`)**: Goals & KPIs, review cycles
   (self → manager → HR → management approval), and confidential PIPs.
 - **HR Analytics (`/hr/analytics`)**: Cross-module workforce, recruitment, attendance,

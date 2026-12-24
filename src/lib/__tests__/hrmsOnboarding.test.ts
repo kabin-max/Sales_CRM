@@ -99,6 +99,15 @@ describe('HRMS onboarding', () => {
     await expect(hrApi.startOnboarding(appId, d)).rejects.toMatchObject({ code: 'ONBOARDING_EXISTS' });
     const token = linkFrom('Complete your onboarding', 'onboarding');
 
+    // Offer and onboarding links reach the candidate only, never the staff-visible history
+    const saved = await repo.list<{ subject: string; body_text: string }>('hr_email_messages', { application_id: appId });
+    expect(saved.some((e) => e.body_text.includes('/onboarding/[link removed]'))).toBe(true);
+    expect(saved.some((e) => e.body_text.includes('/offer/[link removed]'))).toBe(true);
+    expect(JSON.stringify(saved)).not.toMatch(/[a-f0-9]{64}/i);
+    const detail = await hrApi.application(appId);
+    expect(detail.emails.length).toBeGreaterThan(0);
+    for (const e of detail.emails) expect(e).not.toHaveProperty('body_text');
+
     // The new hire fills in the form through the secure link
     let pub = await hrApi.publicOnboarding(token);
     expect(pub.editable).toBe(true);
@@ -116,7 +125,7 @@ describe('HRMS onboarding', () => {
 
     await expect(hrApi.uploadOnboardingDocument(token, 'photo', { name: 'x.exe', type: 'application/x-msdownload', data: btoa('MZ') })).rejects.toMatchObject({ status: 422 });
     await expect(hrApi.uploadOnboardingDocument(token, 'photo', { name: 'fake.png', type: 'image/png', data: PDF })).rejects.toMatchObject({ status: 422 });
-    for (const t of ['citizenship', 'academic']) await hrApi.uploadOnboardingDocument(token, t, { name: `${t}.pdf`, type: 'application/pdf', data: PDF });
+    for (const t of ['citizenship', 'bank_document', 'academic']) await hrApi.uploadOnboardingDocument(token, t, { name: `${t}.pdf`, type: 'application/pdf', data: PDF });
     pub = await hrApi.uploadOnboardingDocument(token, 'photo', { name: 'me.png', type: 'image/png', data: PNG });
     expect(pub.missing).toEqual([]);
     pub = await hrApi.submitOnboarding(token);
@@ -183,6 +192,11 @@ describe('HRMS onboarding', () => {
     const sys = new HrContext({ actor: SYSTEM_ACTOR, repo, files: memoryFileStore(), mailer, now: () => NOW });
     expect((await runScheduled(sys)).accounts_linked).toBe(1);
     expect((await runScheduled(sys)).accounts_linked).toBe(0);
+    // Bank details and document came with the onboarding; the salary is left for HR, starting from the offer.
+    as('hr-lead');
+    expect((await hrApi.salarySetup()).find((r) => r.profile_id === 'sita-1')).toMatchObject({
+      joined_on: '2027-01-05', due_on: '2027-01-12', overdue: false, missing: ['salary'], offer: { basic_salary: 90000 },
+    });
     as('hr-emp');
     det = await hrApi.onboarding(id);
     expect(det.onboarding).toMatchObject({ status: 'completed', profile_id: 'sita-1' });
@@ -201,7 +215,7 @@ describe('HRMS onboarding', () => {
     const o = await hrApi.startOnboarding(appId, { ...(await hrApi.onboardingDefaults(appId)), requested_company_email: 'sita@digosolution.com' });
     const token = linkFrom('Complete your onboarding', 'onboarding');
     await hrApi.savePublicOnboarding(token, { ...PERSONAL, ...SENSITIVE });
-    for (const t of ['citizenship', 'academic', 'photo']) await hrApi.uploadOnboardingDocument(token, t, { name: `${t}.pdf`, type: 'application/pdf', data: PDF });
+    for (const t of ['citizenship', 'bank_document', 'academic', 'photo']) await hrApi.uploadOnboardingDocument(token, t, { name: `${t}.pdf`, type: 'application/pdf', data: PDF });
     await hrApi.submitOnboarding(token);
     as('hr-lead');
     for (const doc of (await hrApi.onboarding(o.id)).documents) await hrApi.reviewOnboardingDocument(doc.id, { decision: 'verified' });

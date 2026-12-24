@@ -32,6 +32,8 @@ import * as onboarding from './onboarding.ts';
 import * as workingTime from './workingTime.ts';
 import * as overtime from './overtime.ts';
 import * as payroll from './payroll.ts';
+import * as salarySetup from './salarySetup.ts';
+import * as salarySheet from './salarySheet.ts';
 import * as performance from './performance.ts';
 import * as recruitment from './recruitment.ts';
 import { HrError } from './types.ts';
@@ -94,6 +96,7 @@ export async function runScheduled(ctx: HrContext): Promise<Record<string, numbe
     offers_expired: await offers.expireOffers(ctx),
     accounts_linked: await onboarding.syncProvisionedAccounts(ctx),
     review_reminders_sent: await performance.sendPerformanceReminders(ctx),
+    salary_setup_reminders_sent: await salarySetup.sendSalarySetupReminders(ctx),
   };
 }
 
@@ -316,7 +319,7 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
     const today = ctx.today();
     const yr = q('year') ? Number(q('year')) : Number(today.slice(0, 4));
     const mo = q('month') ? Number(q('month')) : Number(today.slice(5, 7));
-    return ok(await attendance.monthlyAttendanceSummary(ctx, yr, mo, q('profile_id')));
+    return ok(await attendance.visibleMonthlySummary(ctx, yr, mo, q('profile_id')));
   }
   if (method === 'POST' && path === '/attendance/manual') return ok(await attendance.manualAttendanceEntry(ctx, b), 201);
   if (path === '/attendance/corrections') {
@@ -359,6 +362,12 @@ export async function routeHr(ctx: HrContext, req: RouteRequest): Promise<RouteR
   }
   if (method === 'GET' && path === '/payroll/salaries') return ok(await payroll.listSalaryStructures(ctx, q('profile_id')));
   if (method === 'POST' && match(`/payroll/salaries/${ID}`)) return ok(await payroll.saveSalaryStructure(ctx, m![1], b), 201);
+  if (method === 'GET' && path === '/payroll/salary-setup') return ok(await salarySetup.listSalarySetup(ctx));
+  if (method === 'GET' && path === '/payroll/salary-sheet') return ok(await salarySheet.getSalarySheet(ctx, { year: q('year'), month: q('month') }));
+  if (method === 'POST' && path === '/payroll/salary-sheet/pay') return ok(await salarySheet.paySalaries(ctx, b));
+  if (method === 'POST' && path === '/payroll/salary-sheet/adjust') return ok(await salarySheet.adjustSalary(ctx, b));
+  if (method === 'POST' && path === '/payroll/salary-sheet/hold') return ok(await salarySheet.holdSalary(ctx, b));
+  if (method === 'POST' && path === '/payroll/salary-sheet/bank-details') return ok(await salarySheet.getSheetBankDetails(ctx, b));
   if (path === '/payroll/runs') {
     if (method === 'GET') return ok(await payroll.listPayrollRuns(ctx));
     if (method === 'POST') return ok(await payroll.generatePayrollRun(ctx, b), 201);

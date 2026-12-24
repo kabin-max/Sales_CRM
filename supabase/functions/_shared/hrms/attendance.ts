@@ -507,6 +507,7 @@ export interface MonthlyAttendanceSummaryRow {
 /**
  * Computes authoritative monthly attendance + approved leave summary for payroll
  * and HR monthly reports. Approved leave is NEVER double-counted as absence.
+ * Does not check the caller: API routes must use visibleMonthlySummary.
  */
 export async function monthlyAttendanceSummary(
   ctx: HrContext,
@@ -602,6 +603,26 @@ export async function monthlyAttendanceSummary(
   });
 
   return { year, month, period_start: periodStart, period_end: periodEnd, working_days: workingDates.length, rows };
+}
+
+/** The monthly summary limited to the people the caller may see. */
+export async function visibleMonthlySummary(
+  ctx: HrContext,
+  year: number,
+  month: number,
+  profileId?: string,
+): ReturnType<typeof monthlyAttendanceSummary> {
+  const roles = await ctx.roles();
+  const me = ctx.actor.profile_id;
+  const seesAll = roles.isHrAdmin || roles.isRecruiter || roles.isAdmin || roles.isFinance || roles.isFinalApprover;
+  if (!seesAll && profileId && profileId !== me && !(await isManagerOf(ctx, profileId))) {
+    throw forbidden('You can only view attendance for yourself or your direct reports.');
+  }
+
+  const summary = await monthlyAttendanceSummary(ctx, year, month, profileId);
+  if (seesAll || profileId) return summary;
+  const visible = new Set(me ? [me, ...(await directReportIds(ctx, me))] : []);
+  return { ...summary, rows: summary.rows.filter((r) => visible.has(r.profile_id)) };
 }
 
 // ---------------------------------------------------------------------------

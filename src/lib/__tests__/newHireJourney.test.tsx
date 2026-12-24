@@ -206,7 +206,7 @@ async function onboard(dept: Dept, companyEmail: string | null = emailFor(dept),
     emergency_contact_name: 'Hari', emergency_contact_relation: 'Father', emergency_contact_phone: '+977 9800000012', citizenship_no: '27-01-76-04567',
     citizenship_issue_district: 'Lalitpur', pan_no: '987654321', bank_name: 'Nabil', bank_branch: 'Pulchowk', bank_account_name: 'Asha', bank_account_no: '001122334455',
   });
-  for (const t of ['citizenship', 'academic']) await hrApi.uploadOnboardingDocument(token, t, { name: `${t}.pdf`, type: 'application/pdf', data: PDF });
+  for (const t of ['citizenship', 'bank_document', 'academic']) await hrApi.uploadOnboardingDocument(token, t, { name: `${t}.pdf`, type: 'application/pdf', data: PDF });
   await hrApi.uploadOnboardingDocument(token, 'photo', { name: 'p.png', type: 'image/png', data: PNG });
   await hrApi.submitOnboarding(token);
   as(HR_LEAD);

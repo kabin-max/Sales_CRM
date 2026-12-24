@@ -248,7 +248,7 @@ export interface ApplicationDetail {
   decisions: HiringDecision[];
   offers: Array<Omit<Offer, 'response_token_hash'>>;
   events: ApplicationEvent[];
-  emails: EmailMessage[];
+  emails: Array<Omit<EmailMessage, 'body_text'>>;
   other_applications: Array<{ id: string; job_title: string; pipeline_status: PipelineStatus; created_at: string }>;
   access: ApplicationAccess;
   actions: ApplicationAction[];
@@ -322,7 +322,7 @@ export async function getApplicationDetail(ctx: HrContext, id: string): Promise<
     decisions: byTime(decisions),
     offers: byTime(offers).map(stripOffer),
     events: byTime(events),
-    emails: byTime(emails),
+    emails: byTime(emails).map(({ body_text: _body, ...rest }) => rest),
     other_applications: others,
     access,
     actions: allowedActions(app, access, roles, { actorId: ctx.actor.profile_id }, liveOffer),

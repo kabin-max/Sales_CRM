@@ -19,6 +19,7 @@ import {
   type SensitiveField,
 } from '@/lib/hrms/api';
 import { Badge, Empty, ErrorState, Field, FormError, KeyValue, Loading, Modal, PageHeader, Section, fmtDate, fmtDateTime, fmtMoney, useHrLoad, useSubmit } from '../recruitment/ui';
+import { SalaryStructureModal } from './SalaryStructureModal';
 
 type TabId =
   | 'overview'
@@ -61,7 +62,7 @@ const SENSITIVE_LABELS: Record<SensitiveField, string> = {
 export const EmployeeProfilePage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { showToast } = useToast();
-  const [tab, setTab] = useState<TabId>('overview');
+  const [tab, setTab] = useState<TabId>(() => TABS.find((t) => t.id === new URLSearchParams(window.location.search).get('tab'))?.id ?? 'overview');
 
   const load = useHrLoad(async () => {
     if (!id) throw new Error('Missing employee ID');
@@ -69,7 +70,9 @@ export const EmployeeProfilePage: React.FC = () => {
     const [depts, desigs, people] = detail.can.edit_profile
       ? await Promise.all([hrApi.departments(), hrApi.designations(), hrApi.people()])
       : [[], [], []];
-    return { detail, depts, desigs, people };
+    // The accepted offer's pay, to start a first salary from.
+    const setup = detail.can.edit_salary && !detail.payroll?.current_salary ? (await hrApi.salarySetup()).find((r) => r.profile_id === id) : undefined;
+    return { detail, depts, desigs, people, setup };
   }, [id]);
 
   // Modal states
@@ -786,17 +789,21 @@ export const EmployeeProfilePage: React.FC = () => {
           load.reload();
         }}
       />
-      <SalaryStructureModal
-        open={salaryOpen}
-        onClose={() => setSalaryOpen(false)}
-        profileId={profile.id}
-        current={detail.payroll?.current_salary ?? null}
-        onSaved={() => {
-          setSalaryOpen(false);
-          showToast('Salary structure saved', 'success');
-          load.reload();
-        }}
-      />
+      {salaryOpen && (
+        <SalaryStructureModal
+          profileId={profile.id}
+          employeeName={profile.full_name}
+          current={detail.payroll?.current_salary ?? null}
+          joinedOn={profile.joined_on}
+          offer={load.data?.setup?.offer}
+          onClose={() => setSalaryOpen(false)}
+          onSaved={() => {
+            setSalaryOpen(false);
+            showToast('Salary structure saved', 'success');
+            load.reload();
+          }}
+        />
+      )}
       <AddTrainingModal
         open={trainingOpen}
         onClose={() => setTrainingOpen(false)}
@@ -1026,7 +1033,23 @@ const UploadEmployeeDocModal: React.FC<{ open: boolean; onClose: () => void; pro
           <input className="crm-input w-full" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Signed Employment Agreement" />
         </Field>
         <Field label="Document type">
-          <input className="crm-input w-full" value={docType} onChange={(e) => setDocType(e.target.value)} />
+          <select
+            className="crm-select w-full"
+            value={docType}
+            onChange={(e) => {
+              setDocType(e.target.value);
+              // Bank and identity papers start as HR-administrator only.
+              if (isHrAdmin) setSensitive(['bank_document', 'citizenship', 'pan_card'].includes(e.target.value));
+            }}
+          >
+            <option value="contract">Contract</option>
+            <option value="bank_document">Bank document (cheque, passbook or bank letter)</option>
+            <option value="citizenship">Citizenship certificate</option>
+            <option value="pan_card">PAN card</option>
+            <option value="academic">Academic certificate</option>
+            <option value="experience_letter">Experience letter</option>
+            <option value="general">Other</option>
+          </select>
         </Field>
         <Field label="File (PDF, JPG, PNG up to 5 MB)" required error={fields.file}>
           <input type="file" accept=".pdf,.jpg,.jpeg,.png" required onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs" />
@@ -1034,80 +1057,12 @@ const UploadEmployeeDocModal: React.FC<{ open: boolean; onClose: () => void; pro
         {isHrAdmin && (
           <label className="flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" checked={sensitive} onChange={(e) => setSensitive(e.target.checked)} />
-            Mark as sensitive identity document (HR Admin only)
+            Sensitive identity or bank document (HR Admin only)
           </label>
         )}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="crm-btn-secondary">Cancel</button>
           <button type="submit" disabled={busy || !file} className="crm-btn-primary">{busy ? 'Uploading…' : 'Upload'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-};
-
-const SalaryStructureModal: React.FC<{ open: boolean; onClose: () => void; profileId: string; current: { basic_salary: number; house_rent_allowance: number; transport_allowance: number; overtime_hourly_rate: number; default_bonus: number; default_incentive: number } | null; onSaved: () => void }> = ({ open, onClose, profileId, current, onSaved }) => {
-  const { busy, error, fields, submit } = useSubmit();
-  const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().slice(0, 10));
-  const [basic, setBasic] = useState(String(current?.basic_salary ?? 45000));
-  const [hra, setHra] = useState(String(current?.house_rent_allowance ?? 10000));
-  const [transport, setTransport] = useState(String(current?.transport_allowance ?? 5000));
-  const [otRate, setOtRate] = useState(String(current?.overtime_hourly_rate ?? 0));
-  const [bonus, setBonus] = useState(String(current?.default_bonus ?? 0));
-  const [incentive, setIncentive] = useState(String(current?.default_incentive ?? 0));
-  const [reason, setReason] = useState('');
-
-  const handle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await submit(() =>
-      hrApi.saveSalaryStructure(profileId, {
-        effective_from: effectiveFrom,
-        currency: 'NPR',
-        basic_salary: Number(basic),
-        house_rent_allowance: Number(hra),
-        transport_allowance: Number(transport),
-        overtime_hourly_rate: Number(otRate),
-        default_bonus: Number(bonus),
-        default_incentive: Number(incentive),
-        revision_reason: reason || null,
-      }),
-    );
-    if (res) onSaved();
-  };
-
-  return (
-    <Modal open={open} title="Set / Revise Salary Structure (NPR)" onClose={onClose} busy={busy} size="lg">
-      <form onSubmit={handle} className="space-y-3">
-        <FormError message={error} />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Field label="Effective from" required error={fields.effective_from}>
-            <input type="date" className="crm-input w-full" required value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} />
-          </Field>
-          <Field label="Basic salary (NPR)" required error={fields.basic_salary}>
-            <input type="number" min="0" step="0.01" className="crm-input w-full" required value={basic} onChange={(e) => setBasic(e.target.value)} />
-          </Field>
-          <Field label="House rent allowance">
-            <input type="number" min="0" step="0.01" className="crm-input w-full" value={hra} onChange={(e) => setHra(e.target.value)} />
-          </Field>
-          <Field label="Transport allowance">
-            <input type="number" min="0" step="0.01" className="crm-input w-full" value={transport} onChange={(e) => setTransport(e.target.value)} />
-          </Field>
-          <Field label="Overtime hourly rate (0 = auto)">
-            <input type="number" min="0" step="0.01" className="crm-input w-full" value={otRate} onChange={(e) => setOtRate(e.target.value)} />
-          </Field>
-          <Field label="Default monthly bonus">
-            <input type="number" min="0" step="0.01" className="crm-input w-full" value={bonus} onChange={(e) => setBonus(e.target.value)} />
-          </Field>
-          <Field label="Default monthly incentive">
-            <input type="number" min="0" step="0.01" className="crm-input w-full" value={incentive} onChange={(e) => setIncentive(e.target.value)} />
-          </Field>
-          <Field label="Revision reason">
-            <input className="crm-input w-full" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Annual appraisal revision" />
-          </Field>
-        </div>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="crm-btn-secondary">Cancel</button>
-          <button type="submit" disabled={busy} className="crm-btn-primary">{busy ? 'Saving…' : 'Save Salary Structure'}</button>
         </div>
       </form>
     </Modal>

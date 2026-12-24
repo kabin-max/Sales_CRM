@@ -32,10 +32,9 @@ import { CareersApplyPage, CareersListPage } from './pages/public/CareersApplyPa
 import { OfferResponsePage } from './pages/public/OfferResponsePage';
 import { OnboardingPortalPage } from './pages/public/OnboardingPortalPage';
 import { OnboardingDetailPage, OnboardingListPage } from './pages/hr/recruitment/OnboardingPages';
-import { useAuth } from './context/AuthContext';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { PERMISSIONS, departmentHomePath } from './lib/rbac';
+import { PERMISSIONS } from './lib/rbac';
 import { lazyPage } from './lib/lazyPage';
 
 // Pages are code-split: each route loads its own chunk on first visit.
@@ -69,11 +68,6 @@ const SupportTicketDetailPage = lazyPage(() => import('./pages/support/SupportTi
 const InquiriesPage = lazyPage(() => import('./pages/support/InquiriesPage'));
 const ConsultationsPage = lazyPage(() => import('./pages/support/ConsultationsPage'));
 const ProductQueriesPage = lazyPage(() => import('./pages/support/ProductQueriesPage'));
-
-const DepartmentHomeRedirect: React.FC = () => {
-  const { profile } = useAuth();
-  return <Navigate to={departmentHomePath(profile?.department_code ?? profile?.role)} replace />;
-};
 
 const AdminDepartmentRedirect: React.FC = () => {
   const { department } = useParams<{ department: string }>();
@@ -121,6 +115,7 @@ const LEGACY_ALIASES: ReadonlyArray<readonly [string, string]> = [
 export const App: React.FC = () => {
   return (
     <Routes>
+      <Route path="/" element={<Navigate to="/login" replace />} />
       <Route path="/login" element={<LoginPage />} />
 
       {/* Public: careers application form and candidate offer link (no sign-in). */}
@@ -137,8 +132,6 @@ export const App: React.FC = () => {
           </ProtectedRoute>
         }
       >
-        <Route path="/" element={<DepartmentHomeRedirect />} />
-
         {/* Admin (All Departments): strictly org_role === 'admin' */}
         <Route
           path="/admin"

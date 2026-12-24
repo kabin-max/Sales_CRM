@@ -101,7 +101,7 @@ function stageOf(req: OvertimeRequest, dir: DirectoryProfile[]): OvertimeRequest
 }
 
 /** HR administrators other than the employee; the admins when there are none. */
-async function hrApproverIds(ctx: HrContext, employeeId: string): Promise<string[]> {
+export async function hrApproverIds(ctx: HrContext, employeeId: string): Promise<string[]> {
   const grants = await ctx.repo.list<RoleGrant>('hr_role_grants', { role: 'hr_admin' });
   const granted = new Set(grants.map((g) => g.profile_id));
   const active = (await ctx.directory()).filter((p) => p.status === 'active' && p.id !== employeeId);

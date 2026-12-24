@@ -53,6 +53,11 @@ async function defaultSha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Removes offer / onboarding link tokens (64 hex characters) from text that is kept. */
+export function redactLinkTokens(text: string): string {
+  return text.replace(/[a-f0-9]{64,}/gi, '[link removed]');
+}
+
 export class HrContext {
   readonly actor: Actor;
   readonly repo: HrRepo;
@@ -240,7 +245,8 @@ export class HrContext {
   /**
    * Renders (or takes HR's edited subject/body from the preview), sends and
    * records the email against the candidate / employee. Never throws on a
-   * delivery failure: the recorded status says what happened.
+   * delivery failure: the recorded status says what happened. The recorded copy
+   * leaves out personal link tokens, which only the recipient may have.
    */
   async sendEmail(params: {
     key: TemplateKey | 'custom';
@@ -276,8 +282,8 @@ export class HrContext {
       employee_id: params.employeeId ?? null,
       template_key: params.key,
       to_email: params.to,
-      subject: rendered.subject,
-      body_text: rendered.text,
+      subject: redactLinkTokens(rendered.subject),
+      body_text: redactLinkTokens(rendered.text),
       status: result.status,
       error: result.error ?? null,
       provider: result.provider,

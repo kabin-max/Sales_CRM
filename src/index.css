@@ -304,6 +304,7 @@
     justify-content: center;
     gap: 0.375rem;
     border-radius: var(--radius-control);
+    border: 1px solid var(--brand-primary-hover);
     background-color: var(--brand-primary);
     padding-left: 0.875rem;
     padding-right: 0.875rem;
@@ -312,12 +313,17 @@
     font-weight: 600;
     color: #ffffff;
     white-space: nowrap;
-    box-shadow: var(--shadow-card);
-    transition: background-color 150ms ease;
+    box-shadow: 0 1px 2px 0 rgba(37, 99, 235, 0.25), inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
+    transition: background-color 150ms ease, box-shadow 150ms ease, transform 75ms ease;
   }
 
   .crm-btn-primary:hover:not(:disabled) {
     background-color: var(--brand-primary-hover);
+    box-shadow: 0 2px 6px -1px rgba(37, 99, 235, 0.35), inset 0 1px 0 0 rgba(255, 255, 255, 0.2);
+  }
+
+  .crm-btn-primary:active:not(:disabled) {
+    transform: translateY(0.5px);
   }
 
   .crm-btn-primary:disabled {
@@ -332,22 +338,28 @@
     justify-content: center;
     gap: 0.375rem;
     border-radius: var(--radius-control);
-    border: 1px solid var(--border-default);
-    background-color: var(--bg-surface);
+    border: 1px solid var(--border-emphasis);
+    background-color: var(--bg-subtle);
     padding-left: 0.75rem;
     padding-right: 0.75rem;
     font-size: 0.8125rem;
     line-height: 1.125rem;
-    font-weight: 500;
-    color: var(--fg-secondary);
+    font-weight: 600;
+    color: var(--fg-primary);
     white-space: nowrap;
-    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.06), inset 0 1px 0 0 rgba(255, 255, 255, 0.8);
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 75ms ease;
   }
 
   .crm-btn-secondary:hover:not(:disabled) {
-    background-color: var(--bg-canvas);
-    border-color: var(--border-emphasis);
+    background-color: #e2e8f0;
+    border-color: #94a3b8;
     color: var(--fg-primary);
+    box-shadow: 0 2px 4px -1px rgba(15, 23, 42, 0.08);
+  }
+
+  .crm-btn-secondary:active:not(:disabled) {
+    transform: translateY(0.5px);
   }
 
   .crm-btn-secondary:disabled {
@@ -362,6 +374,7 @@
     justify-content: center;
     gap: 0.375rem;
     border-radius: var(--radius-control);
+    border: 1px solid #be123c;
     background-color: var(--semantic-danger);
     padding-left: 0.875rem;
     padding-right: 0.875rem;
@@ -370,11 +383,17 @@
     font-weight: 600;
     color: #ffffff;
     white-space: nowrap;
-    transition: background-color 150ms ease;
+    box-shadow: 0 1px 2px 0 rgba(225, 29, 72, 0.25), inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
+    transition: background-color 150ms ease, box-shadow 150ms ease, transform 75ms ease;
   }
 
   .crm-btn-danger:hover:not(:disabled) {
     background-color: #be123c;
+    box-shadow: 0 2px 6px -1px rgba(225, 29, 72, 0.35);
+  }
+
+  .crm-btn-danger:active:not(:disabled) {
+    transform: translateY(0.5px);
   }
 
   .crm-btn-danger:disabled {
@@ -389,19 +408,26 @@
     justify-content: center;
     gap: 0.375rem;
     border-radius: var(--radius-control);
+    border: 1px solid var(--border-default);
+    background-color: rgba(241, 245, 249, 0.65);
     padding-left: 0.625rem;
     padding-right: 0.625rem;
     font-size: 0.8125rem;
     line-height: 1.125rem;
-    font-weight: 500;
-    color: var(--fg-secondary);
+    font-weight: 600;
+    color: var(--fg-primary);
     white-space: nowrap;
-    transition: background-color 150ms ease, color 150ms ease;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 75ms ease;
   }
 
   .crm-btn-ghost:hover:not(:disabled) {
-    background-color: var(--bg-subtle);
+    background-color: #e2e8f0;
+    border-color: var(--border-emphasis);
     color: var(--fg-primary);
+  }
+
+  .crm-btn-ghost:active:not(:disabled) {
+    transform: translateY(0.5px);
   }
 
   .crm-icon-btn {
@@ -412,12 +438,15 @@
     align-items: center;
     justify-content: center;
     border-radius: var(--radius-control);
-    color: var(--fg-muted);
-    transition: background-color 150ms ease, color 150ms ease;
+    border: 1px solid var(--border-default);
+    background-color: var(--bg-subtle);
+    color: var(--fg-secondary);
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
   }
 
   .crm-icon-btn:hover:not(:disabled) {
-    background-color: var(--bg-subtle);
+    background-color: #e2e8f0;
+    border-color: var(--border-emphasis);
     color: var(--fg-primary);
   }
 

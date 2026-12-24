@@ -36,7 +36,9 @@ import type { AttendanceDashboard, MonthlyAttendanceSummaryRow } from '../../../
 import type { LeaveBalanceView, LeaveRequestView } from '../../../supabase/functions/_shared/hrms/leave.ts';
 import type { OvertimePreview, OvertimeRequestView } from '../../../supabase/functions/_shared/hrms/overtime.ts';
 import type { WorkingTimeView } from '../../../supabase/functions/_shared/hrms/workingTime.ts';
-import type { PayrollRunDetail, RunBankDetail, SalaryStructureView } from '../../../supabase/functions/_shared/hrms/payroll.ts';
+import type { PayrollRunDetail, BankDetail, SalaryStructureView } from '../../../supabase/functions/_shared/hrms/payroll.ts';
+import type { SalarySetupRow } from '../../../supabase/functions/_shared/hrms/salarySetup.ts';
+import type { SalarySheet, SalarySheetRow } from '../../../supabase/functions/_shared/hrms/salarySheet.ts';
 import type { GoalView, PerformanceReviewView, PipView } from '../../../supabase/functions/_shared/hrms/performance.ts';
 import type { HrAnalyticsSummary } from '../../../supabase/functions/_shared/hrms/analytics.ts';
 import type {
@@ -81,8 +83,11 @@ export type {
   WorkingTimeView,
   OvertimeRequestView,
   PayrollRunDetail,
-  RunBankDetail,
+  BankDetail,
   SalaryStructureView,
+  SalarySetupRow,
+  SalarySheet,
+  SalarySheetRow,
   GoalView,
   PerformanceReviewView,
   PipView,
@@ -385,6 +390,26 @@ export const hrApi = {
     hrRequest<SalaryStructureView[]>('GET', '/payroll/salaries', undefined, profileId ? { profile_id: profileId } : undefined),
   saveSalaryStructure: (profileId: string, body: Record<string, unknown>) =>
     hrRequest<SalaryStructure>('POST', `/payroll/salaries/${profileId}`, body),
+  /** Employees whose salary or bank information HR still has to complete. */
+  salarySetup: () => hrRequest<SalarySetupRow[]>('GET', '/payroll/salary-setup'),
+  /** Every employee's pay for a month, calculated live until it is paid. */
+  salarySheet: (year: number, month: number) =>
+    hrRequest<SalarySheet>('GET', '/payroll/salary-sheet', undefined, { year: String(year), month: String(month) }),
+  /** `net_salary` is the amount shown on screen; the server refuses if it has changed since. */
+  paySalaries: (body: {
+    year: number;
+    month: number;
+    employees: Array<{ profile_id: string; net_salary: number }>;
+    payment_reference: string;
+    payment_method?: string;
+    payment_date?: string;
+  }) => hrRequest<SalarySheet>('POST', '/payroll/salary-sheet/pay', body),
+  adjustSalary: (body: Record<string, unknown>) => hrRequest<SalarySheet>('POST', '/payroll/salary-sheet/adjust', body),
+  holdSalary: (body: { year: number; month: number; profile_id: string; hold: boolean; note?: string }) =>
+    hrRequest<SalarySheet>('POST', '/payroll/salary-sheet/hold', body),
+  /** Full bank details for the month's employees. Every call is logged. */
+  salarySheetBankDetails: (year: number, month: number) =>
+    hrRequest<BankDetail[]>('POST', '/payroll/salary-sheet/bank-details', { year, month }),
   payrollRuns: () => hrRequest<PayrollRun[]>('GET', '/payroll/runs'),
   generatePayrollRun: (body: { year: number; month: number; notes?: string }) =>
     hrRequest<PayrollRunDetail>('POST', '/payroll/runs', body),
@@ -392,7 +417,7 @@ export const hrApi = {
   advancePayrollRun: (runId: string, body: Record<string, unknown>) =>
     hrRequest<PayrollRunDetail>('POST', `/payroll/runs/${runId}/workflow`, body),
   /** Full bank details for the run. Every call is logged. */
-  payrollBankDetails: (runId: string) => hrRequest<RunBankDetail[]>('POST', `/payroll/runs/${runId}/bank-details`, {}),
+  payrollBankDetails: (runId: string) => hrRequest<BankDetail[]>('POST', `/payroll/runs/${runId}/bank-details`, {}),
   recordSsfDeposit: (runId: string, body: { amount: number; deposit_date: string; reference: string }) =>
     hrRequest<PayrollRunDetail>('POST', `/payroll/runs/${runId}/ssf-deposit`, body),
   updatePayslipPayment: (payslipId: string, body: Record<string, unknown>) =>

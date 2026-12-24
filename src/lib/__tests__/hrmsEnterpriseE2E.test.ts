@@ -173,7 +173,7 @@ describe('Digo Solution Enterprise HRMS (23-step E2E + security)', () => {
       bank_account_name: 'Sita Sharma',
       bank_account_no: '001122334455',
     });
-    for (const dt of ['citizenship', 'academic']) {
+    for (const dt of ['citizenship', 'bank_document', 'academic']) {
       await hrApi.uploadOnboardingDocument(onbToken, dt, { name: `${dt}.pdf`, type: 'application/pdf', data: PDF });
     }
     await hrApi.uploadOnboardingDocument(onbToken, 'photo', { name: 'photo.png', type: 'image/png', data: PNG });

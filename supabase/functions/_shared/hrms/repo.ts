@@ -296,6 +296,13 @@ export const TABLES = {
     numeric: ['basic_salary', 'house_rent_allowance', 'transport_allowance', 'overtime_hourly_rate', 'default_bonus', 'default_incentive'],
     dates: ['effective_from', 'effective_to'],
   },
+  hr_salary_adjustments: {
+    columns: [
+      'id', 'profile_id', 'year', 'month', 'bonus', 'incentive', 'absent_days', 'unpaid_leave_days',
+      'note', 'adjusted_by', 'on_hold', 'hold_note', 'created_at', 'updated_at',
+    ],
+    numeric: ['bonus', 'incentive', 'absent_days', 'unpaid_leave_days'],
+  },
   hr_payroll_runs: {
     columns: [
       'id', 'run_code', 'year', 'month', 'period_start', 'period_end', 'currency', 'status',

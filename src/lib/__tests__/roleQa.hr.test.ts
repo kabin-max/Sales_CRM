@@ -1135,6 +1135,24 @@ describe('HR role QA — 6. HRMS directory, attendance and analytics', () => {
     expect(people).not.toContain(IDS.MKT_EMP);
   });
 
+  it('Monthly attendance summary: staff see themselves, managers their reports, HR and Finance everyone', async () => {
+    const ids = async (profileId?: string) => (await hrApi.attendanceSummary(2026, 12, profileId)).rows.map((r) => r.profile_id).sort();
+    as(P.salesEmp);
+    expect(await ids()).toEqual([IDS.SALES_EMP]);
+    expect(await ids(IDS.SALES_EMP)).toEqual([IDS.SALES_EMP]);
+    await expectStatus(ids(IDS.MKT_EMP), 403);
+    as(P.salesLead);
+    const team = await ids();
+    expect(team).toContain(IDS.SALES_EMP);
+    expect(team).not.toContain(IDS.MKT_EMP);
+    expect(await ids(IDS.SALES_EMP)).toEqual([IDS.SALES_EMP]);
+    await expectStatus(ids(IDS.MKT_EMP), 403);
+    for (const p of [P.hrLead, P.hrEmp, P.finLead, P.admin]) {
+      as(p);
+      expect(await ids()).toEqual(expect.arrayContaining([IDS.SALES_EMP, IDS.MKT_EMP]));
+    }
+  });
+
   it('Inactive HR user: the Edge Function identity gate refuses a deactivated profile', async () => {
     clearHrIdentityCaches();
     const fakeFetch = (async () =>

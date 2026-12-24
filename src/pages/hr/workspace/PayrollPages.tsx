@@ -1,16 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CheckCircle, CurrencyDollar, DownloadSimple, PaperPlaneTilt, PencilSimple, Plus, Target, XCircle } from '@phosphor-icons/react';
+import { CheckCircle, DownloadSimple, PaperPlaneTilt, Target, XCircle } from '@phosphor-icons/react';
 import { useToast } from '@/context/ToastContext';
 import { useAuth } from '@/context/AuthContext';
 import { crmStore } from '@/lib/crmStore';
 import { formatCurrency } from '@/lib/formatters';
 import { CurrencyCode, type IncentiveRequest, type MyTargetProgress } from '@/types/crm';
-import { base64ToBlobUrl, hrApi, type PayrollConfig, type PayrollRunDetail, type Payslip, type Person, type RunBankDetail, type TaxSlab } from '@/lib/hrms/api';
+import { base64ToBlobUrl, hrApi, type PayrollConfig, type PayrollRunDetail, type Payslip, type Person, type BankDetail, type TaxSlab } from '@/lib/hrms/api';
 import { Badge, Empty, ErrorState, Field, FormError, KeyValue, Loading, Modal, PageHeader, Section, fmtMoney, nepalToday, useHrLoad, useSubmit } from '../recruitment/ui';
 import { OvertimeReviewSection } from './OvertimeSections';
+import { SalarySetupSection } from './SalarySetupSection';
+import { SalaryStructureModal } from './SalaryStructureModal';
+import { BankCells, PAYMENT_METHOD_LABELS, SalarySheetSection, nepalDate } from './SalarySheetSection';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const RUN_STATUS_META: Record<PayrollRunDetail['run']['status'], { label: string; tone: 'neutral' | 'blue' | 'amber' | 'emerald' }> = {
+  draft: { label: 'Not paid yet', tone: 'amber' },
+  hr_verified: { label: 'Not paid yet', tone: 'amber' },
+  finance_approved: { label: 'Payments open', tone: 'blue' },
+  paid: { label: 'Paid', tone: 'emerald' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+};
 
 const INCENTIVE_STATUS_META: Record<
   IncentiveRequest['status'],
@@ -21,10 +32,6 @@ const INCENTIVE_STATUS_META: Record<
   approved: { label: 'Approved by HR', tone: 'emerald' },
   rejected: { label: 'Rejected', tone: 'rose' },
 };
-
-const PAYMENT_METHOD_LABELS: Record<string, string> = { bank_transfer: 'Bank transfer', cheque: 'Cheque', cash: 'Cash', other: 'Other' };
-
-const nepalDate = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' });
 
 export const MyPayslipsPage: React.FC = () => {
   const { showToast } = useToast();
@@ -360,19 +367,16 @@ const PayslipDistributionModal: React.FC<{ slip: Payslip; onClose: () => void }>
 
 export const HrPayrollPage: React.FC = () => {
   const { showToast } = useToast();
-  const today = nepalToday();
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<'runs' | 'incentives' | 'overtime' | 'salaries' | 'config'>(searchParams.get('tab') === 'overtime' ? 'overtime' : 'runs');
+  const [tab, setTab] = useState<'pay' | 'history' | 'incentives' | 'overtime' | 'salaries' | 'config'>(() => {
+    const wanted = searchParams.get('tab');
+    return wanted === 'overtime' || wanted === 'salaries' ? wanted : 'pay';
+  });
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [genOpen, setGenOpen] = useState(false);
   const [salaryPerson, setSalaryPerson] = useState<string | null>(null);
-  const [payModal, setPayModal] = useState(false);
-  const [paySlip, setPaySlip] = useState<PayrollRunDetail['payslips'][number] | null>(null);
-  const [holdSlip, setHoldSlip] = useState<PayrollRunDetail['payslips'][number] | null>(null);
   const [ssfModal, setSsfModal] = useState(false);
-  const [bank, setBank] = useState<{ runId: string; rows: Map<string, RunBankDetail> } | null>(null);
+  const [bank, setBank] = useState<{ runId: string; rows: Map<string, BankDetail> } | null>(null);
   const [bankBusy, setBankBusy] = useState(false);
-  const [adjustSlip, setAdjustSlip] = useState<PayrollRunDetail['payslips'][number] | null>(null);
   const [incentiveRequests, setIncentiveRequests] = useState<IncentiveRequest[]>([]);
   const [incentiveBusyId, setIncentiveBusyId] = useState<string | null>(null);
 
@@ -417,16 +421,17 @@ export const HrPayrollPage: React.FC = () => {
 
   const load = useHrLoad(async () => {
     const me = await hrApi.me();
-    const [config, runs, salaries, people, overtime] = await Promise.all([
+    const [config, runs, salaries, people, overtime, setup] = await Promise.all([
       hrApi.payrollConfig(),
       hrApi.payrollRuns(),
       hrApi.salaryStructures(),
       me.can.administer_hr || me.can.finance || me.can.admin ? hrApi.people() : Promise.resolve([] as Person[]),
       me.can.administer_hr ? hrApi.overtimeRequests() : Promise.resolve([]),
+      hrApi.salarySetup(),
     ]);
     const activeId = selectedRunId ?? runs[0]?.id ?? null;
     const runDetail = activeId ? await hrApi.payrollRun(activeId).catch(() => null) : null;
-    return { me, config, runs, salaries, people, overtime, runDetail };
+    return { me, config, runs, salaries, people, overtime, setup, runDetail };
   }, [selectedRunId]);
 
   const downloadSlip = async (id: string) => {
@@ -451,31 +456,11 @@ export const HrPayrollPage: React.FC = () => {
     try {
       setBankBusy(true);
       const rows = await hrApi.payrollBankDetails(runId);
-      setBank({ runId, rows: new Map(rows.map((r) => [r.payslip_id, r])) });
+      setBank({ runId, rows: new Map(rows.map((r) => [r.profile_id, r])) });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Unable to load bank details.', 'error');
     } finally {
       setBankBusy(false);
-    }
-  };
-
-  const releasePayment = async (payslipId: string) => {
-    try {
-      await hrApi.updatePayslipPayment(payslipId, { action: 'release' });
-      showToast('Payment released', 'success');
-      load.reload();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to release the payment.', 'error');
-    }
-  };
-
-  const runAction = async (runId: string, action: 'hr_verify' | 'finance_approve' | 'return_to_draft' | 'cancel') => {
-    try {
-      await hrApi.advancePayrollRun(runId, { action });
-      showToast('Payroll status updated', 'success');
-      load.reload();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Action failed.', 'error');
     }
   };
 
@@ -485,22 +470,16 @@ export const HrPayrollPage: React.FC = () => {
     <div className="crm-page">
       <PageHeader
         title="Payroll & Salary Management"
-        subtitle="Monthly NPR payroll with configurable Nepal tax slabs, SSF contributions, HR verification & Finance approval."
-        actions={
-          load.data?.me.can.administer_hr && (
-            <button type="button" onClick={() => setGenOpen(true)} className="crm-btn-primary h-8">
-              <Plus size={14} weight="bold" /> Generate Monthly Payroll
-            </button>
-          )
-        }
+        subtitle="HR sets each salary once. Finance selects employees and pays them each month."
       />
 
       <div className="flex gap-1 overflow-x-auto whitespace-nowrap border-b border-slate-200 pb-px">
         {([
-          ['runs', 'Payroll Runs'],
+          ['pay', 'Pay Salaries'],
+          ['history', 'Payment History'],
           ['incentives', `Incentive Requests${pendingHrIncentiveCount > 0 ? ` (${pendingHrIncentiveCount})` : ''}`],
           ['overtime', `Overtime Stipends${pendingOvertime > 0 ? ` (${pendingOvertime})` : ''}`],
-          ['salaries', 'Salary Structures'],
+          ['salaries', `Salary Structures${load.data?.setup.length ? ` (${load.data.setup.length} to finish)` : ''}`],
           ['config', 'Nepal Tax & SSF Config'],
         ] as const).filter(([k]) => k !== 'overtime' || load.data?.me.can.administer_hr).map(([k, label]) => (
           <button
@@ -518,17 +497,13 @@ export const HrPayrollPage: React.FC = () => {
         <div className="crm-card"><ErrorState message={load.error} onRetry={load.reload} /></div>
       ) : load.loading && !load.data ? (
         <div className="crm-card"><Loading rows={5} /></div>
-      ) : load.data && tab === 'runs' && (
+      ) : load.data && tab === 'pay' ? (
+        <SalarySheetSection onDownload={downloadSlip} onChanged={load.reload} />
+      ) : load.data && tab === 'history' && (
         <div className="space-y-4">
-          {!load.data.config.validated_for_payroll && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
-              Payroll tax slabs and SSF rates are not yet validated against current Nepal regulations. Go to <strong>Nepal Tax &amp; SSF Config</strong> to configure and validate them before generating payroll.
-            </div>
-          )}
-
-          <Section title="Monthly Payroll Runs">
+          <Section title="Months">
             {!load.data.runs.length ? (
-              <Empty title="No payroll runs generated yet" />
+              <Empty title="No salaries paid yet" />
             ) : (
               <div className="overflow-x-auto -mx-4">
                 <table className="crm-table">
@@ -536,7 +511,7 @@ export const HrPayrollPage: React.FC = () => {
                     <tr>
                       <th>Run Code</th>
                       <th>Period</th>
-                      <th>Staff</th>
+                      <th>Payslips</th>
                       <th>Gross</th>
                       <th>Deductions</th>
                       <th>Employer SSF</th>
@@ -555,7 +530,7 @@ export const HrPayrollPage: React.FC = () => {
                         <td className="tabular-nums text-xs">{fmtMoney(Number(r.total_deductions), r.currency)}</td>
                         <td className="tabular-nums text-xs">{fmtMoney(Number(r.total_employer_ssf), r.currency)}</td>
                         <td className="tabular-nums text-xs font-bold">{fmtMoney(Number(r.total_net), r.currency)}</td>
-                        <td><Badge tone={r.status === 'paid' ? 'emerald' : r.status === 'finance_approved' ? 'blue' : r.status === 'cancelled' ? 'neutral' : 'amber'}>{r.status.replace('_', ' ')}</Badge></td>
+                        <td><Badge tone={RUN_STATUS_META[r.status].tone}>{RUN_STATUS_META[r.status].label}</Badge></td>
                         <td className="text-right">
                           <button type="button" onClick={() => setSelectedRunId(r.id)} className="crm-btn-secondary h-7 px-2.5 text-[11px]">
                             Open
@@ -577,26 +552,6 @@ export const HrPayrollPage: React.FC = () => {
                   {load.data.runDetail.can.view_bank_details && (
                     <button type="button" disabled={bankBusy} onClick={() => toggleBankDetails(load.data!.runDetail!.run.id)} className="crm-btn-secondary h-7 px-2.5 text-[11px]" title="Each opening is recorded in the access log">
                       {bank?.runId === load.data.runDetail.run.id ? 'Hide Bank Details' : bankBusy ? 'Loading…' : 'Show Bank Details'}
-                    </button>
-                  )}
-                  {load.data.runDetail.can.hr_verify && (
-                    <button type="button" onClick={() => runAction(load.data!.runDetail!.run.id, 'hr_verify')} className="crm-btn-primary h-7 px-2.5 text-[11px]">
-                      <CheckCircle size={13} weight="bold" /> HR Verify &amp; Submit to Finance
-                    </button>
-                  )}
-                  {load.data.runDetail.can.finance_approve && (
-                    <button type="button" onClick={() => runAction(load.data!.runDetail!.run.id, 'finance_approve')} className="crm-btn-primary h-7 px-2.5 text-[11px]">
-                      <CheckCircle size={13} weight="bold" /> Finance Approve
-                    </button>
-                  )}
-                  {load.data.runDetail.can.finance_pay && (
-                    <button type="button" onClick={() => setPayModal(true)} className="crm-btn-primary h-7 px-2.5 text-[11px]">
-                      <CurrencyDollar size={13} weight="bold" /> Mark All Paid &amp; Issue Payslips
-                    </button>
-                  )}
-                  {load.data.runDetail.can.return_to_draft && (
-                    <button type="button" onClick={() => runAction(load.data!.runDetail!.run.id, 'return_to_draft')} className="crm-btn-secondary h-7 px-2.5 text-[11px]">
-                      Return to Draft
                     </button>
                   )}
                 </div>
@@ -665,7 +620,7 @@ export const HrPayrollPage: React.FC = () => {
                           <Link to={`/hr/directory/${s.profile_id}`} className="font-semibold text-slate-900 hover:text-blue-600">{s.employee_name}</Link>
                           <div className="text-[11px] text-slate-500">{s.department_name}</div>
                         </td>
-                        {bank?.runId === load.data!.runDetail!.run.id && <BankCells detail={bank.rows.get(s.id)} />}
+                        {bank?.runId === load.data!.runDetail!.run.id && <BankCells detail={bank.rows.get(s.profile_id)} />}
                         <td className="text-xs tabular-nums">{s.present_days} / {s.paid_leave_days} / {s.unpaid_leave_days + s.absent_days}</td>
                         <td className="text-xs tabular-nums">{fmtMoney(s.gross_salary, s.currency)}</td>
                         <td className="text-xs tabular-nums">{fmtMoney(s.ssf_employee, s.currency)} / {fmtMoney(s.ssf_employer, s.currency)}</td>
@@ -691,21 +646,6 @@ export const HrPayrollPage: React.FC = () => {
                         </td>
                         <td className="text-right">
                           <div className="inline-flex gap-1.5">
-                            {load.data!.runDetail!.can.finance_pay && s.status !== 'paid' && (
-                              s.on_hold ? (
-                                <button type="button" onClick={() => releasePayment(s.id)} className="crm-btn-secondary h-7 px-2 text-[11px]">Release</button>
-                              ) : (
-                                <>
-                                  <button type="button" onClick={() => setPaySlip(s)} className="crm-btn-primary h-7 px-2 text-[11px]">Mark Paid</button>
-                                  <button type="button" onClick={() => setHoldSlip(s)} className="crm-btn-secondary h-7 px-2 text-[11px]">Hold</button>
-                                </>
-                              )
-                            )}
-                            {load.data!.runDetail!.can.edit && (
-                              <button type="button" onClick={() => setAdjustSlip(s)} className="crm-btn-secondary h-7 px-2 text-[11px]">
-                                <PencilSimple size={12} /> Adjust
-                              </button>
-                            )}
                             <button type="button" onClick={() => downloadSlip(s.id)} className="crm-btn-secondary h-7 px-2 text-[11px]">
                               <DownloadSimple size={12} /> PDF
                             </button>
@@ -722,6 +662,10 @@ export const HrPayrollPage: React.FC = () => {
       )}
 
       {load.data?.me.can.administer_hr && tab === 'overtime' && <OvertimeReviewSection requests={load.data.overtime} onChanged={load.reload} />}
+
+      {load.data && tab === 'salaries' && (
+        <SalarySetupSection rows={load.data.setup} canEdit={load.data.me.can.administer_hr} onSetSalary={(r) => setSalaryPerson(r.profile_id)} />
+      )}
 
       {load.data && tab === 'salaries' && (
         <Section
@@ -751,7 +695,7 @@ export const HrPayrollPage: React.FC = () => {
                     <th>Transport</th>
                     <th>Monthly Gross</th>
                     <th>State</th>
-                    {load.data.me.can.administer_hr && <th className="text-right">Revise</th>}
+                    {load.data.me.can.administer_hr && <th className="text-right">Edit</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -768,7 +712,7 @@ export const HrPayrollPage: React.FC = () => {
                         <td className="text-right">
                           {s.is_current && (
                             <button type="button" onClick={() => setSalaryPerson(s.profile_id)} className="crm-btn-secondary h-7 px-2.5 text-[11px]">
-                              Revise
+                              Edit
                             </button>
                           )}
                         </td>
@@ -877,64 +821,18 @@ export const HrPayrollPage: React.FC = () => {
         </Section>
       )}
 
-      <GeneratePayrollModal
-        open={genOpen}
-        onClose={() => setGenOpen(false)}
-        defaultYear={Number(today.slice(0, 4))}
-        defaultMonth={Number(today.slice(5, 7))}
-        onGenerated={(runId) => {
-          setGenOpen(false);
-          setSelectedRunId(runId);
-          showToast('Draft payroll generated', 'success');
-          load.reload();
-        }}
-      />
-
       {salaryPerson && (
-        <SetSalaryModal
+        <SalaryStructureModal
+          key={salaryPerson}
           profileId={salaryPerson}
+          current={load.data?.salaries.find((s) => s.profile_id === salaryPerson && s.is_current) ?? null}
+          joinedOn={load.data?.setup.find((r) => r.profile_id === salaryPerson)?.joined_on}
+          offer={load.data?.setup.find((r) => r.profile_id === salaryPerson)?.offer}
           employeeName={load.data?.people.find((p) => p.id === salaryPerson)?.full_name ?? 'Employee'}
           onClose={() => setSalaryPerson(null)}
           onSaved={() => {
             setSalaryPerson(null);
             showToast('Salary structure saved', 'success');
-            load.reload();
-          }}
-        />
-      )}
-
-      {payModal && load.data?.runDetail && (
-        <MarkPaidModal
-          runId={load.data.runDetail.run.id}
-          onClose={() => setPayModal(false)}
-          onSaved={() => {
-            setPayModal(false);
-            showToast('Payments recorded and payslips issued', 'success');
-            load.reload();
-          }}
-        />
-      )}
-
-      {paySlip && load.data?.runDetail && (
-        <MarkPaidModal
-          runId={load.data.runDetail.run.id}
-          slip={paySlip}
-          onClose={() => setPaySlip(null)}
-          onSaved={() => {
-            setPaySlip(null);
-            showToast('Payment recorded and payslip issued', 'success');
-            load.reload();
-          }}
-        />
-      )}
-
-      {holdSlip && (
-        <HoldPaymentModal
-          slip={holdSlip}
-          onClose={() => setHoldSlip(null)}
-          onSaved={() => {
-            setHoldSlip(null);
-            showToast('Payment put on hold', 'success');
             load.reload();
           }}
         />
@@ -952,17 +850,6 @@ export const HrPayrollPage: React.FC = () => {
         />
       )}
 
-      {adjustSlip && (
-        <AdjustPayslipModal
-          slip={adjustSlip}
-          onClose={() => setAdjustSlip(null)}
-          onSaved={() => {
-            setAdjustSlip(null);
-            showToast('Payslip recalculated', 'success');
-            load.reload();
-          }}
-        />
-      )}
     </div>
   );
 };
@@ -1110,123 +997,6 @@ const SlabEditor: React.FC<{ label: string; slabs: TaxSlab[]; onChange: (s: TaxS
   </div>
 );
 
-const GeneratePayrollModal: React.FC<{ open: boolean; onClose: () => void; defaultYear: number; defaultMonth: number; onGenerated: (id: string) => void }> = ({ open, onClose, defaultYear, defaultMonth, onGenerated }) => {
-  const { busy, error, submit } = useSubmit();
-  const [year, setYear] = useState(String(defaultYear));
-  const [month, setMonth] = useState(String(defaultMonth));
-  const [notes, setNotes] = useState('');
-  const handle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await submit(() => hrApi.generatePayrollRun({ year: Number(year), month: Number(month), notes: notes || undefined }));
-    if (res) onGenerated(res.run.id);
-  };
-  return (
-    <Modal open={open} title="Generate Monthly Payroll Run" onClose={onClose} busy={busy}>
-      <form onSubmit={handle} className="space-y-3">
-        <FormError message={error} />
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Year" required><input type="number" className="crm-input w-full" required value={year} onChange={(e) => setYear(e.target.value)} /></Field>
-          <Field label="Month" required>
-            <select className="crm-select w-full" value={month} onChange={(e) => setMonth(e.target.value)}>
-              {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-            </select>
-          </Field>
-        </div>
-        <Field label="Notes"><input className="crm-input w-full" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="crm-btn-secondary">Cancel</button>
-          <button type="submit" disabled={busy} className="crm-btn-primary">{busy ? 'Calculating…' : 'Generate Draft'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-};
-
-const SetSalaryModal: React.FC<{ profileId: string; employeeName: string; onClose: () => void; onSaved: () => void }> = ({ profileId, employeeName, onClose, onSaved }) => {
-  const { busy, error, fields, submit } = useSubmit();
-  const [effectiveFrom, setEffectiveFrom] = useState(nepalToday());
-  const [basic, setBasic] = useState('45000');
-  const [hra, setHra] = useState('10000');
-  const [transport, setTransport] = useState('5000');
-  const [reason, setReason] = useState('');
-  const handle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await submit(() =>
-      hrApi.saveSalaryStructure(profileId, {
-        effective_from: effectiveFrom,
-        currency: 'NPR',
-        basic_salary: Number(basic),
-        house_rent_allowance: Number(hra),
-        transport_allowance: Number(transport),
-        revision_reason: reason || null,
-      }),
-    );
-    if (res) onSaved();
-  };
-  return (
-    <Modal open title={`Salary Structure — ${employeeName}`} onClose={onClose} busy={busy}>
-      <form onSubmit={handle} className="space-y-3">
-        <FormError message={error} />
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Effective from" required error={fields.effective_from}><input type="date" className="crm-input w-full" required value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} /></Field>
-          <Field label="Basic salary (NPR)" required error={fields.basic_salary}><input type="number" min="0" className="crm-input w-full" required value={basic} onChange={(e) => setBasic(e.target.value)} /></Field>
-          <Field label="HRA (NPR)"><input type="number" min="0" className="crm-input w-full" value={hra} onChange={(e) => setHra(e.target.value)} /></Field>
-          <Field label="Transport (NPR)"><input type="number" min="0" className="crm-input w-full" value={transport} onChange={(e) => setTransport(e.target.value)} /></Field>
-        </div>
-        <Field label="Revision reason"><input className="crm-input w-full" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="crm-btn-secondary">Cancel</button>
-          <button type="submit" disabled={busy} className="crm-btn-primary">{busy ? 'Saving…' : 'Save Structure'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-};
-
-const BankCells: React.FC<{ detail: RunBankDetail | undefined }> = ({ detail }) => (
-  <>
-    <td className="text-xs">
-      {detail?.bank_account_no ? (
-        <>
-          <div className="font-mono font-semibold text-slate-900 select-all">{detail.bank_account_no}</div>
-          <div className="text-[11px] text-slate-600">{detail.bank_account_name || '—'}</div>
-          <div className="text-[11px] text-slate-500">{[detail.bank_name, detail.bank_branch].filter(Boolean).join(', ')}</div>
-        </>
-      ) : (
-        <Badge tone="rose">No bank account on file</Badge>
-      )}
-    </td>
-    <td className="font-mono text-[11px] text-slate-600">
-      <div>PAN {detail?.pan_no || '—'}</div>
-      <div>SSF {detail?.ssf_number || '—'}</div>
-    </td>
-  </>
-);
-
-const HoldPaymentModal: React.FC<{ slip: PayrollRunDetail['payslips'][number]; onClose: () => void; onSaved: () => void }> = ({ slip, onClose, onSaved }) => {
-  const { busy, error, fields, submit } = useSubmit();
-  const [note, setNote] = useState('');
-  const handle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await submit(() => hrApi.updatePayslipPayment(slip.id, { action: 'hold', note }));
-    if (res) onSaved();
-  };
-  return (
-    <Modal open title={`Hold Payment: ${slip.employee_name}`} onClose={onClose} busy={busy}>
-      <form onSubmit={handle} className="space-y-3">
-        <FormError message={error} />
-        <Field label="Reason (not shown to the employee)" required error={fields.note}>
-          <input className="crm-input w-full" required maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Bank account number needs checking" />
-        </Field>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="crm-btn-secondary">Cancel</button>
-          <button type="submit" disabled={busy} className="crm-btn-primary">{busy ? 'Saving…' : 'Put on Hold'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-};
-
 const SsfDepositModal: React.FC<{ detail: PayrollRunDetail; onClose: () => void; onSaved: () => void }> = ({ detail, onClose, onSaved }) => {
   const { busy, error, fields, submit } = useSubmit();
   const { run, ssf_due: due } = detail;
@@ -1257,82 +1027,6 @@ const SsfDepositModal: React.FC<{ detail: PayrollRunDetail; onClose: () => void;
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="crm-btn-secondary">Cancel</button>
           <button type="submit" disabled={busy} className="crm-btn-primary">{busy ? 'Saving…' : 'Save Deposit'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-};
-
-/** Records payment for one employee (`slip`) or everyone still pending in the run. */
-const MarkPaidModal: React.FC<{ runId: string; slip?: PayrollRunDetail['payslips'][number]; onClose: () => void; onSaved: () => void }> = ({ runId, slip, onClose, onSaved }) => {
-  const { busy, error, fields, submit } = useSubmit();
-  const [ref, setRef] = useState('');
-  const [method, setMethod] = useState('bank_transfer');
-  const [date, setDate] = useState(nepalToday());
-  const handle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const payment = { payment_reference: ref, payment_method: method, payment_date: date };
-    const res = await submit(() =>
-      slip ? hrApi.updatePayslipPayment(slip.id, { action: 'pay', ...payment }) : hrApi.advancePayrollRun(runId, { action: 'mark_paid', ...payment }),
-    );
-    if (res) onSaved();
-  };
-  return (
-    <Modal open title={slip ? `Record Payment: ${slip.employee_name}` : 'Mark All Paid & Issue Payslips'} onClose={onClose} busy={busy}>
-      <form onSubmit={handle} className="space-y-3">
-        <FormError message={error} />
-        <p className="text-xs text-slate-600">
-          {slip
-            ? <>Net salary: <strong>{fmtMoney(slip.net_salary, slip.currency)}</strong>. Make the transfer in your bank first, then record it here.</>
-            : 'Records every pending payment under one reference. Payments on hold are skipped. Make the transfers in your bank first.'}
-        </p>
-        <Field label={slip ? 'Bank Transaction ID / Reference' : 'Bank Batch / Payment Reference'} required error={fields.payment_reference}>
-          <input className="crm-input w-full" required value={ref} onChange={(e) => setRef(e.target.value)} placeholder="e.g. NIBL-BATCH-2082-09" />
-        </Field>
-        <Field label="Payment Method">
-          <select className="crm-select w-full" value={method} onChange={(e) => setMethod(e.target.value)}>
-            <option value="bank_transfer">Bank Transfer</option>
-            <option value="cheque">Cheque</option>
-            <option value="cash">Cash</option>
-            <option value="other">Other</option>
-          </select>
-        </Field>
-        <Field label="Payment Date" required error={fields.payment_date}>
-          <input type="date" required max={nepalToday()} className="crm-input w-full" value={date} onChange={(e) => setDate(e.target.value)} />
-        </Field>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="crm-btn-secondary">Cancel</button>
-          <button type="submit" disabled={busy} className="crm-btn-primary">{busy ? 'Processing…' : slip ? 'Mark Paid & Issue Payslip' : 'Mark Paid & Generate PDFs'}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-};
-
-const AdjustPayslipModal: React.FC<{ slip: PayrollRunDetail['payslips'][number]; onClose: () => void; onSaved: () => void }> = ({ slip, onClose, onSaved }) => {
-  const { busy, error, submit } = useSubmit();
-  const [bonus, setBonus] = useState(String(slip.bonus));
-  const [incentive, setIncentive] = useState(String(slip.incentive));
-  const [ot, setOt] = useState(String(slip.overtime_hours));
-  const [absent, setAbsent] = useState(String(slip.absent_days));
-  const handle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await submit(() => hrApi.adjustPayslip(slip.id, { bonus: Number(bonus), incentive: Number(incentive), overtime_hours: Number(ot), absent_days: Number(absent) }));
-    if (res) onSaved();
-  };
-  return (
-    <Modal open title={`Adjust Draft Payslip — ${slip.employee_name}`} onClose={onClose} busy={busy}>
-      <form onSubmit={handle} className="space-y-3">
-        <FormError message={error} />
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Bonus"><input type="number" min="0" className="crm-input w-full" value={bonus} onChange={(e) => setBonus(e.target.value)} /></Field>
-          <Field label="Incentive"><input type="number" min="0" className="crm-input w-full" value={incentive} onChange={(e) => setIncentive(e.target.value)} /></Field>
-          <Field label="Overtime Hours"><input type="number" min="0" step="0.5" className="crm-input w-full" value={ot} onChange={(e) => setOt(e.target.value)} /></Field>
-          <Field label="Absent Days"><input type="number" min="0" step="0.5" className="crm-input w-full" value={absent} onChange={(e) => setAbsent(e.target.value)} /></Field>
-        </div>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="crm-btn-secondary">Cancel</button>
-          <button type="submit" disabled={busy} className="crm-btn-primary">{busy ? 'Recalculating…' : 'Save & Recalculate'}</button>
         </div>
       </form>
     </Modal>

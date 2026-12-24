@@ -793,6 +793,7 @@ export interface DocumentRequirement {
 export const DEFAULT_DOCUMENT_REQUIREMENTS: ReadonlyArray<Pick<DocumentRequirement, 'doc_type' | 'label' | 'description' | 'required' | 'sensitive' | 'sort_order'>> = [
   { doc_type: 'citizenship', label: 'Citizenship certificate (both sides)', description: null, required: true, sensitive: true, sort_order: 10 },
   { doc_type: 'pan_card', label: 'PAN card', description: 'If you have one.', required: false, sensitive: true, sort_order: 20 },
+  { doc_type: 'bank_document', label: 'Bank document', description: 'Cheque leaf, passbook page or bank letter showing your name and account number.', required: true, sensitive: true, sort_order: 25 },
   { doc_type: 'photo', label: 'Passport-size photo', description: null, required: true, sensitive: false, sort_order: 30 },
   { doc_type: 'academic', label: 'Highest academic certificate / transcript', description: null, required: true, sensitive: false, sort_order: 40 },
   { doc_type: 'experience_letter', label: 'Experience / relieving letter', description: 'From your last employer, if any.', required: false, sensitive: false, sort_order: 50 },
@@ -1273,6 +1274,26 @@ export interface SalaryStructure {
   approved_by: string | null;
   created_by: string | null;
   is_current: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** One month's exceptions for one employee, used when that month is paid. */
+export interface SalaryAdjustment {
+  id: string;
+  profile_id: string;
+  year: number;
+  month: number;
+  /** Set by HR; null keeps the automatic value. */
+  bonus: number | null;
+  incentive: number | null;
+  absent_days: number | null;
+  unpaid_leave_days: number | null;
+  note: string | null;
+  adjusted_by: string | null;
+  /** Set by Finance. */
+  on_hold: boolean;
+  hold_note: string | null;
   created_at: string;
   updated_at: string;
 }
