@@ -877,15 +877,23 @@ export const cmsService = {
   ): Promise<CmsCareerApplication[]> {
     const resolvedActor = resolveCurrentActor(actor);
     if (isCmsBridgeEnabled) {
-      return bridgeQuery<CmsCareerApplication[]>(
+      const applications = await bridgeQuery<CmsCareerApplication[]>(
         {
           table: 'career_applications',
-          select: '*, careers (title)',
           eq: careerId ? { career_id: careerId } : undefined,
           order: { column: 'created_at', ascending: false },
         },
         resolvedActor
       );
+      const careerIds = [...new Set(applications.map((a) => a.career_id).filter(Boolean))];
+      if (!careerIds.length) return applications;
+      // The bridge only accepts plain column lists, so job titles are a second query.
+      const careers = await bridgeQuery<Array<{ id: string; title: string }>>(
+        { table: 'careers', select: 'id, title', in: { id: careerIds } },
+        resolvedActor
+      );
+      const titles = new Map(careers.map((c) => [c.id, c.title]));
+      return applications.map((a) => ({ ...a, careers: { title: titles.get(a.career_id) || 'Unknown Role' } }));
     }
     if (isSupabaseConfigured && supabase) {
       let query = supabase
@@ -2118,11 +2126,21 @@ export const cmsService = {
       const rawTickets = await bridgeQuery<CmsSupportTicket[]>(
         {
           table: 'support_tickets',
-          select: '*, support_ticket_messages (id, sender_type, sender_name, created_at)',
           order: { column: 'last_message_at', ascending: false },
         },
         resolvedActor
       );
+      // The bridge only accepts plain column lists, so messages are a second query.
+      const messages = rawTickets.length
+        ? await bridgeQuery<CmsSupportMessage[]>(
+            {
+              table: 'support_ticket_messages',
+              select: 'id, ticket_id, sender_type, sender_name, created_at',
+              in: { ticket_id: rawTickets.map((t) => t.id) },
+            },
+            resolvedActor
+          )
+        : [];
       const partnerIds = [...new Set(rawTickets.map((t) => t.partner_id).filter(Boolean))] as string[];
       let profiles: Array<{ id: string; company_name?: string; email?: string | null }> = [];
       if (partnerIds.length > 0 && resolveOrgRole(resolvedActor as Profile) !== 'employee') {
@@ -2139,7 +2157,7 @@ export const cmsService = {
           profiles = [];
         }
       }
-      return normalizeTicketRows(rawTickets, [], profiles);
+      return normalizeTicketRows(rawTickets, messages, profiles);
     }
 
     if (isSupabaseConfigured && supabase) {

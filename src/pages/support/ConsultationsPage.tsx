@@ -12,6 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { cmsService } from '../../lib/cmsService';
 import { crmStore } from '../../lib/crmStore';
+import { supportAssignees } from '../../lib/supportAssignment';
 import {
   isAdminProfile,
   isEmployeeProfile,
@@ -358,7 +359,7 @@ const ConsultationsPage: React.FC = () => {
                         className="crm-select w-full"
                       >
                         <option value="">Unassigned</option>
-                        {teamMembers.map((m) => (
+                        {supportAssignees(teamMembers, selectedItem.assigned_to).map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.fullName || m.full_name || m.email} ({normalizeDepartmentCode(m.role)})
                           </option>

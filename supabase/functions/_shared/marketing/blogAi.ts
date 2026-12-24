@@ -196,6 +196,8 @@ export interface OutlineSection {
 
 export interface BlogPlan {
   titles: string[];
+  /** Set when the AI does not recognise a product in the topic (typo or made-up name). */
+  topic_warning?: string;
   search_intent: string;
   outline: OutlineSection[];
 }
@@ -233,6 +235,23 @@ const str = (v: unknown, label: string, max: number, required = false): string =
   return s;
 };
 
+/** Used (and shown in the form) when the editor does not write their own instructions. */
+export const DEFAULT_INSTRUCTIONS = [
+  'Tone: friendly, clear and professional. Explain technical terms in simple words.',
+  'Start with a real problem the reader has, then explain how to solve it.',
+  'Give practical steps, simple examples and common mistakes to avoid.',
+  'Make every section cover something new; do not repeat the same benefits.',
+  'Be honest about limits and about when this is not the right choice.',
+  'Avoid hype and filler such as "in today\'s fast-paced world" or "unlock the full potential".',
+  'Mention our brand only in the conclusion.',
+].join('\n');
+
+export const DEFAULT_AUDIENCE: Record<BlogWebsite, string> = {
+  digo_solution: 'Business owners and IT managers at small and growing companies',
+  digo_academy: 'Students and early-career professionals who want to work in cloud and IT',
+  both: 'Business owners, IT managers and people learning cloud skills',
+};
+
 export function validateBrief(raw: unknown): BlogBrief {
   const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const website = BLOG_WEBSITES.includes(b.website as BlogWebsite) ? (b.website as BlogWebsite) : 'digo_solution';
@@ -249,8 +268,8 @@ export function validateBrief(raw: unknown): BlogBrief {
     website,
     primary_keyword: str(b.primary_keyword, 'Primary SEO keyword', 80, true),
     secondary_keywords: secondary,
-    instructions: str(b.instructions, 'Content instructions', 2000),
-    audience: str(b.audience, 'Target audience', 300),
+    instructions: str(b.instructions, 'Content instructions', 2000) || DEFAULT_INSTRUCTIONS,
+    audience: str(b.audience, 'Target audience', 300) || DEFAULT_AUDIENCE[website],
     language: str(b.language, 'Article language', 40) || 'English',
     outline_hint: str(b.outline_hint, 'Article outline', 3000),
     length,
@@ -267,17 +286,24 @@ const WEBSITE_CONTEXT: Record<BlogWebsite, string> = {
   both: 'Digo Solution (cloud and software services) and Digo Academy (technology training) — the article appears on both websites.',
 };
 
-export const SYSTEM_PROMPT = [
+const WRITING_RULES = [
   'You are a senior B2B content writer and SEO editor for the Digo group.',
   'Write accurate, helpful, original content for people, aligned with the search intent.',
   'Strict rules:',
   '- Never invent statistics, percentages, survey or study results, prices, dates, customer names or quotes.',
   '- Never invent sources, references or URLs, and do not include links in the article text.',
+  '- Never invent case studies, customer stories or user feedback, including anonymous ones ("a leading e-commerce company…"). Use a clearly hypothetical example instead ("Imagine a shop that…").',
+  '- Never invent products, services or features. Only describe what you are sure about.',
   '- If a point would normally need data, describe it qualitatively instead.',
-  '- Use the primary keyword naturally (title, introduction, a heading, conclusion); never stuff keywords.',
+  '- Use the primary keyword naturally and rarely; never stuff keywords. Prefer "it", "the service" or a synonym.',
   '- Short paragraphs (2–4 sentences), clear headings, plain language.',
-  '- Answer ONLY with the JSON object requested, without code fences or commentary.',
 ].join('\n');
+
+/** Plan and SEO steps: structured answer. */
+export const SYSTEM_PROMPT = `${WRITING_RULES}\n- Answer ONLY with the JSON object requested, without code fences or commentary.`;
+
+/** Section step: plain Markdown. Long text inside JSON often came back with raw line breaks (invalid JSON). */
+export const SECTION_SYSTEM_PROMPT = `${WRITING_RULES}\n- Answer ONLY with the Markdown text of the section: no JSON, no code fence around it, no commentary.`;
 
 function briefText(b: BlogBrief): string {
   return [
@@ -303,12 +329,34 @@ Create the plan for this blog article. Return JSON:
 {"titles": [5 distinct title options, each 40-65 characters, the best first, primary keyword near the start],
  "search_intent": "one sentence: what the reader wants and what the article must deliver",
  "outline": [${lo}-${hi} sections in reading order, each {"heading": "H2 text", "subheadings": [0-3 H3 texts], "key_points": [2-4 short notes]}]}
-The first section is the introduction and the last is the conclusion with a next step. Do not include an FAQ section (it is generated separately).`;
+The first section is the introduction and the last is the conclusion with a next step. Do not plan a case-study or customer-story section. Do not put the primary keyword in more than two section headings. Do not include an FAQ section (it is generated separately).`;
+}
+
+const NAME_CHECK_SYSTEM = 'You check product names for an editor. You are strict: a name that merely looks plausible but that you cannot place is unknown.';
+
+function nameCheckPrompt(b: BlogBrief): string {
+  return `Blog topic: "${b.topic}". Keyword: "${b.primary_keyword}".
+List each product, service or tool name in it. For each: is it spelled exactly like a real product you know, and what does it do?
+Return JSON only: {"names":[{"name":"as written","what_it_is":"short description, or UNKNOWN","real":true|false}]}. General words (cloud, DevOps, costs) are not products.`;
+}
+
+/** Warning text when the AI cannot place a product named in the topic; undefined otherwise. */
+export function topicWarning(raw: Record<string, unknown>, b: Pick<BlogBrief, 'topic' | 'primary_keyword'>): string | undefined {
+  const typed = `${b.topic}\n${b.primary_keyword}`.toLowerCase();
+  const unknown = (Array.isArray(raw.names) ? raw.names : [])
+    .map((n) => (n && typeof n === 'object' ? n : {}) as Record<string, unknown>)
+    .filter((n) => n.real === false && /^unknown\b/i.test(clip(n.what_it_is, 100)))
+    .map((n) => clip(n.name, 80))
+    // The AI sometimes lists names the editor never typed.
+    .filter((n) => n && typed.includes(n.toLowerCase()));
+  if (!unknown.length) return undefined;
+  return `the AI does not recognise ${Array.from(new Set(unknown)).map((n) => `"${n}"`).join(', ')}. It may be misspelled or very new, so what the article says about it may be made up.`;
 }
 
 export function sectionPrompt(b: BlogBrief, title: string, outline: OutlineSection[], index: number, instruction: string): string {
   const s = outline[index];
   const words = Math.round(((LENGTH_TARGETS[b.length].min + LENGTH_TARGETS[b.length].max) / 2) / Math.max(outline.length, 1));
+  const edge = index === 0 || index === outline.length - 1;
   return `${briefText(b)}
 
 Article title (H1): ${title}
@@ -317,10 +365,12 @@ Full outline: ${outline.map((o, i) => `${i + 1}. ${o.heading}`).join(' | ')}
 Write section ${index + 1} of ${outline.length}: "${s.heading}".
 Planned subheadings (H3): ${s.subheadings.length ? s.subheadings.join(' | ') : 'none'}
 Key points: ${s.key_points.join(' | ') || 'use judgment'}
-About ${words} words. ${index === 0 ? 'Open with the reader\'s problem and use the primary keyword in the first two sentences.' : ''}${index === outline.length - 1 ? 'End with a clear, relevant next step for the reader.' : ''}
+Length: at least ${words} words, at most ${Math.round(words * 1.3)}. Develop each point with explanation, steps or an example.
+Use the exact phrase "${b.primary_keyword}" ${edge ? 'once or twice' : 'at most once'} in this section.
+${index === 0 ? 'Open with the reader\'s problem and use the primary keyword in the first two sentences.' : ''}${index === outline.length - 1 ? 'End with a clear, relevant next step for the reader.' : ''}
 ${instruction ? `Editor instruction for this section: ${instruction}` : ''}
 Format the body as Markdown: paragraphs separated by blank lines, "### " for each subheading, "- " bullet or "1. " numbered lists, **bold** for key terms. Do not repeat the section heading, do not use "#" or "##", no links, no images.
-Return JSON: {"heading": "${s.heading.replace(/"/g, "'")}", "body_markdown": "..."}`;
+Return only the Markdown body.`;
 }
 
 export function seoPrompt(b: BlogBrief, title: string, headings: string[], intro: string): string {
@@ -332,7 +382,7 @@ Introduction: ${intro.slice(0, 1200)}
 
 Return JSON with the publishing metadata:
 {"meta_title": "50-60 characters, includes the primary keyword",
- "meta_description": "120-160 characters, includes the primary keyword, invites the click",
+ "meta_description": "three short sentences, 26-30 words in total (130-155 characters), includes the primary keyword, invites the click",
  "slug": "lowercase-hyphenated, 3-7 words, includes the primary keyword",
  "excerpt": "1-2 sentence summary",
  "faqs": [3-5 {"question": "...", "answer": "2-3 factual sentences"}] relevant to the search intent (empty array if not useful),
@@ -349,6 +399,41 @@ Do not write any URL.`;
 // Parsing & validation of model output
 // ---------------------------------------------------------------------------
 
+/**
+ * Repairs two common model mistakes: raw line breaks or tabs inside strings, and
+ * closing brackets in the wrong order (`"}]]}` for `"]}]}`), which are rewritten
+ * to match the brackets that were opened. Valid JSON is unchanged.
+ */
+function repairJson(json: string): string {
+  const closers: string[] = [];
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i];
+    if (inString && c === '\\') {
+      out += c + (json[++i] ?? '');
+      continue;
+    }
+    if (c === '"') inString = !inString;
+    if (!inString && (c === '{' || c === '[')) closers.push(c === '{' ? '}' : ']');
+    if (!inString && (c === '}' || c === ']')) {
+      out += closers.pop() ?? c;
+      continue;
+    }
+    out += inString && c < ' ' ? (c === '\n' ? '\\n' : c === '\t' ? '\\t' : c === '\r' ? '' : ' ') : c;
+  }
+  return out;
+}
+
+/** Section answer → validateSection input. Accepts plain Markdown, or JSON if the model still sends it. */
+export function parseSectionAnswer(text: string, heading: string): Record<string, unknown> {
+  const t = text.trim().replace(/^```(?:json|markdown|md)?[^\S\n]*\n/i, '').replace(/\n```$/, '').trim();
+  if (t.startsWith('{')) return { ...parseModelJson(t), heading };
+  const [first, ...rest] = t.split('\n');
+  const norm = (s: string) => s.replace(/[#*:]/g, '').trim().toLowerCase();
+  return { heading, body_markdown: norm(first) === norm(heading) ? rest.join('\n').trim() : t };
+}
+
 export function parseModelJson(text: string): Record<string, unknown> {
   let t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
   const start = t.indexOf('{');
@@ -356,7 +441,7 @@ export function parseModelJson(text: string): Record<string, unknown> {
   if (start < 0 || end <= start) throw new BlogAiError(502, 'AI_INVALID_OUTPUT', 'The AI answer was not in the expected format. Try again.');
   t = t.slice(start, end + 1);
   try {
-    const parsed = JSON.parse(t);
+    const parsed = JSON.parse(repairJson(t));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
     return parsed as Record<string, unknown>;
   } catch {
@@ -448,8 +533,9 @@ export function stripLinks(s: string): string {
   return stripUrls(s.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'));
 }
 
+/** Keeps line breaks: section markdown needs its blank lines for headings, paragraphs and lists. */
 function stripUrls(s: string): string {
-  return s.replace(/\bhttps?:\/\/[^\s)]+/gi, '').replace(/\bwww\.[^\s)]+/gi, '').replace(/\s{2,}/g, ' ').trim();
+  return s.replace(/\bhttps?:\/\/[^\s)]+/gi, '').replace(/\bwww\.[^\s)]+/gi, '').replace(/[^\S\n]{2,}/g, ' ').trim();
 }
 
 function inline(s: string): string {
@@ -562,7 +648,7 @@ export interface QualityReport {
   claims_to_verify: string[];
 }
 
-const CLAIM_RE = /(\d+(?:\.\d+)?\s?%|\b\d{2,}(?:,\d{3})*\s+(?:companies|businesses|users|people|customers|organizations|percent)\b|\b(?:according to|a (?:recent )?(?:study|survey|report)|research (?:shows|finds|found)|statistics show|studies show)\b)/i;
+const CLAIM_RE = /(\d+(?:\.\d+)?\s?%|\b\d{2,}(?:,\d{3})*\s+(?:companies|businesses|users|people|customers|organizations|percent)\b|\b(?:according to|a (?:recent )?(?:study|survey|report)|research (?:shows|finds|found)|case stud(?:y|ies)|(?:a|an|one) (?:leading|major|large|multinational|global|well-known) (?:[\w-]+ ){0,3}(?:company|corporation|provider|institution|bank|retailer|firm)|statistics show|studies show)\b)/i;
 
 export function checkArticleQuality(a: {
   title: string;
@@ -601,7 +687,7 @@ export function checkArticleQuality(a: {
     { id: 'length', ok: words >= target.min * 0.85, severity: 'info', label: `${words} words (target ${target.min}–${target.max}).` },
     { id: 'structure', ok: a.sections.length >= 3 && badHeadings === 0, severity: 'warning', label: badHeadings ? 'Some sections contain H1/H2 headings inside the body.' : `${a.sections.length} H2 sections under one H1 title.` },
     { id: 'paragraphs', ok: longParagraphs === 0, severity: 'info', label: longParagraphs ? `${longParagraphs} paragraph(s) over 120 words — split them for readability.` : 'Paragraphs are a readable length.' },
-    { id: 'claims', ok: claims.length === 0, severity: 'warning', label: claims.length ? `${claims.length} statement(s) look like statistics or studies — verify and cite a real source, or remove them.` : 'No unsupported statistics or study claims detected.' },
+    { id: 'claims', ok: claims.length === 0, severity: 'warning', label: claims.length ? `${claims.length} statement(s) look like statistics, studies or customer stories — verify and cite a real source, or remove them.` : 'No unsupported statistics, studies or customer stories detected.' },
     { id: 'faqs', ok: (a.faqs ?? []).length > 0, severity: 'info', label: (a.faqs ?? []).length ? `${(a.faqs ?? []).length} FAQs included.` : 'No FAQ section.' },
   ];
   const weight = { error: 3, warning: 2, info: 1 } as const;
@@ -627,6 +713,8 @@ export interface BlogAiActor {
   departmentCode: string;
   orgRole: 'admin' | 'team_lead' | 'employee';
 }
+
+const JSON_RETRY = 'Return valid JSON only.';
 
 export class BlogAiService {
   private readonly text: BlogTextModel | null;
@@ -670,14 +758,14 @@ export class BlogAiService {
     this.usage.set(actor.id, recent);
   }
 
-  private async ask(system: string, prompt: string, maxTokens: number): Promise<Record<string, unknown>> {
+  private async ask<T>(system: string, prompt: string, maxTokens: number, parse: (text: string) => T, retryHint: string): Promise<T> {
     if (!this.text) throw new BlogAiError(503, 'AI_NOT_CONFIGURED', 'No AI provider is configured on the server.');
     const opts = { maxTokens: Math.min(maxTokens, this.cfg.maxTokens), temperature: this.cfg.temperature };
     let lastErr: unknown;
     // One automatic retry for malformed output or a transient provider error.
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        return parseModelJson(await this.text.complete(system, attempt ? `${prompt}\n\nReturn valid JSON only.` : prompt, opts));
+        return parse(await this.text.complete(system, attempt ? `${prompt}\n\n${retryHint}` : prompt, opts));
       } catch (err) {
         lastErr = err;
         if (err instanceof BlogAiError && !['AI_INVALID_OUTPUT', 'AI_BUSY', 'AI_EMPTY'].includes(err.code)) throw err;
@@ -685,6 +773,15 @@ export class BlogAiService {
       }
     }
     throw lastErr;
+  }
+
+  /** One extra call that improves the result; a failure never fails the step. */
+  private async optional<T>(system: string, prompt: string, maxTokens: number, parse: (text: string) => T): Promise<T | undefined> {
+    try {
+      return parse(await this.text!.complete(system, prompt, { maxTokens, temperature: 0 }));
+    } catch {
+      return undefined;
+    }
   }
 
   async run(actor: BlogAiActor, body: Record<string, unknown>): Promise<unknown> {
@@ -705,7 +802,9 @@ export class BlogAiService {
     this.consume(actor);
 
     if (action === 'plan') {
-      return validatePlan(await this.ask(SYSTEM_PROMPT, planPrompt(brief), 1500));
+      const plan = await this.ask(SYSTEM_PROMPT, planPrompt(brief), 2500, (t) => validatePlan(parseModelJson(t)), JSON_RETRY);
+      const warning = await this.optional(NAME_CHECK_SYSTEM, nameCheckPrompt(brief), 600, (t) => topicWarning(parseModelJson(t), brief));
+      return warning ? { ...plan, topic_warning: warning } : plan;
     }
 
     const title = str(body.title, 'Title', 200, true);
@@ -714,13 +813,32 @@ export class BlogAiService {
       const index = Number(body.index);
       if (!Number.isInteger(index) || index < 0 || index >= outline.length) throw new BlogAiError(400, 'VALIDATION', 'Section index is out of range.');
       const instruction = str(body.instruction, 'Section instruction', 500);
-      const raw = await this.ask(SYSTEM_PROMPT, sectionPrompt(brief, title, outline, index, instruction), 2000);
-      return validateSection(raw, outline[index].heading);
+      const heading = outline[index].heading;
+      return this.ask(
+        SECTION_SYSTEM_PROMPT,
+        sectionPrompt(brief, title, outline, index, instruction),
+        3000,
+        (t) => validateSection(parseSectionAnswer(t, heading), heading),
+        'Write the full section as Markdown text only.'
+      );
     }
 
     // seo
     const headings = textList(body.headings, 12, 120);
     const intro = str(body.intro, 'Introduction', 4000);
-    return validateSeo(await this.ask(SYSTEM_PROMPT, seoPrompt(brief, title, headings, intro), 1800), title, brief.primary_keyword);
+    const seo = await this.ask(SYSTEM_PROMPT, seoPrompt(brief, title, headings, intro), 2500, (t) => validateSeo(parseModelJson(t), title, brief.primary_keyword), JSON_RETRY);
+    if (seo.meta_description.length >= 120) return seo;
+    // Models often write it too short: ask once for a longer version, keep the original if that fails.
+    const longer = await this.optional(
+      SYSTEM_PROMPT,
+      `${briefText(brief)}
+
+This meta description is too short (${seo.meta_description.length} characters): "${seo.meta_description}"
+Keep it and add one short sentence with a concrete detail, so the total is 130-155 characters.
+Return JSON: {"meta_description": "..."}`,
+      300,
+      (t) => clip(parseModelJson(t).meta_description, 400)
+    );
+    return longer && longer.length >= 120 && longer.length <= 160 ? { ...seo, meta_description: longer } : seo;
   }
 }

@@ -35,6 +35,7 @@ import {
   type BlogPendingRevision,
   ALLOWED_CMS_TABLES,
   OVERLAY_ONLY_COLUMNS,
+  withLiveEmployeeIds,
   INQUIRY_TRANSFER_COLUMNS,
   validateTeamLeadInquiryAssignment,
   normalizeDeptLocal,
@@ -50,9 +51,11 @@ import { customFieldsDevPlugin } from './server/customFieldsDevPlugin';
 import { partnerBillingDevPlugin } from './server/partnerBillingDevPlugin';
 import { hrmsDevPlugin } from './server/hrmsDevPlugin';
 import { blogAiDevPlugin } from './server/blogAiDevPlugin';
+import { searchConsoleDevPlugin } from './server/searchConsoleDevPlugin';
 import { readPublishConfig } from './supabase/functions/_shared/marketing/socialPublishing.ts';
 import { readAiConfig } from './supabase/functions/_shared/marketing/socialAi.ts';
 import { readBlogAiConfig } from './supabase/functions/_shared/marketing/blogAi.ts';
+import { readSearchConsoleConfig } from './supabase/functions/_shared/marketing/searchConsole.ts';
 import {
   createPortalPublisher,
   portalPublisherEnabled,
@@ -1130,9 +1133,14 @@ function digoCmsBridgePlugin(config: {
             }
           }
 
-          let result = await runMutation(payload);
+          const livePayload = await withLiveEmployeeIds(payload, readDevDb().profiles ?? [], async (email) => {
+            const { data, error } = await adminClient!.from('profiles').select('id').eq('email', email).limit(1).maybeSingle();
+            if (error) throw new Error(`Could not look up the employee in the live database: ${error.message}`);
+            return data ? String(data.id) : null;
+          });
+          let result = await runMutation(livePayload);
           if (result.error && isMissingColumnError(result.error)) {
-            result = await runMutation(stripOverlayColumns(payload));
+            result = await runMutation(stripOverlayColumns(livePayload));
           }
           if (result.error) {
             sendJson(res, 400, { error: result.error.message, code: result.error.code });
@@ -1450,6 +1458,15 @@ export default defineConfig(({ mode, command }) => {
         readJsonBody,
         sendJson,
         ai: readBlogAiConfig((k) => localEnv[k]),
+      }),
+      searchConsoleDevPlugin({
+        devPort,
+        resolveActor: (authHeader, devTokenHeader) =>
+          resolveActor(authHeader, devTokenHeader, allowedDomains, devQuickLoginEnabled, googleClientId, readDevDb),
+        rejectCrossOrigin,
+        readJsonBody,
+        sendJson,
+        searchConsole: readSearchConsoleConfig((k) => localEnv[k]),
       }),
       digoCmsBridgePlugin({
         // Server-only (no VITE_ prefix): comma-separated website revalidate URLs + shared secret.

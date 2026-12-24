@@ -71,7 +71,7 @@ export const BlogAutomationPanel: React.FC<{
     const saved = loadSavedDraft(userId);
     if (saved) {
       setDraft(saved);
-      setBrief(saved.brief);
+      setBrief({ ...saved.brief, instructions: saved.brief.instructions || EMPTY_BRIEF.instructions });
       setSecondary(saved.brief.secondary_keywords.join(', '));
     }
     blogAiClient.status().then(setStatus).catch(() => setStatus(BLOG_AI_UNAVAILABLE));
@@ -278,7 +278,7 @@ export const BlogAutomationPanel: React.FC<{
                 </div>
                 <div>
                   <label className="crm-label" htmlFor="ba-aud">Target audience</label>
-                  <input id="ba-aud" className="crm-input w-full" maxLength={300} value={brief.audience} onChange={(e) => setBrief({ ...brief, audience: e.target.value })} placeholder="e.g. CTOs of growing startups" />
+                  <input id="ba-aud" className="crm-input w-full" maxLength={300} value={brief.audience} onChange={(e) => setBrief({ ...brief, audience: e.target.value })} placeholder="Leave empty to use the usual audience for this website" />
                 </div>
                 <div>
                   <label className="crm-label" htmlFor="ba-len">Article length</label>
@@ -291,7 +291,8 @@ export const BlogAutomationPanel: React.FC<{
               </div>
               <div>
                 <label className="crm-label" htmlFor="ba-instr">Content instructions</label>
-                <textarea id="ba-instr" rows={3} className="crm-textarea" maxLength={2000} value={brief.instructions} onChange={(e) => setBrief({ ...brief, instructions: e.target.value })} placeholder="Tone, points to cover, products to mention, things to avoid…" />
+                <textarea id="ba-instr" rows={7} className="crm-textarea" maxLength={2000} value={brief.instructions} onChange={(e) => setBrief({ ...brief, instructions: e.target.value })} placeholder="Leave empty to use the standard instructions" />
+                <p className="mt-1 text-[11px] text-slate-500">These standard instructions work for most articles. Change them only if you need something specific.</p>
               </div>
               <div>
                 <label className="crm-label" htmlFor="ba-outline">Article outline (optional)</label>
@@ -341,6 +342,12 @@ export const BlogAutomationPanel: React.FC<{
                 </article>
               ) : (
                 <>
+                  {draft.topic_warning && (
+                    <p className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900" role="alert">
+                      <WarningCircle size={15} weight="bold" className="mt-0.5 shrink-0" />
+                      <span>Check the topic name before using this draft: {draft.topic_warning}</span>
+                    </p>
+                  )}
                   {/* Titles */}
                   <section className="space-y-2">
                     <span className="crm-label">Title (H1)</span>

@@ -1,4 +1,4 @@
-/**
+ /**
  * Route smoke test: renders every app route for every role and asserts that
  * (a) nothing throws during render/initial effects, (b) no route ends in a
  * redirect loop, and (c) each route either renders or redirects to a route

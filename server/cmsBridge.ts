@@ -366,6 +366,35 @@ export function isMissingColumnError(
   );
 }
 
+/** Columns holding an employee id; in the live database these are `profiles.id`. */
+const EMPLOYEE_ID_COLUMNS = ['assigned_to', 'transferred_by', 'sender_id'];
+
+/**
+ * Local CRM profile ids ("dev-seed-n", or a UUID created on this machine) do not
+ * exist in the live database, so each one is replaced by the live id of the
+ * employee with the same email, or null when there is none. The caller keeps
+ * the original payload for the CRM overlay, which is matched on local ids.
+ */
+export async function withLiveEmployeeIds(
+  payload: Record<string, unknown>,
+  localProfiles: Array<Record<string, unknown>>,
+  findLiveId: (email: string) => Promise<string | null>,
+): Promise<Record<string, unknown>> {
+  const next = { ...payload };
+  for (const col of EMPLOYEE_ID_COLUMNS) {
+    const id = String(next[col] ?? '').trim();
+    if (!id) continue;
+    const local = localProfiles.find((p) => String(p.id ?? '') === id);
+    if (local) {
+      const email = String(local.email ?? '').trim().toLowerCase();
+      next[col] = email ? await findLiveId(email) : null;
+    } else if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+      next[col] = null;
+    }
+  }
+  return next;
+}
+
 export function stripOverlayColumns(
   payload: Record<string, unknown>,
 ): Record<string, unknown> {

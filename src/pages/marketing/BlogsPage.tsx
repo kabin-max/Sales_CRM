@@ -17,6 +17,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { isEmployeeProfile } from '../../lib/rbac';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
+import { GoogleIndexing } from '../../components/marketing/GoogleIndexing';
+import { publicPostPath, searchConsoleClient, type SearchConsoleStatus } from '../../lib/marketing/searchConsoleClient';
 import type { CmsBlogPost } from '../../types/cms';
 
 const CATEGORIES = [
@@ -41,6 +43,18 @@ export const BlogsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | CmsBlogPost['status']>('all');
   const [deleteTarget, setDeleteTarget] = useState<CmsBlogPost | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [searchConsole, setSearchConsole] = useState<SearchConsoleStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    searchConsoleClient.status().then(
+      (s) => active && setSearchConsole(s),
+      () => undefined // shown as "unavailable"; the blog list itself still works
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const fetchPosts = useCallback(async () => {
     try {
@@ -230,7 +244,9 @@ export const BlogsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {filteredPosts.map((post) => (
+                {filteredPosts.map((post) => {
+                  const publicPath = publicPostPath(post);
+                  return (
                   <tr key={post.id}>
                     <td>
                       <div className="flex items-center gap-3">
@@ -304,6 +320,9 @@ export const BlogsPage: React.FC = () => {
                             </span>
                           )}
                         </div>
+                        {publicPath && (
+                          <GoogleIndexing key={publicPath} title={post.title} path={publicPath} connection={searchConsole} />
+                        )}
                       </div>
                     </td>
 
@@ -343,7 +362,8 @@ export const BlogsPage: React.FC = () => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

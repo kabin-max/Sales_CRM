@@ -7,7 +7,9 @@ import {
   checkArticleQuality,
   createBedrockTextModel,
   markdownToHtml,
+  DEFAULT_INSTRUCTIONS,
   parseModelJson,
+  parseSectionAnswer,
   readBlogAiConfig,
   validateBrief,
   validatePlan,
@@ -110,6 +112,33 @@ describe('blog AI — input validation and output sanitizing', () => {
     expect(() => parseModelJson('[1,2]')).toThrow(BlogAiError);
   });
 
+  it('repairs raw line breaks inside JSON strings', () => {
+    expect(parseModelJson('```json\n{\n "a": "one\n\n- two\t\\"x\\"",\n "b": 2\n}\n```')).toEqual({ a: 'one\n\n- two\t"x"', b: 2 });
+  });
+
+  it('repairs closing brackets in the wrong order, but not other damage', () => {
+    expect(parseModelJson('{"outline":[{"heading":"A ]}","key_points":["x","y"}]]}')).toEqual({ outline: [{ heading: 'A ]}', key_points: ['x', 'y'] }] });
+    expect(() => parseModelJson('{"a":[1,2,{"b" 3}]}')).toThrow(BlogAiError);
+  });
+
+  it('reads a section sent as Markdown, fenced Markdown or JSON', () => {
+    const want = { heading: 'Intro', body_markdown: 'Text {with} braces.\n\n- one' };
+    expect(parseSectionAnswer('Text {with} braces.\n\n- one', 'Intro')).toEqual(want);
+    expect(parseSectionAnswer('```markdown\n## Intro\n\nText {with} braces.\n\n- one\n```', 'Intro')).toEqual(want);
+    expect(parseSectionAnswer('{"heading":"Other","body_markdown":"Text {with} braces.\n\n- one"}', 'Intro')).toEqual(want);
+  });
+
+  it('uses the standard instructions and audience when they are left empty', () => {
+    expect(EMPTY_BRIEF.instructions).toBe(DEFAULT_INSTRUCTIONS);
+    expect(validateBrief({ topic: 't', primary_keyword: 'k', instructions: ' ' })).toMatchObject({ instructions: DEFAULT_INSTRUCTIONS, audience: expect.stringContaining('Business owners') });
+    expect(validateBrief({ topic: 't', primary_keyword: 'k', instructions: 'Mine', audience: 'CTOs' })).toMatchObject({ instructions: 'Mine', audience: 'CTOs' });
+  });
+
+  it('flags invented customer stories', () => {
+    const r = checkArticleQuality({ title: 't', meta_title: '', meta_description: '', slug: 's', primary_keyword: 'k', length: 'short', sections: [{ heading: 'A', markdown: 'For instance, a leading e-commerce company cut its processing time.' }] });
+    expect(r.claims_to_verify).toHaveLength(1);
+  });
+
   it('validates the plan and keeps FAQs out of the outline', () => {
     const plan = validatePlan(PLAN_JSON as unknown as Record<string, unknown>);
     expect(plan.titles).toHaveLength(2);
@@ -169,6 +198,18 @@ describe('blog AI — input validation and output sanitizing', () => {
     expect(report.claims_to_verify[0]).toMatch(/73%/);
     expect(report.score).toBeLessThan(60);
   });
+
+  it('keeps headings, paragraphs and lists separate after a section is stripped of links', () => {
+    const body = '### Initial setup\n\nTo begin, start with the setup and see [the docs](https://x.com/a) for the details your team needs.\n\n1. Create an account\n2. Set up roles\n\n### Best practices\n\nWork together on every change and review it as a team before it ships to production.\n\n- Version control\n- Documentation';
+    const sec = validateSection({ heading: 'Setup', body_markdown: body }, 'Setup');
+    expect(sec.markdown).toContain('### Initial setup\n\nTo begin');
+    const html = assembleArticleHtml({ sections: [sec] });
+    expect(html).toBe(`<h2>Setup</h2>\n${sec.html}`);
+    expect(html).toContain('<h3>Initial setup</h3>\n<p>To begin');
+    expect(html).toContain('<ol><li>Create an account</li><li>Set up roles</li></ol>\n<h3>Best practices</h3>');
+    expect(html).toContain('<ul><li>Version control</li><li>Documentation</li></ul>');
+    expect(html).not.toMatch(/#|https?:/);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -213,6 +254,23 @@ describe('blog AI service', () => {
     expect(flaky.calls[1]).toContain('Return valid JSON only.');
     const broken = new BlogAiService({ config: CONFIGURED, text: fakeModel(() => 'nope') });
     await expect(broken.run(MARKETER, { action: 'plan', brief: BRIEF })).rejects.toMatchObject({ code: 'AI_INVALID_OUTPUT' });
+  });
+
+  it('warns when the AI does not recognise the product, and ignores a failed check', async () => {
+    const run = (answer: string) =>
+      new BlogAiService({ config: CONFIGURED, text: fakeModel((p) => (p.includes('Create the plan') ? JSON.stringify(PLAN_JSON) : answer)) }).run(MARKETER, { action: 'plan', brief: { ...BRIEF, topic: 'AWS Egro for startups' } }) as Promise<{ topic_warning?: string }>;
+    expect((await run('{"names":[{"name":"AWS Egro","what_it_is":"UNKNOWN","real":false}]}')).topic_warning).toContain('"AWS Egro"');
+    expect((await run('{"names":[{"name":"Amazon EKS","what_it_is":"Managed Kubernetes","real":true}]}')).topic_warning).toBeUndefined();
+    expect((await run('{"names":[{"name":"Not In Topic","what_it_is":"UNKNOWN","real":false}]}')).topic_warning).toBeUndefined();
+    expect((await run('not json')).topic_warning).toBeUndefined();
+  });
+
+  it('asks once for a longer meta description when it is too short', async () => {
+    const longer = 'x'.repeat(140);
+    const model = fakeModel((p) => JSON.stringify({ meta_description: p.includes('is too short') ? longer : 'Short one.' }));
+    const svc = new BlogAiService({ config: CONFIGURED, text: model });
+    await expect(svc.run(MARKETER, { action: 'seo', brief: BRIEF, title: 'T', headings: [], intro: '' })).resolves.toMatchObject({ meta_description: longer });
+    expect(model.calls).toHaveLength(2);
   });
 
   it('rate-limits each user', async () => {

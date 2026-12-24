@@ -16,6 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { cmsService } from '../../lib/cmsService';
 import { crmStore } from '../../lib/crmStore';
+import { supportAssignees } from '../../lib/supportAssignment';
 import { cmsRealtimeClient, isSupabaseConfigured, supabase } from '../../lib/supabase';
 import {
   isAdminProfile,
@@ -314,7 +315,7 @@ const SupportTicketDetailPage: React.FC = () => {
               className="crm-select h-8 text-xs"
             >
               <option value="">Unassigned Agent</option>
-              {teamMembers.map((m) => (
+              {supportAssignees(teamMembers, ticket.assigned_admin_email).map((m) => (
                 <option key={m.id} value={m.email}>
                   {m.fullName || m.full_name || m.email} ({normalizeDepartmentCode(m.role)})
                 </option>

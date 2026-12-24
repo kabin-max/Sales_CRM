@@ -8,6 +8,7 @@
 import {
   assembleArticleHtml,
   checkArticleQuality,
+  DEFAULT_INSTRUCTIONS,
   slugify,
   type BlogBrief,
   type BlogFaq,
@@ -35,6 +36,7 @@ export interface BlogDraft {
   titles: string[];
   title: string;
   search_intent: string;
+  topic_warning?: string;
   sections: DraftSection[];
   seo: BlogSeo | null;
   seo_error?: string;
@@ -54,7 +56,7 @@ export const EMPTY_BRIEF: BlogBrief = {
   website: 'digo_solution',
   primary_keyword: '',
   secondary_keywords: [],
-  instructions: '',
+  instructions: DEFAULT_INSTRUCTIONS,
   audience: '',
   language: 'English',
   outline_hint: '',
@@ -99,6 +101,7 @@ export async function generateDraft(
     titles: plan.titles,
     title: plan.titles[0],
     search_intent: plan.search_intent,
+    topic_warning: plan.topic_warning,
     sections: plan.outline.map((o) => ({ ...o, markdown: '', state: 'pending' as const })),
     seo: null,
     featured_image_url: '',
