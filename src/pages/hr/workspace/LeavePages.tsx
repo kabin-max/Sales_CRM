@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus } from '@phosphor-icons/react';
 import { useToast } from '@/context/ToastContext';
 import { fileToUpload, hrApi, type HrLeaveType, type Person } from '@/lib/hrms/api';
-import { decideLeaveRequest, loadEarlierLeave } from '@/lib/leaveQueue';
+import {
+  decideLeaveRequest,
+  isWorkingLeaveDate,
+  loadEarlierLeave,
+  nextWorkingLeaveDate,
+  scheduleLeaveEndDate,
+} from '@/lib/leaveQueue';
 import { Badge, Empty, ErrorState, Field, FormError, Loading, Modal, PageHeader, Section, nepalToday, useHrLoad, useSubmit } from '../recruitment/ui';
 
 export const MyLeavePage: React.FC = () => {
@@ -11,19 +17,42 @@ export const MyLeavePage: React.FC = () => {
   const year = Number(today.slice(0, 4));
   const [leaveTypeId, setLeaveTypeId] = useState('');
   const [startDate, setStartDate] = useState(today);
-  const [endDate, setEndDate] = useState(today);
+  const [daysInput, setDaysInput] = useState('1');
+  const [startTouched, setStartTouched] = useState(false);
   const [reason, setReason] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const { busy, error, fields, submit } = useSubmit();
 
   const load = useHrLoad(async () => {
-    const [types, balances, requests] = await Promise.all([
+    const [types, balances, requests, settings, holidays] = await Promise.all([
       hrApi.leaveTypes(),
       hrApi.leaveBalances({ mine: true, year }),
       hrApi.leaveRequests({ mine: true }),
+      hrApi.attendanceSettings(),
+      hrApi.holidays(),
     ]);
-    return { types: types.filter((t) => t.is_active), balances, requests };
+    return { types: types.filter((t) => t.is_active), balances, requests, settings, holidays };
   }, [year]);
+
+  const weekendDays = load.data?.settings.weekend_days ?? [6];
+  const holidaySet = useMemo(
+    () => new Set((load.data?.holidays ?? []).filter((h) => !h.is_optional).map((h) => h.holiday_date)),
+    [load.data?.holidays],
+  );
+
+  useEffect(() => {
+    if (!load.data || startTouched) return;
+    const next = nextWorkingLeaveDate(today, weekendDays, holidaySet);
+    if (next !== startDate) setStartDate(next);
+  }, [load.data, startTouched, today, weekendDays, holidaySet, startDate]);
+
+  const parsedDays = Number(daysInput);
+  const validDays = Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365 ? parsedDays : null;
+  const startIsOffDay = Boolean(startDate && !isWorkingLeaveDate(startDate, weekendDays, holidaySet));
+  const scheduledEndDate =
+    startDate && validDays && !startIsOffDay
+      ? scheduleLeaveEndDate(startDate, validDays, weekendDays, holidaySet)
+      : null;
 
   const selectedType = load.data?.types.find((t) => t.id === leaveTypeId) ?? load.data?.types[0];
 
@@ -33,10 +62,11 @@ export const MyLeavePage: React.FC = () => {
     if (!typeId) return;
     const upload = file ? await fileToUpload(file) : undefined;
     const res = await submit(() =>
-      hrApi.applyLeave({ leave_type_id: typeId, start_date: startDate, end_date: endDate, reason, file: upload }),
+      hrApi.applyLeave({ leave_type_id: typeId, start_date: startDate, days: Number(daysInput), reason, file: upload }),
     );
     if (res) {
       setReason('');
+      setDaysInput('1');
       setFile(null);
       showToast('Leave request submitted', 'success');
       load.reload();
@@ -79,10 +109,39 @@ export const MyLeavePage: React.FC = () => {
               </select>
             </Field>
             <Field label="Start date" required error={fields.start_date}>
-              <input type="date" className="crm-input w-full" required value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              <input
+                type="date"
+                className="crm-input w-full"
+                required
+                value={startDate}
+                onChange={(e) => {
+                  setStartTouched(true);
+                  setStartDate(e.target.value);
+                }}
+              />
             </Field>
-            <Field label="End date" required error={fields.end_date}>
-              <input type="date" className="crm-input w-full" required value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            <Field
+              label="Leave for (days)"
+              required
+              error={fields.days ?? fields.end_date}
+              hint={
+                startIsOffDay
+                  ? 'Start date falls on a weekend or holiday'
+                  : scheduledEndDate
+                    ? `Ends on ${scheduledEndDate}`
+                    : undefined
+              }
+            >
+              <input
+                type="number"
+                min={1}
+                max={365}
+                step={1}
+                className="crm-input w-full tabular-nums"
+                required
+                value={daysInput}
+                onChange={(e) => setDaysInput(e.target.value)}
+              />
             </Field>
             <Field label={`Supporting document${selectedType?.requires_document ? ' *' : ' (optional)'}`} error={fields.file}>
               <input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs pt-1" />

@@ -6,6 +6,7 @@ import { useAuth } from '@/context/AuthContext';
 import { crmStore } from '@/lib/crmStore';
 import { formatCurrency } from '@/lib/formatters';
 import { CurrencyCode, type IncentiveRequest, type MyTargetProgress } from '@/types/crm';
+import { NoTargetAlert } from '@/components/dashboard/NoTargetAlert';
 import { base64ToBlobUrl, hrApi, type PayrollConfig, type PayrollRunDetail, type Payslip, type Person, type BankDetail, type TaxSlab } from '@/lib/hrms/api';
 import { Badge, Empty, ErrorState, Field, FormError, KeyValue, Loading, Modal, PageHeader, Section, fmtMoney, nepalToday, useHrLoad, useSubmit } from '../recruitment/ui';
 import { OvertimeReviewSection } from './OvertimeSections';
@@ -113,9 +114,11 @@ export const MyPayslipsPage: React.FC = () => {
             title={
               activeCurrentMonthRequest
                 ? 'You already have an active incentive request for this month.'
-                : !targetProgress?.targetMet
-                  ? 'You can request an incentive only after your monthly target is met.'
-                  : 'Request monthly target incentive'
+                : targetProgress && !targetProgress.hasTarget
+                  ? 'No target was set.'
+                  : !targetProgress?.targetMet
+                    ? 'You can request an incentive only after your monthly target is met.'
+                    : 'Request monthly target incentive'
             }
             className="crm-btn-primary h-8 disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -130,21 +133,23 @@ export const MyPayslipsPage: React.FC = () => {
           <Empty title="Target progress unavailable" hint="Unable to load your monthly target progress." />
         ) : (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-slate-600">
-                <Target size={15} className="text-blue-600" />
-                <span>
-                  {targetProgress.hasTarget
-                    ? targetProgress.targetMet
+            {!targetProgress.hasTarget ? (
+              <NoTargetAlert />
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-slate-600">
+                  <Target size={15} className="text-blue-600" />
+                  <span>
+                    {targetProgress.targetMet
                       ? 'Your monthly target is met. You are eligible to request an incentive.'
-                      : 'Complete your monthly target to unlock incentive requests.'
-                    : 'No monthly target is assigned for this period yet.'}
-                </span>
+                      : 'Complete your monthly target to unlock incentive requests.'}
+                  </span>
+                </div>
+                <Badge tone={targetProgress.targetMet ? 'emerald' : 'amber'}>
+                  {targetProgress.targetMet ? 'Target Met' : 'Target Not Met'}
+                </Badge>
               </div>
-              <Badge tone={targetProgress.targetMet ? 'emerald' : 'amber'}>
-                {targetProgress.targetMet ? 'Target Met' : 'Target Not Met'}
-              </Badge>
-            </div>
+            )}
 
             {targetProgress.hasTarget && (targetProgress.clientTarget > 0 || targetProgress.earningTargetNpr > 0) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

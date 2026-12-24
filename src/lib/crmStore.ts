@@ -8256,6 +8256,7 @@ export const crmStore = {
   async createWorkspaceLeaveRequest(input: {
     startDate: string;
     endDate: string;
+    days?: number;
     reason: string;
     type?: string;
   }): Promise<WorkspaceLeaveRequest> {
@@ -8271,9 +8272,11 @@ export const crmStore = {
     const startMs = new Date(input.startDate).getTime();
     const endMs = new Date(input.endDate).getTime();
     const days =
-      Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
-        ? Math.round((endMs - startMs) / 86400000) + 1
-        : 1;
+      typeof input.days === 'number' && Number.isInteger(input.days) && input.days >= 1
+        ? input.days
+        : Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+          ? Math.round((endMs - startMs) / 86400000) + 1
+          : 1;
     const nowIso = new Date().toISOString();
     const deptCode = normalizeDepartmentCode(actor.department_code ?? actor.role);
 

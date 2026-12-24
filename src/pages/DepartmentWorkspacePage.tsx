@@ -25,7 +25,12 @@ import {
 import { RequestEmailModal } from '../components/hr/RequestEmailModal';
 import { AdminGroupedSummarySection } from '../components/admin/AdminDomainSummarySection';
 import { WeeklyReportsSection } from '../components/admin/WeeklyReportsSection';
-import { loadLeaveQueue } from '../lib/leaveQueue';
+import {
+  isWorkingLeaveDate,
+  loadLeaveQueue,
+  nextWorkingLeaveDate,
+  scheduleLeaveEndDate,
+} from '../lib/leaveQueue';
 import { TeamLeadDepartmentTabs } from '../components/admin/TeamLeadDepartmentTabs';
 import {
   buildAdminOverviewSectionMap,
@@ -138,8 +143,8 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
   const [leaveQueue, setLeaveQueue] = useState<WorkspaceLeaveItem[]>([]);
   const [myLeaves, setMyLeaves] = useState<WorkspaceLeaveItem[]>([]);
   const [leaveReason, setLeaveReason] = useState('');
-  const [leaveStart, setLeaveStart] = useState(todayStr);
-  const [leaveEnd, setLeaveEnd] = useState(todayStr);
+  const [leaveStart, setLeaveStart] = useState(() => nextWorkingLeaveDate(todayStr));
+  const [leaveDays, setLeaveDays] = useState('1');
   const [allRequests, setAllRequests] = useState<WorkspaceRequestItem[]>([]);
   const [emailRequests, setEmailRequests] = useState<EmailProvisioningRequest[]>([]);
   const [isRequestEmailOpen, setIsRequestEmailOpen] = useState(false);
@@ -2019,6 +2024,17 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
   }
 
   if (view === 'me-leave') {
+    const parsedLeaveDays = Number(leaveDays);
+    const validLeaveDays =
+      Number.isInteger(parsedLeaveDays) && parsedLeaveDays >= 1 && parsedLeaveDays <= 365
+        ? parsedLeaveDays
+        : null;
+    const leaveStartIsOff = Boolean(leaveStart && !isWorkingLeaveDate(leaveStart));
+    const scheduledLeaveEnd =
+      leaveStart && validLeaveDays && !leaveStartIsOff
+        ? scheduleLeaveEndDate(leaveStart, validLeaveDays)
+        : null;
+
     return (
       <div className="crm-page">
         <div className="crm-card p-5">
@@ -2032,10 +2048,19 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                 showToast('Please enter a reason (at least 3 characters).', 'error');
                 return;
               }
+              if (!isWorkingLeaveDate(leaveStart)) {
+                showToast('Start date falls on a weekend.', 'error');
+                return;
+              }
+              if (!validLeaveDays || !scheduledLeaveEnd) {
+                showToast('Please enter valid leave days (1–365).', 'error');
+                return;
+              }
               try {
                 const created = await crmStore.createWorkspaceLeaveRequest({
                   startDate: leaveStart,
-                  endDate: leaveEnd,
+                  endDate: scheduledLeaveEnd,
+                  days: validLeaveDays,
                   reason: trimmed,
                   type: 'Annual Leave',
                 });
@@ -2059,6 +2084,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                 return;
               }
               setLeaveReason('');
+              setLeaveDays('1');
               showToast('Leave request submitted', 'success');
             }}
           >
@@ -2074,12 +2100,23 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             </div>
 
             <div>
-              <label htmlFor="leave-end" className="crm-label">End Date</label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="leave-days" className="crm-label">Leave for (days)</label>
+                {leaveStartIsOff ? (
+                  <span className="text-[11px] font-medium text-rose-600">Weekend</span>
+                ) : scheduledLeaveEnd ? (
+                  <span className="text-[11px] text-slate-500 tabular-nums">Ends {scheduledLeaveEnd}</span>
+                ) : null}
+              </div>
               <input
-                id="leave-end"
-                type="date"
-                value={leaveEnd}
-                onChange={(e) => setLeaveEnd(e.target.value)}
+                id="leave-days"
+                type="number"
+                min={1}
+                max={365}
+                step={1}
+                required
+                value={leaveDays}
+                onChange={(e) => setLeaveDays(e.target.value)}
                 className="crm-input w-full tabular-nums"
               />
             </div>

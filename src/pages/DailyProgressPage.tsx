@@ -82,12 +82,6 @@ export const DailyProgressPage: React.FC = () => {
   const [myLoading, setMyLoading] = useState(false);
   const [myLoadingMore, setMyLoadingMore] = useState(false);
 
-  const yesterdayKathmandu = (() => {
-    const date = new Date(`${todayKathmandu}T12:00:00Z`);
-    date.setUTCDate(date.getUTCDate() - 1);
-    return date.toISOString().slice(0, 10);
-  })();
-
   const loadData = async () => {
     try {
       setLoading(true);
@@ -144,8 +138,6 @@ export const DailyProgressPage: React.FC = () => {
         const result = await crmStore.getDailyProgressReports({
           page,
           pageSize: HISTORY_PAGE_SIZE,
-          // Today's report is already shown in the check-in form above.
-          toDate: yesterdayKathmandu,
         });
         setMyTotal(result.total);
         setMyPage(result.page);
@@ -633,15 +625,15 @@ export const DailyProgressPage: React.FC = () => {
 
       {/* 4. Signed-in user's own past reports */}
       <DailyReportHistory
-        title="Your Past Reports"
-        subtitle="Your previous daily reports, newest first"
+        title="Your Daily Reports"
+        subtitle="Today's report and past reports, newest first"
         logs={myReports}
         total={myTotal}
         loading={myLoading}
         loadingMore={myLoadingMore}
         hasMore={myReports.length < myTotal}
         onLoadMore={() => void loadMyReports(myPage + 1, 'append')}
-        emptyTitle="No past reports yet"
+        emptyTitle="No daily reports yet"
         emptyDescription="Your submitted daily reports will appear here, newest first."
         headerAction={
           <button

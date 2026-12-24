@@ -4,6 +4,7 @@ import { useOptionalAuth } from '../../context/AuthContext';
 import { CurrencyCode, SalesPersonPerformance, UserStatus } from '../../types/crm';
 import { formatCurrency } from '../../lib/formatters';
 import { canViewDepartmentRecords } from '../../lib/rbac';
+import { NoTargetAlert } from './NoTargetAlert';
 
 interface SalesPerformanceStripProps {
   compact?: boolean;
@@ -59,14 +60,14 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
       >
         {salesPeople.map((rep) => {
           const isMe = user?.id === rep.userId;
-          const clientPct =
-            rep.clientTarget > 0
-              ? Math.min(100, Math.round((rep.monthOnboardedClientsCount / rep.clientTarget) * 100))
-              : 0;
-          const earningPct =
-            rep.earningTargetNpr > 0
-              ? Math.min(100, Math.round((rep.monthConfirmedEarningNpr / rep.earningTargetNpr) * 100))
-              : 0;
+          const hasClientTarget = rep.clientTarget > 0;
+          const hasEarningTarget = rep.earningTargetNpr > 0;
+          const clientPct = hasClientTarget
+            ? Math.min(100, Math.round((rep.monthOnboardedClientsCount / rep.clientTarget) * 100))
+            : 0;
+          const earningPct = hasEarningTarget
+            ? Math.min(100, Math.round((rep.monthConfirmedEarningNpr / rep.earningTargetNpr) * 100))
+            : 0;
 
           return (
             <div
@@ -83,39 +84,47 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
                 {isMe && <span className="crm-badge crm-badge-blue">You</span>}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
-                    <span>Clients</span>
-                    <span className="tabular-nums font-semibold text-slate-900">
-                      {rep.monthOnboardedClientsCount}/{rep.clientTarget}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-emerald-600"
-                      style={{ width: `${clientPct}%` }}
-                    />
-                  </div>
-                </div>
+              {!hasClientTarget && !hasEarningTarget ? (
+                <NoTargetAlert />
+              ) : (
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  {hasClientTarget && (
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                        <span>Clients</span>
+                        <span className="tabular-nums font-semibold text-slate-900">
+                          {rep.monthOnboardedClientsCount}/{rep.clientTarget}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-600"
+                          style={{ width: `${clientPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
-                <div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
-                    <span>Earning Target</span>
-                    <span className="tabular-nums font-semibold text-slate-900">{earningPct}%</span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-blue-600"
-                      style={{ width: `${earningPct}%` }}
-                    />
-                  </div>
-                  <div className="mt-1 text-[11px] tabular-nums text-slate-500 truncate">
-                    {formatCurrency(rep.monthConfirmedEarningNpr, CurrencyCode.NPR)} /{' '}
-                    {formatCurrency(rep.earningTargetNpr, CurrencyCode.NPR)}
-                  </div>
+                  {hasEarningTarget && (
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                        <span>Earning Target</span>
+                        <span className="tabular-nums font-semibold text-slate-900">{earningPct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-blue-600"
+                          style={{ width: `${earningPct}%` }}
+                        />
+                      </div>
+                      <div className="mt-1 text-[11px] tabular-nums text-slate-500 truncate">
+                        {formatCurrency(rep.monthConfirmedEarningNpr, CurrencyCode.NPR)} /{' '}
+                        {formatCurrency(rep.earningTargetNpr, CurrencyCode.NPR)}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
             </div>
           );
         })}

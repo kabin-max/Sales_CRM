@@ -233,6 +233,32 @@ export async function updateLeaveBalance(ctx: HrContext, body: unknown): Promise
 // Working-day calculator (excludes configured weekends + public holidays)
 // ---------------------------------------------------------------------------
 
+/** Schedule the inclusive end date covering `days` working days starting from `startDate`. */
+export function scheduleLeaveEndDate(
+  startDate: string,
+  days: number,
+  weekendDays: readonly number[] = [6],
+  holidaySet: ReadonlySet<string> = new Set(),
+): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !Number.isInteger(days) || days < 1) {
+    return null;
+  }
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const startMs = Date.UTC(sy, sm - 1, sd);
+  if (Number.isNaN(startMs)) return null;
+  let cur = startMs;
+  let counted = 0;
+  for (let i = 0; i < 1500; i += 1) {
+    const ymd = new Date(cur).toISOString().slice(0, 10);
+    if (!weekendDays.includes(dayOfWeek(ymd)) && !holidaySet.has(ymd)) {
+      counted += 1;
+      if (counted === days) return ymd;
+    }
+    cur += 86_400_000;
+  }
+  return null;
+}
+
 export async function calculateLeaveWorkingDays(ctx: HrContext, startDate: string, endDate: string): Promise<{ dates: string[]; working_dates: string[]; working_days: number }> {
   const settings = await getAttendanceSettings(ctx);
   const year = Number(startDate.slice(0, 4));
@@ -318,13 +344,30 @@ export async function applyLeave(ctx: HrContext, body: unknown): Promise<LeaveRe
   const f = fields(body);
   const leaveTypeId = f.requiredText('leave_type_id', 'Leave type', 64);
   const startDate = f.date('start_date', { required: true, label: 'Start date' })!;
-  const endDate = f.date('end_date', { required: true, label: 'End date' })!;
+  const hasDays = f.has('days') && raw.days !== null && raw.days !== '';
+  const requestedDays = hasDays ? f.number('days', { required: true, int: true, min: 1, max: 365, label: 'Leave days' }) : null;
+  const explicitEndDate = hasDays ? null : f.date('end_date', { required: true, label: 'End date' });
   const reason = f.requiredText('reason', 'Reason', 1000);
   f.done();
 
-  if (endDate < startDate) throw invalid({ end_date: 'End date must be on or after the start date.' });
+  let endDate: string;
+  if (hasDays) {
+    const [settings, allHolidays] = await Promise.all([getAttendanceSettings(ctx), listHolidays(ctx)]);
+    const holidaySet = new Set(allHolidays.filter((h) => !h.is_optional).map((h) => h.holiday_date));
+    if (settings.weekend_days.includes(dayOfWeek(startDate)) || holidaySet.has(startDate)) {
+      throw invalid({ start_date: 'Start date falls on a weekend or public holiday.' });
+    }
+    const scheduled = scheduleLeaveEndDate(startDate, requestedDays!, settings.weekend_days, holidaySet);
+    if (!scheduled) {
+      throw invalid({ days: 'Unable to schedule an end date with current weekend settings.' });
+    }
+    endDate = scheduled;
+  } else {
+    endDate = explicitEndDate!;
+    if (endDate < startDate) throw invalid({ end_date: 'End date must be on or after the start date.' });
+  }
   if (startDate.slice(0, 4) !== endDate.slice(0, 4)) {
-    throw invalid({ end_date: 'Submit separate requests for dates spanning two calendar years.' });
+    throw invalid({ [hasDays ? 'days' : 'end_date']: 'Submit separate requests for dates spanning two calendar years.' });
   }
 
   const types = await ensureLeaveTypes(ctx);
