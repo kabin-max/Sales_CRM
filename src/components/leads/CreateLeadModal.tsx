@@ -216,24 +216,6 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="crm-modal-body space-y-3.5">
-            {duplicateWarning && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
-              >
-                <Warning aria-hidden="true" weight="fill" className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold">
-                    Duplicate {duplicateWarning.field.toUpperCase()}
-                  </div>
-                  <p className="mt-0.5 text-amber-800">
-                    Matches an existing record owned by <strong>{duplicateWarning.ownerName}</strong>
-                    {duplicateWarning.matchedName ? ` (${duplicateWarning.matchedName})` : ''}.
-                  </p>
-                </div>
-              </div>
-            )}
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="lead-name" className="crm-label">
@@ -441,6 +423,25 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
               <span>Consent given for WhatsApp &amp; email follow-up (Privacy Act 2075).</span>
             </label>
           </div>
+
+          {/* Beside Save, because it is also the reason Save is disabled. */}
+          {duplicateWarning && (
+            <div
+              role="alert"
+              className="mx-5 mb-3 flex shrink-0 items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
+            >
+              <Warning aria-hidden="true" weight="fill" className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-semibold">
+                  Duplicate {duplicateWarning.field.toUpperCase()}
+                </div>
+                <p className="mt-0.5 text-amber-800">
+                  Matches an existing record owned by <strong>{duplicateWarning.ownerName}</strong>
+                  {duplicateWarning.matchedName ? ` (${duplicateWarning.matchedName})` : ''}.
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="crm-modal-footer">
             <button type="button" onClick={onClose} disabled={loading} className="crm-btn-secondary">

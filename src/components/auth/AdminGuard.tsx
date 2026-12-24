@@ -1,7 +1,7 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { departmentHomePath, resolveOrgRole } from '../../lib/rbac';
+import { AccessDeniedRedirect } from './AccessDeniedRedirect';
 
 interface AdminGuardProps {
   children: React.ReactNode;
@@ -17,5 +17,5 @@ export const AdminGuard: React.FC<AdminGuardProps> = ({ children }) => {
   }
 
   const homePath = departmentHomePath(profile?.department_code ?? profile?.role);
-  return <Navigate to={homePath} replace />;
+  return <AccessDeniedRedirect to={homePath} />;
 };

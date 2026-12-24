@@ -117,7 +117,7 @@ export const SalesPerformanceStrip: React.FC<SalesPerformanceStripProps> = ({ co
                           style={{ width: `${earningPct}%` }}
                         />
                       </div>
-                      <div className="mt-1 text-[11px] tabular-nums text-slate-500 truncate">
+                      <div className="mt-1 text-[11px] tabular-nums text-slate-500 break-words">
                         {formatCurrency(rep.monthConfirmedEarningNpr, CurrencyCode.NPR)} /{' '}
                         {formatCurrency(rep.earningTargetNpr, CurrencyCode.NPR)}
                       </div>

@@ -322,7 +322,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
                 </ol>
               </nav>
             )}
-            <h1 className="truncate font-display text-base font-bold leading-5 tracking-tight text-slate-900 sm:text-lg sm:leading-6">
+            <h1 className="line-clamp-2 break-words font-display text-sm font-bold leading-[1.15rem] sm:line-clamp-1 tracking-tight text-slate-900 sm:text-lg sm:leading-6">
               {pageHeading}
             </h1>
           </div>

@@ -175,7 +175,7 @@ export const PartnerInquiriesTab: React.FC = () => {
                 <h3 className="text-sm font-semibold text-slate-900">Application Details</h3>
                 <p className="text-[11px] text-slate-500">{selectedApp.companyName}</p>
               </div>
-              <button type="button" onClick={() => setSelectedApp(null)} className="crm-icon-btn">
+              <button type="button" onClick={() => setSelectedApp(null)} className="crm-icon-btn" aria-label="Close">
                 <X weight="bold" size={15} />
               </button>
             </div>

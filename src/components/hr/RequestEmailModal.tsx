@@ -260,7 +260,7 @@ export const RequestEmailModal: React.FC<RequestEmailModalProps> = ({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Joining date or special access notes..."
-                className="crm-input w-full py-2"
+                className="crm-textarea"
               />
             </div>
           </div>

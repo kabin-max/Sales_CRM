@@ -61,7 +61,7 @@ export const AdminTargetModal: React.FC<AdminTargetModalProps> = ({
   const metrics = useMemo(() => config?.targetMetrics ?? [], [config]);
 
   const [metric, setMetric] = useState('');
-  const [targetValue, setTargetValue] = useState('0');
+  const [targetValue, setTargetValue] = useState('');
   const [status, setStatus] = useState<TargetLifecycleStatus>('active');
   const [notes, setNotes] = useState('');
   const [effectivePeriodType, setEffectivePeriodType] = useState<TargetPeriodType>(periodType);
@@ -72,7 +72,7 @@ export const AdminTargetModal: React.FC<AdminTargetModalProps> = ({
     if (!isOpen || !mode || !config) return;
     const existingMetric = mode.existing?.metric || mode.metricKey || config.targetMetrics[0]?.key || '';
     setMetric(existingMetric);
-    setTargetValue(String(mode.existing?.target_value ?? 0));
+    setTargetValue(mode.existing ? String(mode.existing.target_value) : '');
     setStatus(targetLifecycleStatus(mode.existing?.status));
     setNotes(mode.existing?.notes || '');
     setEffectivePeriodType(mode.existing?.period_type || periodType);
@@ -97,6 +97,10 @@ export const AdminTargetModal: React.FC<AdminTargetModalProps> = ({
     e.preventDefault();
     if (!selectedMetric) {
       showToast('Select a target metric.', 'error');
+      return;
+    }
+    if (!targetValue.trim()) {
+      showToast('Enter a target value.', 'error');
       return;
     }
     const numeric = Number(targetValue);
@@ -195,6 +199,7 @@ export const AdminTargetModal: React.FC<AdminTargetModalProps> = ({
               <input
                 id="target-value"
                 type="number"
+                required
                 min={0}
                 step="any"
                 value={targetValue}

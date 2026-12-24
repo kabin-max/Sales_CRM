@@ -137,7 +137,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 key={item}
                 type="button"
                 className={`px-2.5 py-1 text-[11px] rounded-md capitalize ${
-                  mode === item ? 'bg-digo-sky text-white' : 'text-slate-600 hover:bg-slate-50'
+                  mode === item ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50'
                 }`}
                 onClick={() => setModeAndNotify(item)}
               >

@@ -66,7 +66,7 @@ export const ApplicationsPage: React.FC = () => {
       <PageHeader title="Candidates" subtitle="Everyone who applied through the careers page, in one pipeline." />
       <div className="crm-card overflow-hidden">
         <div className="crm-toolbar">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <div className="relative">
               <MagnifyingGlass size={14} weight="bold" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
@@ -77,7 +77,7 @@ export const ApplicationsPage: React.FC = () => {
                 aria-label="Search candidates"
               />
             </div>
-            <select className="crm-select" value={careerId} onChange={(e) => set('job', e.target.value)} aria-label="Filter by job">
+            <select className="crm-select sm:max-w-56" value={careerId} onChange={(e) => set('job', e.target.value)} aria-label="Filter by job">
               <option value="">All job openings</option>
               {(jobs.data ?? []).map((j) => (
                 <option key={j.id} value={j.id}>
@@ -107,7 +107,7 @@ export const ApplicationsPage: React.FC = () => {
               <option value="score">Highest AI score</option>
             </select>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <span className="text-xs font-medium tabular-nums text-slate-500">
               {filtered.length} {filtered.length === 1 ? 'candidate' : 'candidates'}
             </span>

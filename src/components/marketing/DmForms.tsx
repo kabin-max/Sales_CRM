@@ -11,6 +11,7 @@ import {
   type DmTask,
 } from '@/types/marketing';
 import type { ProjectInput, TaskInput } from '@/lib/marketing/dmDomain';
+import { FormAlert } from '@/components/common/FormAlert';
 import { DmModal, MemberAvatar, roleLabel } from './dmUi';
 
 // ---------------------------------------------------------------------------
@@ -108,7 +109,9 @@ export const ProjectFormModal: React.FC<{
       start_date: project?.start_date ?? '',
       due_date: project?.due_date ?? '',
     });
-  }, [open, project, defaultOwner]);
+    // Only when the pop-up opens: a data refresh must not discard typed text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, project?.id]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,7 +157,7 @@ export const ProjectFormModal: React.FC<{
       }
     >
       <form id="dm-project-form" onSubmit={submit} className="space-y-3.5">
-        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+        <FormAlert message={error} />
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_120px] gap-3">
           <div>
             <label className="crm-label" htmlFor="dm-project-name">Project name *</label>
@@ -329,7 +332,9 @@ export const TaskFormModal: React.FC<{
       start_date: task?.start_date ?? '',
       due_date: task?.due_date ?? '',
     });
-  }, [open, task, defaultProjectId, projects]);
+    // Only when the pop-up opens: a data refresh must not discard typed text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, task?.id]);
 
   const project = projects.find((p) => p.id === form.project_id);
   const assignable = useMemo(() => {
@@ -379,7 +384,7 @@ export const TaskFormModal: React.FC<{
       }
     >
       <form id="dm-task-form" onSubmit={submit} className="space-y-3.5">
-        {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+        <FormAlert message={error} />
         {!editing && (
           <div>
             <label className="crm-label" htmlFor="dm-task-project">Project *</label>

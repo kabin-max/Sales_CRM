@@ -35,7 +35,7 @@ export const TeamLeadDepartmentTabs: React.FC<{ active?: ReportDepartment; count
         >
           {d.name}
           {counts && counts[d.code] !== undefined && (
-            <span className={`tabular-nums ${isActive ? 'text-blue-100' : 'text-slate-400'}`}>
+            <span className={`tabular-nums ${isActive ? 'text-white' : 'text-slate-600'}`}>
               {counts[d.code]}
             </span>
           )}

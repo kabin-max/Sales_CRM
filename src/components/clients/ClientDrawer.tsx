@@ -61,7 +61,7 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
       className="fixed inset-0 z-50 overflow-hidden bg-slate-900/45"
       onClick={onClose}
     >
-      <div className="absolute inset-y-0 right-0 flex max-w-full pl-10">
+      <div className="absolute inset-y-0 right-0 flex max-w-full sm:pl-10">
         <div
           role="dialog"
           aria-modal="true"

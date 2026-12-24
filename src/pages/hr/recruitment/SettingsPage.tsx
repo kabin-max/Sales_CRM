@@ -52,37 +52,39 @@ const DocumentRequirements: React.FC = () => {
       ) : loading && !data ? (
         <Loading rows={2} />
       ) : (
-        <table className="crm-table">
-          <thead>
-            <tr>
-              <th>Document</th>
-              <th>Required</th>
-              <th>Sensitive</th>
-              <th>Status</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {(data ?? []).map((r) => (
-              <tr key={r.id}>
-                <td>
-                  <div className="font-medium text-slate-900">{r.label}</div>
-                  {r.description && <div className="text-[11px] text-slate-500">{r.description}</div>}
-                </td>
-                <td>{r.required ? 'Yes' : 'Optional'}</td>
-                <td>{r.sensitive ? <Badge tone="amber">Sensitive</Badge> : '—'}</td>
-                <td>
-                  <Badge tone={r.is_active ? 'emerald' : 'neutral'}>{r.is_active ? 'active' : 'inactive'}</Badge>
-                </td>
-                <td className="text-right">
-                  <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(r)}>
-                    Edit
-                  </button>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="crm-table crm-table-actions">
+            <thead>
+              <tr>
+                <th>Document</th>
+                <th>Required</th>
+                <th>Sensitive</th>
+                <th>Status</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {(data ?? []).map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    <div className="font-medium text-slate-900">{r.label}</div>
+                    {r.description && <div className="text-[11px] text-slate-500">{r.description}</div>}
+                  </td>
+                  <td>{r.required ? 'Yes' : 'Optional'}</td>
+                  <td>{r.sensitive ? <Badge tone="amber">Sensitive</Badge> : '—'}</td>
+                  <td>
+                    <Badge tone={r.is_active ? 'emerald' : 'neutral'}>{r.is_active ? 'active' : 'inactive'}</Badge>
+                  </td>
+                  <td className="text-right">
+                    <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(r)}>
+                      Edit
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {editing && <RequirementDialog req={editing} onClose={() => setEditing(null)} />}
     </Section>
@@ -334,36 +336,38 @@ const Departments: React.FC = () => {
       ) : (data ?? []).length === 0 ? (
         <p className="text-xs text-slate-500">No departments yet. Add the departments job openings belong to (e.g. Software Development, Cloud Services, Sales).</p>
       ) : (
-        <table className="crm-table">
-          <thead>
-            <tr>
-              <th>Code</th>
-              <th>Department</th>
-              <th>Head</th>
-              <th>Parent</th>
-              <th>Status</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {data!.map((d) => (
-              <tr key={d.id}>
-                <td className="font-mono text-[11px]">{d.code}</td>
-                <td className="font-medium text-slate-900">{d.name}</td>
-                <td>{d.head_profile_id ? personName(d.head_profile_id) : '—'}</td>
-                <td>{d.parent_id ? byId.get(d.parent_id) ?? '—' : '—'}</td>
-                <td>
-                  <Badge tone={d.status === 'active' ? 'emerald' : 'neutral'}>{d.status}</Badge>
-                </td>
-                <td className="text-right">
-                  <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(d)}>
-                    Edit
-                  </button>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="crm-table crm-table-actions">
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Department</th>
+                <th>Head</th>
+                <th>Parent</th>
+                <th>Status</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data!.map((d) => (
+                <tr key={d.id}>
+                  <td className="font-mono text-[11px]">{d.code}</td>
+                  <td className="font-medium text-slate-900">{d.name}</td>
+                  <td>{d.head_profile_id ? personName(d.head_profile_id) : '—'}</td>
+                  <td>{d.parent_id ? byId.get(d.parent_id) ?? '—' : '—'}</td>
+                  <td>
+                    <Badge tone={d.status === 'active' ? 'emerald' : 'neutral'}>{d.status}</Badge>
+                  </td>
+                  <td className="text-right">
+                    <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(d)}>
+                      Edit
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {editing && <DepartmentDialog dept={editing} all={data ?? []} onClose={() => setEditing(null)} />}
     </Section>
@@ -470,34 +474,36 @@ const Designations: React.FC = () => {
       ) : (data ?? []).length === 0 ? (
         <p className="text-xs text-slate-500">No designations yet (e.g. Software Engineer, Cloud Engineer, HR Officer).</p>
       ) : (
-        <table className="crm-table">
-          <thead>
-            <tr>
-              <th>Designation</th>
-              <th>Department</th>
-              <th>Level</th>
-              <th>Status</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {data!.map((d) => (
-              <tr key={d.id}>
-                <td className="font-medium text-slate-900">{d.name}</td>
-                <td>{d.department_id ? deptName.get(d.department_id) ?? '—' : 'Any'}</td>
-                <td>{LEVEL_LABEL[d.reporting_level]}</td>
-                <td>
-                  <Badge tone={d.status === 'active' ? 'emerald' : 'neutral'}>{d.status}</Badge>
-                </td>
-                <td className="text-right">
-                  <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(d)}>
-                    Edit
-                  </button>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="crm-table crm-table-actions">
+            <thead>
+              <tr>
+                <th>Designation</th>
+                <th>Department</th>
+                <th>Level</th>
+                <th>Status</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {data!.map((d) => (
+                <tr key={d.id}>
+                  <td className="font-medium text-slate-900">{d.name}</td>
+                  <td>{d.department_id ? deptName.get(d.department_id) ?? '—' : 'Any'}</td>
+                  <td>{LEVEL_LABEL[d.reporting_level]}</td>
+                  <td>
+                    <Badge tone={d.status === 'active' ? 'emerald' : 'neutral'}>{d.status}</Badge>
+                  </td>
+                  <td className="text-right">
+                    <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(d)}>
+                      Edit
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {editing && <DesignationDialog des={editing} departments={depts.data ?? []} onClose={() => setEditing(null)} />}
     </Section>

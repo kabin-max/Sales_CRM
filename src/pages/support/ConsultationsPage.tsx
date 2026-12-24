@@ -13,6 +13,7 @@ import { useToast } from '../../context/ToastContext';
 import { cmsService } from '../../lib/cmsService';
 import { crmStore } from '../../lib/crmStore';
 import { supportAssignees } from '../../lib/supportAssignment';
+import { useRevealDetail } from '../../lib/useRevealDetail';
 import {
   isAdminProfile,
   isEmployeeProfile,
@@ -47,6 +48,7 @@ const ConsultationsPage: React.FC = () => {
   const [consultations, setConsultations] = useState<CmsConsultation[]>([]);
   const [teamMembers, setTeamMembers] = useState<Profile[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { detailRef, revealDetail } = useRevealDetail<HTMLDivElement>();
   const [loading, setLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -238,7 +240,10 @@ const ConsultationsPage: React.FC = () => {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      revealDetail();
+                    }}
                     className={`block w-full px-4 py-3 text-left transition-colors ${
                       active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
                     }`}
@@ -264,13 +269,13 @@ const ConsultationsPage: React.FC = () => {
           </div>
 
           {/* Detail */}
-          <div className="crm-card p-5 lg:col-span-7">
+          <div ref={detailRef} className="crm-card min-w-0 scroll-mt-3 p-5 lg:col-span-7">
             {selectedItem && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-bold text-slate-900">
+                      <h2 className="min-w-0 text-base font-bold text-slate-900 [overflow-wrap:anywhere]">
                         {selectedItem.full_name}
                       </h2>
                       <span className={`crm-badge ${statusMeta(selectedItem.status).badge}`}>
@@ -280,7 +285,7 @@ const ConsultationsPage: React.FC = () => {
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-xs">
                       <a
                         href={`mailto:${selectedItem.email}`}
-                        className="font-medium text-blue-600 hover:underline"
+                        className="min-w-0 font-medium text-blue-600 hover:underline [overflow-wrap:anywhere]"
                       >
                         {selectedItem.email}
                       </a>
@@ -345,7 +350,7 @@ const ConsultationsPage: React.FC = () => {
 
                   <div>
                     <label className="crm-label">Requested Service</label>
-                    <div className="flex h-9 items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800">
+                    <div className="flex min-h-9 py-1.5 [overflow-wrap:anywhere] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800">
                       {selectedItem.service}
                     </div>
                   </div>
@@ -366,9 +371,9 @@ const ConsultationsPage: React.FC = () => {
                         ))}
                       </select>
                     ) : (
-                      <div className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700">
+                      <div className="flex min-h-9 py-1.5 [overflow-wrap:anywhere] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-700">
                         <UserCheck aria-hidden="true" size={14} className="text-slate-500" />
-                        <span>
+                        <span className="min-w-0">
                           {selectedItem.assigned_name ||
                             selectedItem.assigned_email ||
                             profile?.fullName ||
@@ -381,7 +386,7 @@ const ConsultationsPage: React.FC = () => {
 
                 <div>
                   <div className="crm-label mb-1.5">Consultation Brief / Notes</div>
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap [overflow-wrap:anywhere]">
                     {selectedItem.subject}
                   </div>
                 </div>

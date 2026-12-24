@@ -149,7 +149,7 @@ export const CalendarFollowUpModal: React.FC<CalendarFollowUpModalProps> = ({
           <div>
             <label className="block text-[11px] font-medium text-slate-500 mb-1">Note</label>
             <textarea
-              className="crm-input text-xs w-full"
+              className="crm-textarea text-xs"
               rows={3}
               value={notes}
               onChange={(event) => setNotes(event.target.value)}

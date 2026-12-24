@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DotsThree,
@@ -16,6 +16,8 @@ import {
   Prohibit,
 } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
+import { ActionMenu } from '../../components/common/ActionMenu';
+import { EarningTargetCell } from '../../components/dashboard/EarningTargetCell';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
@@ -84,9 +86,6 @@ export const TeamPage: React.FC = () => {
     earningTargetNpr: number;
   } | null>(null);
 
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [showHeaderMenu, setShowHeaderMenu] = useState(false);
-  const headerMenuRef = useRef<HTMLDivElement>(null);
   const [editUserState, setEditUserState] = useState<{
     profile: Profile;
     fullName: string;
@@ -162,30 +161,6 @@ export const TeamPage: React.FC = () => {
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
   }, [currentUserProfile?.id]);
-
-  useEffect(() => {
-    const handleOutside = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      if (!target.closest('[data-row-menu]')) {
-        setOpenMenuId(null);
-      }
-      if (headerMenuRef.current && !headerMenuRef.current.contains(target)) {
-        setShowHeaderMenu(false);
-      }
-    };
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpenMenuId(null);
-        setShowHeaderMenu(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    document.addEventListener('keydown', handleEscape);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      document.removeEventListener('keydown', handleEscape);
-    };
-  }, []);
 
   const perfByUser = new Map(performanceList.map((p) => [p.userId, p]));
 
@@ -606,38 +581,24 @@ export const TeamPage: React.FC = () => {
 
           {isAdmin && (
             <div className="flex items-center gap-2">
-              <div ref={headerMenuRef} className="relative">
+              <ActionMenu
+                aria-label="More team actions"
+                trigger={<DotsThree aria-hidden="true" weight="bold" size={18} />}
+                triggerClassName="crm-btn-secondary px-2.5"
+                menuClassName="w-48"
+              >
                 <button
                   type="button"
-                  onClick={() => setShowHeaderMenu((prev) => !prev)}
-                  aria-label="More team actions"
-                  aria-expanded={showHeaderMenu}
-                  aria-haspopup="menu"
-                  className="crm-btn-secondary px-2.5"
+                  role="menuitem"
+                  onClick={() => {
+                    navigate('/team/handover');
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  <DotsThree aria-hidden="true" weight="bold" size={18} />
+                  <ArrowsLeftRight aria-hidden="true" size={14} className="text-slate-400" />
+                  <span>Employee Handover</span>
                 </button>
-
-                {showHeaderMenu && (
-                  <div
-                    role="menu"
-                    className="absolute right-0 mt-1.5 w-48 rounded-xl border border-slate-200 bg-white p-1 shadow-lg z-30"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setShowHeaderMenu(false);
-                        navigate('/team/handover');
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      <ArrowsLeftRight aria-hidden="true" size={14} className="text-slate-400" />
-                      <span>Employee Handover</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+              </ActionMenu>
 
               <button
                 type="button"
@@ -681,7 +642,7 @@ export const TeamPage: React.FC = () => {
           </div>
         ) : (
           <div className="relative overflow-x-auto">
-            <table className="crm-table">
+            <table className={`crm-table ${isAdmin ? 'crm-table-actions' : ''}`}>
               <thead>
                 <tr>
                   <th>Employee</th>
@@ -721,7 +682,7 @@ export const TeamPage: React.FC = () => {
                   const displayName = profile.fullName || profile.full_name || 'Team Member';
 
                   return (
-                    <tr key={profile.id} className={isDeactivated ? 'opacity-60 bg-slate-50/40' : ''}>
+                    <tr key={profile.id} className={isDeactivated ? '[&>td:not(:last-child)]:opacity-60' : ''}>
                       <td>
                         <div className="flex items-center gap-2.5">
                           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-900 text-xs font-semibold text-white">
@@ -790,22 +751,7 @@ export const TeamPage: React.FC = () => {
 
                       <td>
                         {hasSalesTargets ? (
-                          <div className="w-28">
-                            <div className="flex items-center justify-between text-[11px] mb-1">
-                              <span className="font-mono tabular-nums text-slate-700 truncate">
-                                {formatCurrency(confirmedEarning, CurrencyCode.NPR)}
-                              </span>
-                              <span className="font-semibold tabular-nums text-slate-800 ml-1">
-                                {earningPct}%
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-blue-600"
-                                style={{ width: `${earningPct}%` }}
-                              />
-                            </div>
-                          </div>
+                          <EarningTargetCell earnedNpr={confirmedEarning} targetNpr={earningTarget} pct={earningPct} />
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
@@ -816,112 +762,91 @@ export const TeamPage: React.FC = () => {
                       </td>
 
                       {isAdmin && (
-                        <td className="text-right" data-row-menu>
-                          <div className="relative inline-block text-left">
+                        <td className="text-right">
+                          <ActionMenu
+                            aria-label={`Actions for ${displayName}`}
+                            trigger={<DotsThree weight="bold" size={18} />}
+                            triggerClassName="crm-icon-btn"
+                          >
                             <button
                               type="button"
-                              onClick={() =>
-                                setOpenMenuId((prev) => (prev === profile.id ? null : profile.id))
-                              }
-                              aria-label={`Actions for ${displayName}`}
-                              aria-expanded={openMenuId === profile.id}
-                              aria-haspopup="menu"
-                              className="crm-icon-btn"
+                              role="menuitem"
+                              onClick={() => {
+                                setTargetModalState({
+                                  profile,
+                                  clientsTarget: clientTarget,
+                                  earningTargetNpr: earningTarget || 1000000,
+                                });
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
-                              <DotsThree weight="bold" size={18} />
+                              <Target aria-hidden="true" size={14} className="text-slate-400" />
+                              <span>Set Targets</span>
                             </button>
-
-                            {openMenuId === profile.id && (
-                              <div
-                                role="menu"
-                                className="absolute right-0 mt-1 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-lg z-30"
-                              >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                navigate(`/team/handover?employee=${encodeURIComponent(profile.id)}`);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <ArrowsLeftRight aria-hidden="true" size={14} className="text-slate-400" />
+                              <span>Hand Over Work</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setEditUserState({
+                                  profile,
+                                  fullName: profile.fullName || profile.full_name || '',
+                                  departmentCode: resolveDepartmentCode(profile),
+                                  orgRole: resolveOrgRole(profile),
+                                  jobTitle: profile.job_title || '',
+                                  phone: profile.phone || '',
+                                  saving: false,
+                                });
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <PencilSimple aria-hidden="true" size={14} className="text-slate-400" />
+                              <span>Edit Role &amp; Dept</span>
+                            </button>
+                            {resolveDepartmentCode(profile) !== 'admin' &&
+                              resolveOrgRole(profile) !== 'team_lead' &&
+                              !isDeactivated && (
                                 <button
                                   type="button"
                                   role="menuitem"
                                   onClick={() => {
-                                    setOpenMenuId(null);
-                                    setTargetModalState({
-                                      profile,
-                                      clientsTarget: clientTarget,
-                                      earningTargetNpr: earningTarget || 1000000,
-                                    });
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
-                                >
-                                  <Target aria-hidden="true" size={14} className="text-slate-400" />
-                                  <span>Set Targets</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    navigate(`/team/handover?employee=${encodeURIComponent(profile.id)}`);
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
-                                >
-                                  <ArrowsLeftRight aria-hidden="true" size={14} className="text-slate-400" />
-                                  <span>Hand Over Work</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    setEditUserState({
-                                      profile,
-                                      fullName: profile.fullName || profile.full_name || '',
-                                      departmentCode: resolveDepartmentCode(profile),
-                                      orgRole: resolveOrgRole(profile),
-                                      jobTitle: profile.job_title || '',
-                                      phone: profile.phone || '',
-                                      saving: false,
-                                    });
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
-                                >
-                                  <PencilSimple aria-hidden="true" size={14} className="text-slate-400" />
-                                  <span>Edit Role &amp; Dept</span>
-                                </button>
-                                {resolveDepartmentCode(profile) !== 'admin' &&
-                                  resolveOrgRole(profile) !== 'team_lead' &&
-                                  !isDeactivated && (
-                                    <button
-                                      type="button"
-                                      role="menuitem"
-                                      onClick={() => {
-                                        setOpenMenuId(null);
                                         const dept = resolveDepartmentCode(profile);
-                                        if (dept !== 'admin') handleAssignLead(dept, profile.id);
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-amber-700 hover:bg-amber-50"
-                                    >
-                                      <Crown aria-hidden="true" size={14} className="text-amber-500" />
-                                      <span>Make Team Lead</span>
-                                    </button>
-                                  )}
-                                {profile.id !== currentUserProfile?.id && (
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    onClick={() => {
-                                      setOpenMenuId(null);
-                                      handleToggleUserStatus(profile);
-                                    }}
-                                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium ${
-                                      isDeactivated
-                                        ? 'text-emerald-700 hover:bg-emerald-50'
-                                        : 'text-rose-600 hover:bg-rose-50'
-                                    }`}
-                                  >
-                                    <Prohibit aria-hidden="true" size={14} />
-                                    <span>{isDeactivated ? 'Activate User' : 'Deactivate User'}</span>
-                                  </button>
-                                )}
-                              </div>
+                                    if (dept !== 'admin') handleAssignLead(dept, profile.id);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-amber-700 hover:bg-amber-50"
+                                >
+                                  <Crown aria-hidden="true" size={14} className="text-amber-500" />
+                                  <span>Make Team Lead</span>
+                                </button>
+                              )}
+                            {profile.id !== currentUserProfile?.id && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                    handleToggleUserStatus(profile);
+                                }}
+                                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium ${
+                                  isDeactivated
+                                    ? 'text-emerald-700 hover:bg-emerald-50'
+                                    : 'text-rose-600 hover:bg-rose-50'
+                                }`}
+                              >
+                                <Prohibit aria-hidden="true" size={14} />
+                                <span>{isDeactivated ? 'Activate User' : 'Deactivate User'}</span>
+                              </button>
                             )}
-                          </div>
+                          </ActionMenu>
                         </td>
                       )}
                     </tr>

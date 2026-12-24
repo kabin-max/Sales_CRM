@@ -89,6 +89,7 @@ export const financeBillingConfig = createModuleConfig({
     {
       id: 'mark-paid',
       label: 'Mark Paid',
+      successMessage: 'Bill marked paid',
       isVisible: (row) => (row.raw as { origin?: string }).origin === 'crm' && row.status !== 'paid',
       run: async (row) => {
         const { createBillingClient } = await import('@/lib/partnerBilling/client');
@@ -99,6 +100,7 @@ export const financeBillingConfig = createModuleConfig({
     {
       id: 'mark-pending',
       label: 'Mark Pending',
+      successMessage: 'Bill marked pending',
       isVisible: (row) => (row.raw as { origin?: string }).origin === 'crm' && row.status !== 'pending',
       run: async (row) => {
         const { createBillingClient } = await import('@/lib/partnerBilling/client');

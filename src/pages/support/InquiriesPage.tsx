@@ -13,6 +13,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { cmsService } from '../../lib/cmsService';
 import { crmStore } from '../../lib/crmStore';
+import { useRevealDetail } from '../../lib/useRevealDetail';
 import {
   departmentDisplayName,
   normalizeDepartmentCode,
@@ -45,6 +46,7 @@ const InquiriesPage: React.FC = () => {
   const [inquiries, setInquiries] = useState<CmsInquiry[]>([]);
   const [teamMembers, setTeamMembers] = useState<Profile[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const { detailRef, revealDetail } = useRevealDetail<HTMLDivElement>();
   const [loading, setLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -306,7 +308,10 @@ const InquiriesPage: React.FC = () => {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      revealDetail();
+                    }}
                     className={`block w-full px-4 py-3 text-left transition-colors ${
                       active ? 'bg-blue-50/70' : 'hover:bg-slate-50'
                     }`}
@@ -340,13 +345,13 @@ const InquiriesPage: React.FC = () => {
           </div>
 
           {/* Right Pane: Detail */}
-          <div className="crm-card p-5 lg:col-span-7">
+          <div ref={detailRef} className="crm-card min-w-0 scroll-mt-3 p-5 lg:col-span-7">
             {selectedInquiry && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-bold text-slate-900">
+                      <h2 className="min-w-0 text-base font-bold text-slate-900 [overflow-wrap:anywhere]">
                         {selectedInquiry.name}
                       </h2>
                       <span className={`crm-badge ${statusMeta(selectedInquiry.status).badge}`}>
@@ -500,7 +505,7 @@ const InquiriesPage: React.FC = () => {
                 {/* Message Body */}
                 <div>
                   <div className="crm-label mb-1.5">Inquiry Message</div>
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap [overflow-wrap:anywhere]">
                     {selectedInquiry.message}
                   </div>
                 </div>

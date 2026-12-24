@@ -52,6 +52,7 @@ import {
 } from '@/lib/rbac/permissions';
 import { getVisibleNavItems } from '@/lib/rbac/navConfig';
 import { RoleGuard } from '@/components/auth/RoleGuard';
+import { ToastProvider } from '@/context/ToastContext';
 import { AdminGuard } from '@/components/auth/AdminGuard';
 import { EmployeePortalGuard } from '@/components/auth/EmployeePortalGuard';
 import { crmHandover } from '@/lib/handover/crmHandover';
@@ -456,15 +457,19 @@ async function canOpen(profile: Profile, path: string): Promise<boolean> {
     root = createRoot(container);
     root.render(
       React.createElement(
-        MemoryRouter,
-        { initialEntries: [path] },
+        ToastProvider,
+        null,
         React.createElement(
-          Routes,
-          null,
-          React.createElement(Route, { path, element: guardElement(ROUTE_GUARDS[path].spec) }),
-          React.createElement(Route, { path: '*', element: React.createElement('div', null, 'REDIRECTED') }),
+          MemoryRouter,
+          { initialEntries: [path] },
+          React.createElement(
+            Routes,
+            null,
+            React.createElement(Route, { path, element: guardElement(ROUTE_GUARDS[path].spec) }),
+            React.createElement(Route, { path: '*', element: React.createElement('div', null, 'REDIRECTED') }),
+          ),
+          React.createElement(LocationProbe),
         ),
-        React.createElement(LocationProbe),
       ),
     );
   });

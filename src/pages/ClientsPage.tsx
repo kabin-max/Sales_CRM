@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Plus,
@@ -9,6 +9,7 @@ import {
   DotsThree,
 } from '@phosphor-icons/react';
 import { crmStore } from '../lib/crmStore';
+import { ActionMenu } from '../components/common/ActionMenu';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -50,8 +51,6 @@ export const ClientsPage: React.FC = () => {
 
   const [isCreateClientOpen, setIsCreateClientOpen] = useState(false);
   const [selectedClientForDrawer, setSelectedClientForDrawer] = useState<Client | null>(null);
-  const [showActionsMenu, setShowActionsMenu] = useState(false);
-  const actionsMenuRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = resolveOrgRole(profile) === 'admin';
   const canManageDepartment = canViewDepartmentRecords(profile, 'sales');
@@ -104,23 +103,6 @@ export const ClientsPage: React.FC = () => {
     window.addEventListener('crm-data-updated', handleUpdate);
     return () => window.removeEventListener('crm-data-updated', handleUpdate);
   }, [user?.id]);
-
-  useEffect(() => {
-    const onOutside = (e: MouseEvent) => {
-      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
-        setShowActionsMenu(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowActionsMenu(false);
-    };
-    document.addEventListener('mousedown', onOutside);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onOutside);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, []);
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
 
@@ -341,38 +323,23 @@ export const ClientsPage: React.FC = () => {
 
           <div className="flex items-center gap-2 shrink-0">
             {isAdmin && (
-              <div ref={actionsMenuRef} className="relative">
+              <ActionMenu
+                aria-label="More client actions"
+                trigger={<DotsThree aria-hidden="true" weight="bold" size={18} />}
+                triggerClassName="crm-btn-secondary px-2.5"
+              >
                 <button
                   type="button"
-                  onClick={() => setShowActionsMenu((prev) => !prev)}
-                  aria-label="More client actions"
-                  aria-expanded={showActionsMenu}
-                  aria-haspopup="menu"
-                  className="crm-btn-secondary px-2.5"
+                  role="menuitem"
+                  onClick={() => {
+                    handleDownloadContacts();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50"
                 >
-                  <DotsThree aria-hidden="true" weight="bold" size={18} />
+                  <LockKey aria-hidden="true" size={14} className="text-slate-400" />
+                  <span>Export Contacts</span>
                 </button>
-
-                {showActionsMenu && (
-                  <div
-                    role="menu"
-                    className="absolute right-0 mt-1.5 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-lg z-30"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setShowActionsMenu(false);
-                        handleDownloadContacts();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-600 hover:bg-slate-50"
-                    >
-                      <LockKey aria-hidden="true" size={14} className="text-slate-400" />
-                      <span>Export Contacts</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+              </ActionMenu>
             )}
 
             {canCreateClient && (

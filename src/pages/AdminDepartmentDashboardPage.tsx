@@ -392,7 +392,7 @@ export const AdminDepartmentDashboardPage: React.FC = () => {
         <div className="crm-card overflow-hidden xl:col-span-2">
           <div className="crm-section-header">
             <h3 className="crm-section-title">Recent Activity</h3>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {config.recordLinks.map((link) => (
                 <Link key={link.path} to={link.path} className="crm-btn-secondary h-7 text-xs">
                   {link.label}

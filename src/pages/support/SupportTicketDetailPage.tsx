@@ -17,6 +17,7 @@ import { useToast } from '../../context/ToastContext';
 import { cmsService } from '../../lib/cmsService';
 import { crmStore } from '../../lib/crmStore';
 import { supportAssignees } from '../../lib/supportAssignment';
+import { ActionMenu } from '../../components/common/ActionMenu';
 import { cmsRealtimeClient, isSupabaseConfigured, supabase } from '../../lib/supabase';
 import {
   isAdminProfile,
@@ -67,11 +68,10 @@ const SupportTicketDetailPage: React.FC = () => {
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
-  const [showStatusMenu, setShowStatusMenu] = useState(false);
 
   const [expandedMsgIds, setExpandedMsgIds] = useState<Record<string, boolean>>({});
   const [expandedCitations, setExpandedCitations] = useState<Record<string, boolean>>({});
-  const threadEndRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
 
   const loadThread = useCallback(
     async (silent = false) => {
@@ -148,7 +148,8 @@ const SupportTicketDetailPage: React.FC = () => {
   }, [id, loadThread]);
 
   useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Scroll the conversation only; scrollIntoView would also move the page.
+    if (threadRef.current) threadRef.current.scrollTop = threadRef.current.scrollHeight;
   }, [messages.length]);
 
   const handleTakeOver = async () => {
@@ -166,7 +167,6 @@ const SupportTicketDetailPage: React.FC = () => {
         );
       }
       showToast('Ticket handed over to human support agent', 'success');
-      setShowStatusMenu(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to take over ticket', 'error');
     } finally {
@@ -190,7 +190,6 @@ const SupportTicketDetailPage: React.FC = () => {
         );
       }
       showToast(`Ticket status changed to ${newStatus.replace(/_/g, ' ')}`, 'success');
-      setShowStatusMenu(false);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update ticket status', 'error');
     } finally {
@@ -339,60 +338,61 @@ const SupportTicketDetailPage: React.FC = () => {
             </button>
           )}
 
-          <div className="relative">
+          <ActionMenu
+            disabled={updatingStatus}
+            trigger={
+              <>
+                <span>Update Status</span>
+                <CaretDown aria-hidden="true" weight="bold" size={12} />
+              </>
+            }
+            triggerClassName="crm-btn-secondary h-8"
+            menuClassName="w-52"
+          >
             <button
               type="button"
-              disabled={updatingStatus}
-              onClick={() => setShowStatusMenu((prev) => !prev)}
-              className="crm-btn-secondary h-8"
+              role="menuitem"
+              onClick={() => void handleStatusChange('in_progress')}
+              className="block w-full rounded-lg px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              <span>Update Status</span>
-              <CaretDown aria-hidden="true" weight="bold" size={12} />
+              Mark In Progress
             </button>
-
-            {showStatusMenu && (
-              <div className="absolute right-0 z-20 mt-1.5 w-52 rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
-                <button
-                  type="button"
-                  onClick={() => void handleStatusChange('in_progress')}
-                  className="block w-full px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Mark In Progress
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleStatusChange('waiting_for_partner')}
-                  className="block w-full px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Waiting for Partner
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleStatusChange('resolved')}
-                  className="block w-full px-3 py-1.5 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-50"
-                >
-                  Mark Resolved
-                </button>
-                {ticket.status === 'closed' || ticket.status === 'resolved' ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleStatusChange('escalated')}
-                    className="block w-full px-3 py-1.5 text-left text-xs font-medium text-rose-700 hover:bg-rose-50"
-                  >
-                    Reopen Ticket
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleStatusChange('closed')}
-                    className="block w-full px-3 py-1.5 text-left text-xs font-medium text-slate-600 hover:bg-slate-50"
-                  >
-                    Close Ticket
-                  </button>
-                )}
-              </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void handleStatusChange('waiting_for_partner')}
+              className="block w-full rounded-lg px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Waiting for Partner
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void handleStatusChange('resolved')}
+              className="block w-full rounded-lg px-3 py-1.5 text-left text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+            >
+              Mark Resolved
+            </button>
+            {ticket.status === 'closed' || ticket.status === 'resolved' ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleStatusChange('escalated')}
+                className="block w-full rounded-lg px-3 py-1.5 text-left text-xs font-medium text-rose-700 hover:bg-rose-50"
+              >
+                Reopen Ticket
+              </button>
+            ) : (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void handleStatusChange('closed')}
+                className="block w-full rounded-lg px-3 py-1.5 text-left text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                Close Ticket
+              </button>
             )}
-          </div>
+          </ActionMenu>
         </div>
       </div>
 
@@ -425,7 +425,7 @@ const SupportTicketDetailPage: React.FC = () => {
               )}
             </div>
 
-            <h2 className="mt-2 text-lg font-bold text-slate-900">{ticket.subject}</h2>
+            <h2 className="mt-2 text-lg font-bold text-slate-900 [overflow-wrap:anywhere]">{ticket.subject}</h2>
             <p className="mt-1 text-xs text-slate-500">
               Partner:{' '}
               <span className="font-semibold text-slate-700">
@@ -442,7 +442,7 @@ const SupportTicketDetailPage: React.FC = () => {
         {ticket.escalation_reason && (
           <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
             <WarningCircle aria-hidden="true" weight="fill" size={15} className="mt-0.5 shrink-0" />
-            <div>
+            <div className="min-w-0 [overflow-wrap:anywhere]">
               <strong>Escalation Note:</strong> {ticket.escalation_reason}
             </div>
           </div>
@@ -453,12 +453,12 @@ const SupportTicketDetailPage: React.FC = () => {
       <div className="crm-card p-5">
         <h2 className="crm-section-title mb-4">Conversation Thread ({messages.length})</h2>
 
-        <div className="space-y-4 max-h-[520px] overflow-y-auto pr-1">
+        <div ref={threadRef} className="space-y-4 max-h-[520px] overflow-y-auto pr-1">
           {messages.map((msg) => {
             if (msg.sender_type === 'system') {
               return (
                 <div key={msg.id} className="flex justify-center">
-                  <div className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] text-slate-500">
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] text-slate-500 [overflow-wrap:anywhere]">
                     <span className="font-semibold text-slate-600">
                       {msg.sender_name || 'System'}:
                     </span>{' '}
@@ -517,7 +517,7 @@ const SupportTicketDetailPage: React.FC = () => {
                     </span>
                   </div>
 
-                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-800">
+                  <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-800 [overflow-wrap:anywhere]">
                     {displayedText}
                   </p>
 
@@ -572,7 +572,7 @@ const SupportTicketDetailPage: React.FC = () => {
                         <span>KB Citations ({msg.citations.length})</span>
                       </button>
                       {citationsOpen && (
-                        <ul className="mt-1.5 space-y-1 pl-4 text-[11px] text-slate-600 list-disc">
+                        <ul className="mt-1.5 space-y-1 pl-4 text-[11px] text-slate-600 list-disc [overflow-wrap:anywhere]">
                           {msg.citations.map((cit, i) => (
                             <li key={i}>
                               {cit.source}
@@ -587,7 +587,6 @@ const SupportTicketDetailPage: React.FC = () => {
               </div>
             );
           })}
-          <div ref={threadEndRef} />
         </div>
 
         {/* Reply Composer */}

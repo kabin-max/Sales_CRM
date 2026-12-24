@@ -82,6 +82,8 @@ export interface AdminRowAction<T> {
   label: string;
   tone?: 'default' | 'danger';
   isVisible?: (row: T) => boolean;
+  /** Shown after the action succeeds. */
+  successMessage: string;
   run: (row: T) => Promise<void> | void;
 }
 

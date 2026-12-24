@@ -69,7 +69,7 @@ export function AdminListTable<T>({
 
   return (
     <div className="overflow-x-auto">
-      <table className="crm-table">
+      <table className="crm-table crm-table-actions">
         <thead>
           <tr>
             {config.columns.map((column) => (

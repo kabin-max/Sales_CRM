@@ -467,7 +467,7 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({
                     type="button"
                     disabled={!previewState.financeApproved || busy !== null || !portalEnabled}
                     onClick={() => void handleApproveAndSend(true)}
-                    className="crm-btn-primary bg-amber-600 hover:bg-amber-700 disabled:opacity-50"
+                    className="crm-btn-primary h-auto min-h-9 max-w-full whitespace-normal py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50"
                   >
                     <ShieldCheck aria-hidden="true" weight="bold" size={14} />
                     <span>{busy ? 'Sending…' : 'Confirm Duplicate & Send to Portal'}</span>
@@ -477,7 +477,7 @@ export const AwsAccountPartnerPanel: React.FC<Props> = ({
                     type="button"
                     disabled={!previewState.financeApproved || busy !== null || !portalEnabled}
                     onClick={() => void handleApproveAndSend(false)}
-                    className="crm-btn-primary disabled:opacity-50"
+                    className="crm-btn-primary h-auto min-h-9 max-w-full whitespace-normal py-1.5 disabled:opacity-50"
                   >
                     <PaperPlaneTilt aria-hidden="true" weight="bold" size={14} />
                     <span>{busy ? 'Sending…' : `Approve & Send to ${previewState.partner.company_name || 'Partner'}'s Portal`}</span>

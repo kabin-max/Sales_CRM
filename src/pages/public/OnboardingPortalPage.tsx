@@ -51,7 +51,15 @@ export const OnboardingPortalPage: React.FC = () => {
         setData(d);
         setPersonal(d.personal ?? {});
       })
-      .catch((err) => setLoadError(err instanceof HrClientError ? err.message : 'The page could not be loaded. Please try again later.'));
+      .catch((err) =>
+        setLoadError(
+          err instanceof HrClientError && err.status === 404
+            ? 'This onboarding link is not valid. Please use the latest link from your email, or contact our HR team for a new one.'
+            : err instanceof HrClientError
+              ? err.message
+              : 'The page could not be loaded. Please try again later.',
+        ),
+      );
   }, [token]);
 
   const act = async (key: string, fn: () => Promise<PublicOnboarding>, success: string) => {

@@ -5,6 +5,7 @@
  */
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { X } from '@phosphor-icons/react';
+import { FormAlert, FormAlertSlotContext } from '@/components/common/FormAlert';
 import { HRMS_UPDATED_EVENT, HrClientError, STATUS_LABELS, type HrMe, type Person, type PipelineStatus } from '@/lib/hrms/api';
 
 // ---- formatting ---------------------------------------------------------------
@@ -221,16 +222,12 @@ export const Field: React.FC<{ label: string; error?: string; hint?: string; req
       {required && <span className="text-rose-500"> *</span>}
     </span>
     <div className="mt-1">{children}</div>
-    {error ? <span className="mt-1 block text-[11px] text-rose-600">{error}</span> : hint ? <span className="mt-1 block text-[11px] text-slate-400">{hint}</span> : null}
+    {error ? <span data-field-error className="mt-1 block text-[11px] text-rose-600">{error}</span> : hint ? <span className="mt-1 block text-[11px] text-slate-400">{hint}</span> : null}
   </label>
 );
 
-export const FormError: React.FC<{ message: string | null }> = ({ message }) =>
-  message ? (
-    <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-      {message}
-    </div>
-  ) : null;
+/** In a Modal this shows above the footer, so it is visible wherever the form is scrolled. */
+export const FormError: React.FC<{ message: string | null }> = ({ message }) => <FormAlert message={message} />;
 
 /**
  * People who may interview or be a hiring manager: department team leads, HR
@@ -318,6 +315,7 @@ export const Modal: React.FC<{
   footer?: React.ReactNode;
   children: React.ReactNode;
 }> = ({ open, title, onClose, busy = false, size = 'md', footer, children }) => {
+  const [alertSlot, setAlertSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -337,7 +335,10 @@ export const Modal: React.FC<{
             <X size={16} weight="bold" />
           </button>
         </div>
-        <div className="crm-modal-body overflow-y-auto">{children}</div>
+        <FormAlertSlotContext.Provider value={alertSlot}>
+          <div className="crm-modal-body overflow-y-auto">{children}</div>
+        </FormAlertSlotContext.Provider>
+        <div ref={setAlertSlot} className="shrink-0 border-t border-slate-100 px-5 py-2.5 empty:hidden" />
         {footer && <div className="crm-modal-footer">{footer}</div>}
       </div>
     </div>

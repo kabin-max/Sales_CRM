@@ -168,19 +168,6 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="crm-modal-body space-y-3.5">
-            {duplicateWarning && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
-              >
-                <Warning aria-hidden="true" weight="fill" className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold">Duplicate Contact</div>
-                  <p className="mt-0.5 text-rose-700">{duplicateWarning}</p>
-                </div>
-              </div>
-            )}
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="client-name" className="crm-label">
@@ -326,6 +313,20 @@ export const CreateClientModal: React.FC<CreateClientModalProps> = ({
               />
             </div>
           </div>
+
+          {/* Beside Save, because it is also the reason Save is disabled. */}
+          {duplicateWarning && (
+            <div
+              role="alert"
+              className="mx-5 mb-3 flex shrink-0 items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+            >
+              <Warning aria-hidden="true" weight="fill" className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-semibold">Duplicate Contact</div>
+                <p className="mt-0.5 text-rose-700">{duplicateWarning}</p>
+              </div>
+            </div>
+          )}
 
           <div className="crm-modal-footer">
             <button type="button" onClick={onClose} disabled={loading} className="crm-btn-secondary">

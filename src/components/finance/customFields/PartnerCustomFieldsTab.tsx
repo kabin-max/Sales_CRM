@@ -10,6 +10,7 @@ import {
   type FieldView,
 } from '@/lib/customFields/client';
 import { FIELD_TYPE_META, displayValue, type FieldValue } from '@/lib/customFields/fieldTypes';
+import { ActionMenu } from '@/components/common/ActionMenu';
 import { CustomFieldDrawer } from './CustomFieldDrawer';
 import { CustomFieldValueInput } from './CustomFieldValueInput';
 
@@ -66,7 +67,6 @@ export const PartnerCustomFieldsTab: React.FC<Props> = ({ partner, partners }) =
   const [rowError, setRowError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<{ mode: 'create' | 'edit'; field?: FieldView } | null>(null);
-  const [menuId, setMenuId] = useState<string | null>(null);
   const [cloneField, setCloneField] = useState<FieldView | null>(null);
   const [history, setHistory] = useState<{ field: FieldView; rows: AuditRow[] } | null>(null);
   const [trash, setTrash] = useState<FieldView[] | null>(null);
@@ -94,13 +94,6 @@ export const PartnerCustomFieldsTab: React.FC<Props> = ({ partner, partners }) =
     window.addEventListener(CUSTOM_FIELDS_UPDATED_EVENT, refresh);
     return () => window.removeEventListener(CUSTOM_FIELDS_UPDATED_EVENT, refresh);
   }, [load]);
-
-  useEffect(() => {
-    if (!menuId) return;
-    const close = () => setMenuId(null);
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
-  }, [menuId]);
 
   const canEditDefinition = (f: FieldView) => !!perms && (perms.manage || (perms.create && f.created_by_email.toLowerCase() === myEmail));
   const missing = fields.filter((f) => f.missing_required).length;
@@ -286,28 +279,19 @@ export const PartnerCustomFieldsTab: React.FC<Props> = ({ partner, partners }) =
                 </div>
 
                 <div className="relative pt-0.5">
-                  <button
-                    type="button"
-                    className="crm-icon-btn"
+                  <ActionMenu
                     aria-label={`Actions for ${f.label}`}
-                    aria-haspopup="menu"
-                    aria-expanded={menuId === f.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMenuId(menuId === f.id ? null : f.id);
-                    }}
+                    trigger={<DotsThree weight="bold" size={16} />}
+                    triggerClassName="crm-icon-btn"
+                    menuClassName="w-44 text-xs"
                   >
-                    <DotsThree weight="bold" size={16} />
-                  </button>
-                  {menuId === f.id && (
-                    <div role="menu" className="absolute right-0 z-10 mt-1 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 text-xs shadow-lg">
                       {canEditDefinition(f) && (
-                        <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left hover:bg-slate-50" onClick={() => setDrawer({ mode: 'edit', field: f })}>
+                        <button role="menuitem" type="button" className="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-slate-50" onClick={() => setDrawer({ mode: 'edit', field: f })}>
                           Edit field
                         </button>
                       )}
                       {perms?.create && (
-                        <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left hover:bg-slate-50" onClick={() => setCloneField(f)}>
+                        <button role="menuitem" type="button" className="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-slate-50" onClick={() => setCloneField(f)}>
                           Clone to partner…
                         </button>
                       )}
@@ -315,22 +299,21 @@ export const PartnerCustomFieldsTab: React.FC<Props> = ({ partner, partners }) =
                         <button
                           role="menuitem"
                           type="button"
-                          className="block w-full px-3 py-1.5 text-left hover:bg-slate-50"
+                          className="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-slate-50"
                           onClick={() => void run(() => client.setActive(f.id, !f.is_active, f.version), f.is_active ? `${f.label} deactivated` : `${f.label} reactivated`)}
                         >
                           {f.is_active ? 'Deactivate' : 'Reactivate'}
                         </button>
                       )}
-                      <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left hover:bg-slate-50" onClick={() => void openHistory(f)}>
+                      <button role="menuitem" type="button" className="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-slate-50" onClick={() => void openHistory(f)}>
                         History
                       </button>
                       {canEditDefinition(f) && (
-                        <button role="menuitem" type="button" className="block w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50" onClick={() => void confirmDelete(f)}>
+                        <button role="menuitem" type="button" className="block w-full rounded-lg px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50" onClick={() => void confirmDelete(f)}>
                           Delete
                         </button>
                       )}
-                    </div>
-                  )}
+                  </ActionMenu>
                 </div>
               </li>
             );

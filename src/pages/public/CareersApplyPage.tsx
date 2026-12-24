@@ -7,6 +7,7 @@ import React, { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Briefcase, CheckCircle, MapPin, UploadSimple } from '@phosphor-icons/react';
 import { fileToUpload, hrApi, HrClientError, type ApplyResult, type PublicJob } from '@/lib/hrms/api';
+import { FormAlert } from '@/components/common/FormAlert';
 import { useHrLoad } from '../hr/recruitment/ui';
 
 const ARRANGEMENT: Record<string, string> = { onsite: 'On-site', hybrid: 'Hybrid', remote: 'Remote' };
@@ -107,7 +108,7 @@ const Label: React.FC<{ text: string; required?: boolean; error?: string; childr
       {required && <span className="text-rose-500"> *</span>}
     </span>
     <div className="mt-1">{children}</div>
-    {error && <span className="mt-1 block text-[11px] text-rose-600">{error}</span>}
+    {error && <span data-field-error className="mt-1 block text-[11px] text-rose-600">{error}</span>}
   </label>
 );
 
@@ -253,11 +254,6 @@ export const CareersApplyPage: React.FC = () => {
           <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
             <Briefcase size={16} /> Apply for this position
           </h2>
-          {error && (
-            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-              {error}
-            </div>
-          )}
           {/* Honeypot: hidden from people, filled by bots. */}
           <input type="text" name="website" tabIndex={-1} autoComplete="off" className="hidden" aria-hidden="true" value={form.website} onChange={(e) => set('website', e.target.value)} />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -327,7 +323,8 @@ export const CareersApplyPage: React.FC = () => {
               I agree that Digo Solution may store and process my personal information and CV for the purpose of evaluating my application.
             </span>
           </label>
-          {errors.consent && <span className="block text-[11px] text-rose-600">{errors.consent}</span>}
+          {errors.consent && <span data-field-error className="block text-[11px] text-rose-600">{errors.consent}</span>}
+          <FormAlert message={error} />
           <button type="submit" className="crm-btn-primary w-full" disabled={busy}>
             {busy ? 'Submitting…' : 'Submit application'}
           </button>

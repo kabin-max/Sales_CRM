@@ -1,5 +1,4 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { UserRole, type OrgRole } from '../../types/crm';
 import {
@@ -10,6 +9,7 @@ import {
   resolvePermissions,
   type PermissionCode,
 } from '../../lib/rbac';
+import { AccessDeniedRedirect } from './AccessDeniedRedirect';
 
 interface RoleGuardProps {
   requiredRole?: UserRole | readonly UserRole[];
@@ -51,5 +51,5 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({
   }
 
   const homePath = departmentHomePath(userDept);
-  return <Navigate to={homePath} replace />;
+  return <AccessDeniedRedirect to={homePath} />;
 };

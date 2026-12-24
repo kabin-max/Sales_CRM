@@ -77,7 +77,7 @@ export const ReasonModal: React.FC<ReasonModalProps> = ({
         <div className="crm-modal-body space-y-3">
           {description && <p className="text-xs text-slate-600">{description}</p>}
           <textarea
-            className="crm-input text-xs w-full"
+            className="crm-textarea text-xs"
             rows={4}
             placeholder={placeholder}
             value={reason}
