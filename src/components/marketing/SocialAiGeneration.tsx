@@ -38,6 +38,7 @@ import { isDmLead } from '@/lib/marketing/dmDomain';
 import { dmService } from '@/lib/marketing/dmService';
 import { AI_NOT_CONFIGURED_STATUS, socialAiClient } from '@/lib/marketing/socialAiClient';
 import { useToast } from '@/context/ToastContext';
+import { FormAlert } from '@/components/common/FormAlert';
 import { DmModal, formatDateTime, friendlyError, timeAgo, type UseDmWorkspace } from './dmUi';
 
 const INSTRUCTION_MAX = 2000;
@@ -230,7 +231,7 @@ export const AiGenerateModal: React.FC<{
       <form id="dm-ai-form" onSubmit={submit} className="grid grid-cols-1 md:grid-cols-[1fr_240px] gap-4">
         <div className="space-y-3">
           {!integration.configured && <NotConfigured status={integration} />}
-          {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+          <FormAlert message={error} />
           <fieldset>
             <legend className="crm-label">Brand *</legend>
             <div className="flex flex-wrap gap-1.5" role="radiogroup">

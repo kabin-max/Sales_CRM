@@ -177,6 +177,11 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
   };
   const inputClass = 'crm-input text-xs w-full';
   const labelClass = 'block text-[11px] font-medium text-slate-500 mb-1';
+  const owner = profilesById.get(draft.owner_id);
+  const ownerName =
+    owner?.fullName ||
+    owner?.full_name ||
+    (draft.owner_id && draft.owner_id === currentActorId ? 'You' : 'Unassigned');
   const isConverted = lead.status === 'converted';
   const isDenied = lead.status === 'disqualified';
   const fieldsDisabled = readOnly || isConverted;
@@ -282,13 +287,14 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5">
-          {error && (
-            <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700">
-              {error}
-            </div>
-          )}
+        {/* Outside the scrolling area, so it stays visible beside Save. */}
+        {error && (
+          <div role="alert" className="mx-5 mt-3 shrink-0 rounded-lg border border-rose-200 bg-rose-50 p-2 text-xs text-rose-700 break-words">
+            {error}
+          </div>
+        )}
 
+        <div className="flex-1 overflow-y-auto p-5">
           {activeTab === 'overview' && (
             <div className="space-y-5">
               {isConverted && (
@@ -470,6 +476,10 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                       }
                     }}
                   >
+                    {/* Employees do not get the owner list, so name the current owner here. */}
+                    {!profiles.some((item) => item.id === draft.owner_id) && (
+                      <option value={draft.owner_id}>{ownerName}</option>
+                    )}
                     {profiles.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.full_name}
@@ -514,7 +524,7 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                 <div className="col-span-2">
                   <label className={labelClass}>Notes</label>
                   <textarea
-                    className={inputClass}
+                    className="crm-textarea text-xs"
                     rows={3}
                     value={draft.notes}
                     disabled={fieldsDisabled}

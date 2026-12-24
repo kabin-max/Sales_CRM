@@ -3,6 +3,7 @@ import { Warning } from '@phosphor-icons/react';
 import { computeBillAmounts } from '../../../../supabase-crm/supabase/functions/_shared/billing/calc.ts';
 import type { BillFormInput, PaymentStatus } from '@/lib/partnerBilling/client';
 import { money } from '@/lib/partnerBilling/view';
+import { FormAlert } from '@/components/common/FormAlert';
 
 /** Form state keeps numbers as typed text so partial input ("1.", "") is not lost. */
 export interface BillFormValues {
@@ -44,6 +45,25 @@ export function toBillInput(v: BillFormValues): BillFormInput {
     billing_due_date: v.billing_due_date,
     notes: v.notes,
   };
+}
+
+/** Fields that show their own message next to the input. */
+const INLINE_ERROR_FIELDS = [
+  'service_description',
+  'payment_status',
+  'quantity',
+  'unit_price',
+  'discount_rate',
+  'billing_start_date',
+  'billing_due_date',
+  'notes',
+];
+
+function errorSummary(fieldErrors: Record<string, string>): string | null {
+  const keys = Object.keys(fieldErrors);
+  if (!keys.length) return null;
+  const other = keys.filter((k) => !INLINE_ERROR_FIELDS.includes(k)).map((k) => fieldErrors[k]);
+  return ['Not saved.', other.length < keys.length ? 'Check the highlighted fields.' : '', ...other].filter(Boolean).join(' ');
 }
 
 interface BillFormProps {
@@ -102,20 +122,6 @@ export const BillForm: React.FC<BillFormProps> = ({
           {billNumber ?? 'Bill number is assigned when you create the bill'}
         </span>
       </div>
-
-      {duplicateOf && (
-        <div role="alert" className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between">
-          <span className="flex items-start gap-2">
-            <Warning weight="fill" size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <span>
-              This looks like bill <strong className="font-mono">{duplicateOf}</strong>, which already exists for this partner.
-            </span>
-          </span>
-          <button type="button" disabled={saving} onClick={() => onSubmit(values, true)} className="crm-btn-secondary h-8 shrink-0">
-            Create anyway
-          </button>
-        </div>
-      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="sm:col-span-2">
@@ -297,7 +303,24 @@ export const BillForm: React.FC<BillFormProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 pt-2">
+      {/* Beside the buttons, so the result of a save is visible without scrolling. */}
+      {duplicateOf && (
+        <div role="alert" className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+          <span className="flex items-start gap-2">
+            <Warning weight="fill" size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>
+              This looks like bill <strong className="font-mono">{duplicateOf}</strong>, which already exists for this partner.
+            </span>
+          </span>
+          <button type="button" disabled={saving} onClick={() => onSubmit(values, true)} className="crm-btn-secondary h-8 shrink-0">
+            Create anyway
+          </button>
+        </div>
+      )}
+
+      <FormAlert message={errorSummary(fieldErrors)} />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
         <p className="text-[11px] text-slate-500">Saved in the CRM only. The partner is not emailed.</p>
         <div className="flex gap-2">
           {onCancel && (

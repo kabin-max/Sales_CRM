@@ -50,7 +50,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
       <div className="grid grid-cols-7">
         {cells.map((cell, index) => {
           if (!cell.dateStr || !cell.dayNum) {
-            return <div key={`blank-${index}`} className="min-h-[92px] bg-slate-50/50" />;
+            return <div key={`blank-${index}`} className="min-h-[64px] sm:min-h-[92px] bg-slate-50/50" />;
           }
           const dateStr = cell.dateStr;
           const dayEvents = eventsByDate.get(dateStr) || [];
@@ -63,7 +63,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
           return (
             <div
               key={dateStr}
-              className={`min-h-[92px] border-b border-r border-slate-100 p-1.5 ${
+              className={`min-h-[64px] sm:min-h-[92px] border-b border-r border-slate-100 p-1.5 ${
                 isSelected ? 'bg-sky-50' : 'bg-white'
               }`}
               onDragOver={(event) => {
@@ -77,7 +77,7 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                 onClick={() => onSelectDate?.(dateStr)}
                 className={`text-[11px] font-semibold w-6 h-6 rounded-full flex items-center justify-center ${
                   isToday
-                    ? 'bg-digo-sky text-white'
+                    ? 'bg-blue-600 text-white'
                     : isSelected
                       ? 'text-sky-700 bg-sky-100'
                       : 'text-slate-600 hover:bg-slate-100'
@@ -86,9 +86,22 @@ export const CalendarGrid: React.FC<CalendarGridProps> = ({
                 {cell.dayNum}
               </button>
               {hasOverdue && (
-                <span className="ml-1 text-[9px] font-semibold text-rose-600">Overdue</span>
+                <span className="ml-1 hidden text-[9px] font-semibold text-rose-600 sm:inline">Overdue</span>
               )}
-              <div className="mt-1 space-y-1">
+              {/* Phones: a day is too narrow for names, so show a count that opens the day list below. */}
+              {dayEvents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onSelectDate?.(dateStr)}
+                  aria-label={`${dayEvents.length} ${dayEvents.length === 1 ? 'event' : 'events'} on ${dateStr}${hasOverdue ? ', overdue' : ''}`}
+                  className={`mt-1 flex w-full items-center justify-center rounded-md px-1 py-0.5 text-[11px] font-semibold tabular-nums sm:hidden ${
+                    hasOverdue ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'
+                  }`}
+                >
+                  {dayEvents.length}
+                </button>
+              )}
+              <div className="mt-1 hidden space-y-1 sm:block">
                 {dayEvents.slice(0, 3).map((event) => (
                   <CalendarEventChip
                     key={event.id}

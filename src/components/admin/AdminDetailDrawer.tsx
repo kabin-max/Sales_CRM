@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from '@phosphor-icons/react';
 import type { AdminModuleConfig, AdminRowAction } from '@/lib/adminList/types';
 
@@ -15,6 +15,17 @@ export function AdminDetailDrawer<T>({
   onClose: () => void;
   onAction: (action: AdminRowAction<T>) => Promise<void>;
 }) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const runAction = async (action: AdminRowAction<T>) => {
+    setBusyId(action.id);
+    try {
+      await onAction(action);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -27,10 +38,10 @@ export function AdminDetailDrawer<T>({
         role="dialog"
         aria-modal="true"
         aria-label={`${config.title} detail`}
-        className="h-full w-full max-w-xl overflow-y-auto bg-white shadow-2xl"
+        className="flex h-full w-full max-w-xl flex-col bg-white shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-4">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">{config.title}</h2>
             <p className="mt-0.5 text-[11px] text-slate-500">Record detail</p>
@@ -39,7 +50,7 @@ export function AdminDetailDrawer<T>({
             <X weight="bold" size={15} />
           </button>
         </div>
-        <div className="space-y-4 p-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
           {renderDetail ? (
             renderDetail(row)
           ) : (
@@ -56,7 +67,7 @@ export function AdminDetailDrawer<T>({
             </div>
           )}
 
-          {config.actions && config.actions.length > 0 && (
+          {config.actions?.some((action) => !action.isVisible || action.isVisible(row)) && (
             <div className="border-t border-slate-200 pt-4">
               <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Actions
@@ -68,14 +79,15 @@ export function AdminDetailDrawer<T>({
                     <button
                       key={action.id}
                       type="button"
-                      onClick={() => void onAction(action)}
+                      disabled={busyId !== null}
+                      onClick={() => void runAction(action)}
                       className={
                         action.tone === 'danger'
                           ? 'crm-btn-danger h-8 text-xs'
                           : 'crm-btn-secondary h-8 text-xs'
                       }
                     >
-                      {action.label}
+                      {busyId === action.id ? 'Saving…' : action.label}
                     </button>
                   ))}
               </div>

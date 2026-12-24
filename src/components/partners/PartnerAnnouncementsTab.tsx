@@ -203,7 +203,7 @@ export const PartnerAnnouncementsTab: React.FC = () => {
               <h3 className="text-sm font-semibold text-slate-900">
                 {formData.id ? 'Edit Announcement' : 'New Announcement'}
               </h3>
-              <button type="button" onClick={() => setShowModal(false)} className="crm-icon-btn">
+              <button type="button" onClick={() => setShowModal(false)} className="crm-icon-btn" aria-label="Close">
                 <X weight="bold" size={15} />
               </button>
             </div>

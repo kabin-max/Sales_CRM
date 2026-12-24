@@ -200,41 +200,43 @@ export const OnboardingListPage: React.FC = () => {
         ) : (data ?? []).length === 0 ? (
           <Empty icon={<UserPlus size={36} weight="duotone" className="mb-2 text-slate-300" />} title="No onboarding in progress" hint="Start onboarding from a candidate who has accepted their offer." />
         ) : (
-          <table className="crm-table">
-            <thead>
-              <tr>
-                <th>New hire</th>
-                <th>Joining</th>
-                <th>Status</th>
-                <th>Documents</th>
-                <th>Checklist</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data!.map((o) => (
-                <tr key={o.id}>
-                  <td>
-                    <Link to={`/hr/recruitment/onboarding/${o.id}`} className="font-semibold text-slate-900 hover:text-blue-700">
-                      {o.full_name}
-                    </Link>
-                    <div className="text-[11px] text-slate-500">
-                      {o.onboarding_code} · {o.job_title}
-                    </div>
-                  </td>
-                  <td className="text-[11px]">{fmtDate(o.joining_date)}</td>
-                  <td>
-                    <OnboardingStatusBadge status={o.status} />
-                  </td>
-                  <td className="text-[11px]">
-                    {o.documents_verified} verified{o.documents_pending ? ` · ${o.documents_pending} to review` : ''}
-                  </td>
-                  <td className="text-[11px] tabular-nums">
-                    {o.tasks_done}/{o.tasks_total}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="crm-table">
+              <thead>
+                <tr>
+                  <th>New hire</th>
+                  <th>Joining</th>
+                  <th>Status</th>
+                  <th>Documents</th>
+                  <th>Checklist</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {data!.map((o) => (
+                  <tr key={o.id}>
+                    <td>
+                      <Link to={`/hr/recruitment/onboarding/${o.id}`} className="font-semibold text-slate-900 hover:text-blue-700">
+                        {o.full_name}
+                      </Link>
+                      <div className="text-[11px] text-slate-500">
+                        {o.onboarding_code} · {o.job_title}
+                      </div>
+                    </td>
+                    <td className="text-[11px]">{fmtDate(o.joining_date)}</td>
+                    <td>
+                      <OnboardingStatusBadge status={o.status} />
+                    </td>
+                    <td className="text-[11px]">
+                      {o.documents_verified} verified{o.documents_pending ? ` · ${o.documents_pending} to review` : ''}
+                    </td>
+                    <td className="text-[11px] tabular-nums">
+                      {o.tasks_done}/{o.tasks_total}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </>
@@ -385,74 +387,76 @@ const Detail: React.FC<{ d: OnboardingDetail }> = ({ d }) => {
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <div className="space-y-5 xl:col-span-2">
           <Section title="Documents">
-            <table className="crm-table">
-              <thead>
-                <tr>
-                  <th>Document</th>
-                  <th>File</th>
-                  <th>Status</th>
-                  <th className="text-right" />
-                </tr>
-              </thead>
-              <tbody>
-                {d.requirements
-                  .filter((r) => r.is_active)
-                  .map((r) => {
-                    const doc = current.find((x) => x.doc_type === r.doc_type);
-                    const locked = r.sensitive && !d.can.view_sensitive_documents;
-                    return (
-                      <tr key={r.id}>
-                        <td>
-                          <div className="font-medium text-slate-800">
-                            {r.label} {r.sensitive && <LockKey size={11} className="inline text-amber-600" aria-label="Identity document" />}
-                          </div>
-                          <div className="text-[10px] text-slate-400">{r.required ? 'Required' : 'Optional'}</div>
-                        </td>
-                        <td className="text-[11px]">{doc ? `${doc.file_name} · ${fmtDateTime(doc.uploaded_at)}` : '—'}</td>
-                        <td>
-                          {doc ? (
-                            <>
-                              <Badge tone={doc.status === 'verified' ? 'emerald' : doc.status === 'rejected' ? 'rose' : 'amber'}>{doc.status}</Badge>
-                              {doc.review_note && <div className="text-[10px] text-slate-500">{doc.review_note}</div>}
-                            </>
-                          ) : (
-                            <Badge>missing</Badge>
-                          )}
-                        </td>
-                        <td className="text-right">
-                          {doc && (
-                            <div className="flex justify-end gap-1">
-                              <button
-                                className="crm-icon-btn"
-                                title={locked ? 'Only HR administrators can open identity documents' : 'Open'}
-                                disabled={busy || locked}
-                                onClick={() =>
-                                  run(async () => {
-                                    const l = await hrApi.onboardingDocumentLink(doc.id);
-                                    window.open(l.url, '_blank', 'noopener,noreferrer');
-                                  }, 'Document opened (link valid 5 minutes)')
-                                }
-                              >
-                                <FilePdf size={15} />
-                              </button>
-                              {reviewing && doc.status !== 'verified' && !locked && (
-                                <button className="crm-icon-btn text-emerald-600" title="Verify" disabled={busy} onClick={() => run(() => hrApi.reviewOnboardingDocument(doc.id, { decision: 'verified' }), 'Document verified')}>
-                                  <CheckCircle size={15} />
-                                </button>
-                              )}
-                              {reviewing && doc.status !== 'rejected' && !locked && (
-                                <button className="crm-icon-btn text-rose-600" title="Reject" onClick={() => setReject(doc.id)}>
-                                  <XCircle size={15} />
-                                </button>
-                              )}
+            <div className="overflow-x-auto">
+              <table className="crm-table">
+                <thead>
+                  <tr>
+                    <th>Document</th>
+                    <th>File</th>
+                    <th>Status</th>
+                    <th className="text-right" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.requirements
+                    .filter((r) => r.is_active)
+                    .map((r) => {
+                      const doc = current.find((x) => x.doc_type === r.doc_type);
+                      const locked = r.sensitive && !d.can.view_sensitive_documents;
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <div className="font-medium text-slate-800">
+                              {r.label} {r.sensitive && <LockKey size={11} className="inline text-amber-600" aria-label="Identity document" />}
                             </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
+                            <div className="text-[10px] text-slate-400">{r.required ? 'Required' : 'Optional'}</div>
+                          </td>
+                          <td className="text-[11px]">{doc ? `${doc.file_name} · ${fmtDateTime(doc.uploaded_at)}` : '—'}</td>
+                          <td>
+                            {doc ? (
+                              <>
+                                <Badge tone={doc.status === 'verified' ? 'emerald' : doc.status === 'rejected' ? 'rose' : 'amber'}>{doc.status}</Badge>
+                                {doc.review_note && <div className="text-[10px] text-slate-500">{doc.review_note}</div>}
+                              </>
+                            ) : (
+                              <Badge>missing</Badge>
+                            )}
+                          </td>
+                          <td className="text-right">
+                            {doc && (
+                              <div className="flex justify-end gap-1">
+                                <button
+                                  className="crm-icon-btn"
+                                  title={locked ? 'Only HR administrators can open identity documents' : 'Open'}
+                                  disabled={busy || locked}
+                                  onClick={() =>
+                                    run(async () => {
+                                      const l = await hrApi.onboardingDocumentLink(doc.id);
+                                      window.open(l.url, '_blank', 'noopener,noreferrer');
+                                    }, 'Document opened (link valid 5 minutes)')
+                                  }
+                                >
+                                  <FilePdf size={15} />
+                                </button>
+                                {reviewing && doc.status !== 'verified' && !locked && (
+                                  <button className="crm-icon-btn text-emerald-600" title="Verify" disabled={busy} onClick={() => run(() => hrApi.reviewOnboardingDocument(doc.id, { decision: 'verified' }), 'Document verified')}>
+                                    <CheckCircle size={15} />
+                                  </button>
+                                )}
+                                {reviewing && doc.status !== 'rejected' && !locked && (
+                                  <button className="crm-icon-btn text-rose-600" title="Reject" onClick={() => setReject(doc.id)}>
+                                    <XCircle size={15} />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
             {history.length > 0 && <p className="mt-2 text-[11px] text-slate-400">{history.length} earlier upload(s) kept for the record.</p>}
           </Section>
 

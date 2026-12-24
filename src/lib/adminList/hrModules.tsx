@@ -111,6 +111,7 @@ export const hrLeaveRequestsConfig = createModuleConfig({
     {
       id: 'approve-leave',
       label: 'Approve',
+      successMessage: 'Leave approved',
       isVisible: (row) => row.status === 'pending',
       run: async (row) => {
         const { decideLeaveRequest } = await import('@/lib/leaveQueue');
@@ -120,6 +121,7 @@ export const hrLeaveRequestsConfig = createModuleConfig({
     {
       id: 'reject-leave',
       label: 'Reject',
+      successMessage: 'Leave rejected',
       tone: 'danger',
       isVisible: (row) => row.status === 'pending',
       run: async (row) => {

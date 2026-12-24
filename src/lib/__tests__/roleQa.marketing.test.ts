@@ -53,6 +53,7 @@ import {
 } from '@/lib/rbac/permissions';
 import { getVisibleNavItems } from '@/lib/rbac/navConfig';
 import { RoleGuard } from '@/components/auth/RoleGuard';
+import { ToastProvider } from '@/context/ToastContext';
 import { EmployeePortalGuard } from '@/components/auth/EmployeePortalGuard';
 import { AdminGuard } from '@/components/auth/AdminGuard';
 import { dmService, resetLocalDmState, toDmActor, __setDmServerUnavailableForTests } from '@/lib/marketing/dmService';
@@ -382,14 +383,18 @@ async function visit(profile: Profile, routePath: string): Promise<{ allowed: bo
     root = createRoot(container);
     root.render(
       React.createElement(
-        MemoryRouter,
-        { initialEntries: [routePath] },
-        React.createElement(LocationProbe, { sink }),
+        ToastProvider,
+        null,
         React.createElement(
-          Routes,
-          null,
-          React.createElement(Route, { path: routePath, element: el }),
-          React.createElement(Route, { path: '*', element: React.createElement('div', null, 'REDIRECTED') }),
+          MemoryRouter,
+          { initialEntries: [routePath] },
+          React.createElement(LocationProbe, { sink }),
+          React.createElement(
+            Routes,
+            null,
+            React.createElement(Route, { path: routePath, element: el }),
+            React.createElement(Route, { path: '*', element: React.createElement('div', null, 'REDIRECTED') }),
+          ),
         ),
       ),
     );

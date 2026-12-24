@@ -451,8 +451,8 @@ export const BillingPage: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="crm-table">
+            <div className="relative overflow-x-auto">
+              <table className="crm-table crm-table-actions">
                 <caption className="sr-only">Partners and their bills</caption>
                 <thead>
                   <tr>

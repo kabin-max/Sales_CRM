@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X } from '@phosphor-icons/react';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
+import { FormAlertSlotContext } from '@/components/common/FormAlert';
 import { dmService, DM_DATA_EVENT } from '@/lib/marketing/dmService';
 import type { DmCommand } from '@/lib/marketing/dmDomain';
 import {
@@ -308,6 +309,7 @@ export const DmModal: React.FC<{
   wide?: boolean;
   busy?: boolean;
 }> = ({ open, title, onClose, children, footer, wide, busy }) => {
+  const [alertSlot, setAlertSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -326,7 +328,10 @@ export const DmModal: React.FC<{
             <X weight="bold" size={15} />
           </button>
         </div>
-        <div className="crm-modal-body overflow-y-auto">{children}</div>
+        <FormAlertSlotContext.Provider value={alertSlot}>
+          <div className="crm-modal-body overflow-y-auto">{children}</div>
+        </FormAlertSlotContext.Provider>
+        <div ref={setAlertSlot} className="shrink-0 border-t border-slate-100 px-5 py-2.5 empty:hidden" />
         {footer && <div className="crm-modal-footer">{footer}</div>}
       </div>
     </div>

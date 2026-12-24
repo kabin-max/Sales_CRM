@@ -45,35 +45,37 @@ export const TemplatesPage: React.FC = () => {
             <div className="crm-section-header">
               <h3 className="crm-section-title">{CATEGORY_LABEL[category] ?? category}</h3>
             </div>
-            <table className="crm-table">
-              <thead>
-                <tr>
-                  <th>Template</th>
-                  <th>Subject</th>
-                  <th>Status</th>
-                  <th className="text-right" />
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((t) => (
-                  <tr key={t.id}>
-                    <td className="font-medium text-slate-900">{t.name}</td>
-                    <td className="max-w-sm truncate text-slate-600" title={t.subject}>
-                      {t.subject}
-                    </td>
-                    <td>
-                      {t.is_default ? <Badge>Default</Badge> : <Badge tone={t.is_active ? 'emerald' : 'neutral'}>{t.is_active ? 'Customised' : 'Inactive'}</Badge>}
-                      {!t.is_default && t.updated_at && <div className="text-[10px] text-slate-400">{fmtDateTime(t.updated_at)}</div>}
-                    </td>
-                    <td className="text-right">
-                      <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(t)}>
-                        {me.can.administer_hr ? 'Edit' : 'View'}
-                      </button>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="crm-table crm-table-actions">
+                <thead>
+                  <tr>
+                    <th>Template</th>
+                    <th>Subject</th>
+                    <th>Status</th>
+                    <th className="text-right" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {rows.map((t) => (
+                    <tr key={t.id}>
+                      <td className="font-medium text-slate-900">{t.name}</td>
+                      <td className="max-w-sm truncate text-slate-600" title={t.subject}>
+                        {t.subject}
+                      </td>
+                      <td>
+                        {t.is_default ? <Badge>Default</Badge> : <Badge tone={t.is_active ? 'emerald' : 'neutral'}>{t.is_active ? 'Customised' : 'Inactive'}</Badge>}
+                        {!t.is_default && t.updated_at && <div className="text-[10px] text-slate-400">{fmtDateTime(t.updated_at)}</div>}
+                      </td>
+                      <td className="text-right">
+                        <button className="crm-btn-ghost h-7 px-2.5 text-[11px]" onClick={() => setEditing(t)}>
+                          {me.can.administer_hr ? 'Edit' : 'View'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
         ))
       )}

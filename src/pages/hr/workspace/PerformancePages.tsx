@@ -422,7 +422,7 @@ const NewCycleModal: React.FC<{ open: boolean; onClose: () => void; onSaved: () 
             <option value="annual">Annual</option>
           </select>
         </Field>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Start" required><input type="date" className="crm-input w-full" required value={start} onChange={(e) => setStart(e.target.value)} /></Field>
           <Field label="End" required><input type="date" className="crm-input w-full" required value={end} onChange={(e) => setEnd(e.target.value)} /></Field>
           <Field label="Due Date" required><input type="date" className="crm-input w-full" required value={due} onChange={(e) => setDue(e.target.value)} /></Field>

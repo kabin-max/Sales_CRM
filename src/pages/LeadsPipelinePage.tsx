@@ -369,6 +369,7 @@ export const LeadsPipelinePage: React.FC = () => {
   const handleSaveLead = async (patch: Partial<Lead>) => {
     if (!routeLeadId) return;
     await crmStore.updateLead(routeLeadId, patch);
+    showToast('Lead saved', 'success');
     await Promise.all([loadData(), reloadDetail()]);
   };
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CaretDown, CaretRight, Plus, Trash, Warning, X } from '@phosphor-icons/react';
+import { CaretDown, CaretRight, Plus, Trash, X } from '@phosphor-icons/react';
 import {
   CustomFieldClientError,
   type AccessRule,
@@ -10,6 +10,7 @@ import {
   type UpdatePreview,
 } from '@/lib/customFields/client';
 import { FIELD_TYPES, FIELD_TYPE_META, suggestApiKey, type FieldType, type FieldValue } from '@/lib/customFields/fieldTypes';
+import { FormAlert } from '@/components/common/FormAlert';
 import { CustomFieldValueInput } from './CustomFieldValueInput';
 
 interface Props {
@@ -114,6 +115,8 @@ export const CustomFieldDrawer: React.FC<Props> = ({ mode, partner, client, fiel
     isEdit && (Boolean(field?.help_text) || field?.is_required || Object.keys(field?.validation ?? {}).length > 0 || field?.default_value != null),
   );
   const [access, setAccess] = useState<AccessRule[]>(field?.access_rules ?? []);
+  /** Version this form was filled from; saving access rules moves it on. */
+  const [version, setVersion] = useState(field?.version);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ message: string; field?: string } | null>(null);
   const [preview, setPreview] = useState<UpdatePreview | null>(null);
@@ -147,7 +150,10 @@ export const CustomFieldDrawer: React.FC<Props> = ({ mode, partner, client, fiel
 
   function handleError(err: unknown) {
     if (err instanceof CustomFieldClientError) {
-      setError({ message: err.message, field: typeof err.details?.field === 'string' ? err.details.field : undefined });
+      const name = typeof err.details?.field === 'string' ? err.details.field : undefined;
+      // These fields are inside the collapsible section.
+      if (name && /^(validation|default_value|help_text|is_required)/.test(name)) setAdvancedOpen(true);
+      setError({ message: err.message, field: name });
     } else {
       setError({ message: 'Could not save. Try again.' });
     }
@@ -172,7 +178,7 @@ export const CustomFieldDrawer: React.FC<Props> = ({ mode, partner, client, fiel
 
   function buildPatch(): UpdateFieldInput {
     const patch: UpdateFieldInput = {
-      expected_version: field!.version,
+      expected_version: version ?? field!.version,
       label,
       help_text: helpText || null,
       is_required: required,
@@ -234,7 +240,10 @@ export const CustomFieldDrawer: React.FC<Props> = ({ mode, partner, client, fiel
     setError(null);
     setSaving(true);
     try {
-      await client.setAccess(field!.id, access);
+      const saved = await client.setAccess(field!.id, access);
+      // One step on is our own save. Any more means someone else changed the
+      // field too, so keep the old version and let "Save changes" report it.
+      if (saved.version === (version ?? field!.version) + 1) setVersion(saved.version);
       onSaved('Access saved');
     } catch (err) {
       handleError(err);
@@ -261,7 +270,7 @@ export const CustomFieldDrawer: React.FC<Props> = ({ mode, partner, client, fiel
 
   return (
     <div className="fixed inset-0 z-[60] overflow-hidden bg-slate-900/45" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="absolute inset-y-0 right-0 flex max-w-full pl-10">
+      <div className="absolute inset-y-0 right-0 flex max-w-full sm:pl-10">
         <form
           role="dialog"
           aria-modal="true"
@@ -285,13 +294,6 @@ export const CustomFieldDrawer: React.FC<Props> = ({ mode, partner, client, fiel
           </div>
 
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
-            {error && !error.field && (
-              <div role="alert" className="flex gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                <Warning size={14} weight="fill" className="mt-0.5 shrink-0" />
-                {error.message}
-              </div>
-            )}
-
             <div>
               <label className="crm-label" htmlFor="cf-label">Name</label>
               <input
@@ -599,7 +601,13 @@ export const CustomFieldDrawer: React.FC<Props> = ({ mode, partner, client, fiel
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3">
+          {error && (
+            <div className="shrink-0 border-t border-slate-100 px-5 py-2.5">
+              <FormAlert message={error.field ? `Not saved: ${error.message}` : error.message} />
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3">
             <button type="button" className="crm-btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
             {!isEdit && (
               <button type="button" className="crm-btn-secondary" disabled={saving} onClick={() => void submit(true)}>

@@ -245,11 +245,11 @@ export const BlogsPage: React.FC = () => {
                             <ImageIcon size={18} className="text-slate-400" />
                           )}
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-48">
                           <button
                             type="button"
                             onClick={() => navigate(`/marketing/blogs/${post.id}`)}
-                            className="text-left font-semibold text-slate-900 hover:text-blue-600 transition-colors line-clamp-1"
+                            className="text-left font-semibold text-slate-900 hover:text-blue-600 transition-colors line-clamp-2"
                           >
                             {post.title}
                           </button>

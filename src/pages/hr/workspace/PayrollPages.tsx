@@ -278,7 +278,7 @@ export const MyPayslipsPage: React.FC = () => {
           <Empty title="No payslips available yet" hint="Approved and paid monthly payslips will appear here automatically." />
         ) : (
           <div className="overflow-x-auto -mx-4">
-            <table className="crm-table">
+            <table className="crm-table crm-table-actions">
               <thead>
                 <tr>
                   <th>Payslip</th>
@@ -511,7 +511,7 @@ export const HrPayrollPage: React.FC = () => {
               <Empty title="No salaries paid yet" />
             ) : (
               <div className="overflow-x-auto -mx-4">
-                <table className="crm-table">
+                <table className="crm-table crm-table-actions">
                   <thead>
                     <tr>
                       <th>Run Code</th>
@@ -602,7 +602,7 @@ export const HrPayrollPage: React.FC = () => {
                 </div>
               )}
               <div className="overflow-x-auto -mx-4">
-                <table className="crm-table">
+                <table className="crm-table crm-table-actions">
                   <thead>
                     <tr>
                       <th>Employee</th>
@@ -744,7 +744,7 @@ export const HrPayrollPage: React.FC = () => {
             />
           ) : (
             <div className="overflow-x-auto -mx-4">
-              <table className="crm-table">
+              <table className="crm-table crm-table-actions">
                 <thead>
                   <tr>
                     <th>Employee</th>
@@ -797,7 +797,7 @@ export const HrPayrollPage: React.FC = () => {
                                 type="button"
                                 disabled={incentiveBusyId === req.id}
                                 onClick={() => handleHrIncentiveDecision(req.id, 'approve')}
-                                className="crm-btn-primary h-7 px-2.5 text-[11px] bg-emerald-600 hover:bg-emerald-700"
+                                className="crm-btn-primary h-7 px-2.5 text-[11px] bg-emerald-700 border-emerald-800 hover:!bg-emerald-800"
                               >
                                 <CheckCircle size={12} weight="bold" /> Approve
                               </button>
@@ -971,15 +971,16 @@ const SlabEditor: React.FC<{ label: string; slabs: TaxSlab[]; onChange: (s: TaxS
       )}
     </div>
     {slabs.map((s, idx) => (
-      <div key={idx} className="grid grid-cols-5 gap-2 items-center text-xs">
-        <span className="text-slate-500">Up to</span>
+      <div key={idx} className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_auto] gap-2 items-center text-xs sm:grid-cols-5">
+        <span className="col-span-3 text-slate-500 sm:col-span-1">Up to</span>
         <input
           type="number"
           disabled={disabled || s.up_to === null}
           placeholder="Unlimited"
           value={s.up_to ?? ''}
           onChange={(e) => onChange(slabs.map((x, i) => (i === idx ? { ...x, up_to: e.target.value === '' ? null : Number(e.target.value) } : x)))}
-          className="crm-input col-span-2"
+          aria-label="Up to (NPR)"
+          className="crm-input w-full min-w-0 sm:col-span-2"
         />
         <input
           type="number"
@@ -989,9 +990,10 @@ const SlabEditor: React.FC<{ label: string; slabs: TaxSlab[]; onChange: (s: TaxS
           disabled={disabled}
           value={s.rate}
           onChange={(e) => onChange(slabs.map((x, i) => (i === idx ? { ...x, rate: Number(e.target.value) } : x)))}
-          className="crm-input"
+          aria-label="Tax rate (%)"
+          className="crm-input w-full min-w-0"
         />
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span>%</span>
           {!disabled && slabs.length > 1 && s.up_to !== null && (
             <button type="button" onClick={() => onChange(slabs.filter((_, i) => i !== idx))} className="text-rose-600 text-[11px]">Remove</button>
@@ -1092,7 +1094,7 @@ const RequestIncentiveModal: React.FC<{
         <Field label="Note for Team Lead & HR">
           <textarea
             rows={3}
-            className="crm-input w-full"
+            className="crm-textarea"
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Optional summary of achieved target or remarks…"

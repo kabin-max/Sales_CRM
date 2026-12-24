@@ -409,7 +409,7 @@ export const PartnersPage: React.FC = () => {
               <h3 className="text-sm font-semibold text-slate-900">
                 {partnerForm.id ? 'Edit Partner' : 'Add Partner'}
               </h3>
-              <button type="button" onClick={() => setShowPartnerModal(false)} className="crm-icon-btn">
+              <button type="button" onClick={() => setShowPartnerModal(false)} className="crm-icon-btn" aria-label="Close">
                 <X weight="bold" size={15} />
               </button>
             </div>
@@ -484,7 +484,7 @@ export const PartnersPage: React.FC = () => {
               <h3 className="text-sm font-semibold text-slate-900">
                 {reviewForm.id ? 'Edit Review' : 'Add Review'}
               </h3>
-              <button type="button" onClick={() => setShowReviewModal(false)} className="crm-icon-btn">
+              <button type="button" onClick={() => setShowReviewModal(false)} className="crm-icon-btn" aria-label="Close">
                 <X weight="bold" size={15} />
               </button>
             </div>

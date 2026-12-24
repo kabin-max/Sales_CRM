@@ -36,9 +36,10 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
+      {/* Top centre, above every pop-up, so messages never cover footer buttons. */}
       <div
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-md w-full px-4 sm:px-0 pointer-events-none"
+        className="fixed inset-x-4 top-16 z-[100] mx-auto flex max-w-md flex-col gap-2 pointer-events-none"
       >
         {toasts.map((toast) => (
           <div
@@ -54,7 +55,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             {toast.variant === 'info' && (
               <Info weight="fill" className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
             )}
-            <p className="body-5 text-slate-800 flex-1">{toast.message}</p>
+            <p className="body-5 text-slate-800 min-w-0 flex-1 break-words">{toast.message}</p>
             <button
               type="button"
               onClick={() => removeToast(toast.id)}

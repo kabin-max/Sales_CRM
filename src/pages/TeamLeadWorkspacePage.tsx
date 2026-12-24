@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { crmStore } from '../lib/crmStore';
+import { EarningTargetCell } from '../components/dashboard/EarningTargetCell';
 import {
   DEPARTMENTS,
   PERMISSIONS,
@@ -424,7 +425,7 @@ export const TeamLeadWorkspacePage: React.FC = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="crm-table">
+              <table className="crm-table crm-table-actions">
                 <thead>
                   <tr>
                     <th>Member</th>
@@ -456,7 +457,7 @@ export const TeamLeadWorkspacePage: React.FC = () => {
                     const displayName = member.fullName || member.full_name || 'Team Member';
 
                     return (
-                      <tr key={member.id} className={isDeactivated ? 'opacity-60 bg-slate-50/40' : ''}>
+                      <tr key={member.id} className={isDeactivated ? '[&>td:not(:last-child)]:opacity-60' : ''}>
                         <td>
                           <div className="font-semibold text-slate-900">{displayName}</div>
                           <div className="text-[11px] text-slate-500">{member.email}</div>
@@ -496,20 +497,7 @@ export const TeamLeadWorkspacePage: React.FC = () => {
                           </div>
                         </td>
                         <td>
-                          <div className="w-36">
-                            <div className="flex items-center justify-between text-[11px] mb-1">
-                              <span className="font-mono tabular-nums truncate">
-                                {formatCurrency(confirmedEarning, CurrencyCode.NPR)}
-                              </span>
-                              <span className="font-semibold">{earningPct}%</span>
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-blue-600"
-                                style={{ width: `${earningPct}%` }}
-                              />
-                            </div>
-                          </div>
+                          <EarningTargetCell earnedNpr={confirmedEarning} targetNpr={earningTarget} pct={earningPct} />
                         </td>
                         <td className="text-right">
                           <button

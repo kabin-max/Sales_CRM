@@ -69,7 +69,7 @@ export const PipelineToolbar: React.FC<PipelineToolbarProps> = ({
               onClick={() => onViewChange(id)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md transition-colors ${
                 view === id
-                  ? 'bg-digo-sky text-white font-semibold shadow-sm'
+                  ? 'bg-blue-600 text-white font-semibold shadow-sm'
                   : 'text-slate-600 hover:bg-slate-50'
               }`}
             >

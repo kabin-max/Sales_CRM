@@ -50,7 +50,7 @@ export const ActivityTimeline: React.FC<ActivityTimelineProps> = ({
       {!readOnly && (
         <div className="rounded-lg border border-slate-200 p-3 bg-slate-50 space-y-2">
           <textarea
-            className="crm-input text-xs w-full"
+            className="crm-textarea text-xs"
             rows={3}
             placeholder="Add a note for the team…"
             value={body}

@@ -1130,7 +1130,7 @@ export const BlogEditorPage: React.FC = () => {
         </section>
 
         {/* Right Sidebar Settings & SEO */}
-        <aside className="crm-card min-w-0 flex flex-col overflow-hidden lg:sticky lg:top-4 lg:max-h-[calc(100dvh-5.5rem)]">
+        <aside className="crm-card min-w-0 flex flex-col overflow-hidden lg:sticky lg:top-4 lg:max-h-[calc(100dvh-9rem)]">
           <div className="flex shrink-0 border-b border-slate-200 bg-slate-50" role="tablist" aria-label="Post settings">
             <button
               type="button"
@@ -1662,7 +1662,7 @@ export const BlogEditorPage: React.FC = () => {
               <h3 className="text-sm font-semibold text-slate-900">
                 {isEditingLink ? 'Edit Link' : 'Insert Link'}
               </h3>
-              <button type="button" onClick={() => setShowLinkModal(false)} className="crm-icon-btn">
+              <button type="button" onClick={() => setShowLinkModal(false)} className="crm-icon-btn" aria-label="Close">
                 <X weight="bold" size={15} />
               </button>
             </div>
@@ -1729,7 +1729,7 @@ export const BlogEditorPage: React.FC = () => {
           <div className="crm-modal max-w-lg">
             <div className="crm-modal-header">
               <h3 className="text-sm font-semibold text-slate-900">Beautify Callout Box</h3>
-              <button type="button" onClick={() => setShowCalloutModal(false)} className="crm-icon-btn">
+              <button type="button" onClick={() => setShowCalloutModal(false)} className="crm-icon-btn" aria-label="Close">
                 <X weight="bold" size={15} />
               </button>
             </div>

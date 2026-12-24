@@ -369,7 +369,7 @@ export const EmployeeHandoverPage: React.FC = () => {
           Move a departing employee&apos;s clients, leads, meetings, follow-ups, projects and tickets to the rest of the
           {isAdmin ? ' team' : ` ${departmentDisplayName(resolveDepartmentCode(actor))} team`}. Nothing is deleted.
         </p>
-        <div className="flex items-center gap-1.5" role="tablist">
+        <div className="flex shrink-0 items-center gap-1.5" role="tablist">
           {(['handover', 'history'] as Tab[]).map((t) => (
             <button
               key={t}
@@ -377,7 +377,7 @@ export const EmployeeHandoverPage: React.FC = () => {
               role="tab"
               aria-selected={tab === t}
               onClick={() => switchTab(t)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 tab === t ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
               }`}
             >

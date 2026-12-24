@@ -797,30 +797,32 @@ const Profile: React.FC<{ detail: ApplicationDetail }> = ({ detail }) => {
               {detail.emails.length === 0 ? (
                 <p className="text-xs text-slate-500">No emails yet.</p>
               ) : (
-                <table className="crm-table">
-                  <thead>
-                    <tr>
-                      <th>Subject</th>
-                      <th>To</th>
-                      <th>Status</th>
-                      <th>When</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.emails.map((m) => (
-                      <tr key={m.id}>
-                        <td className="max-w-xs truncate" title={m.subject}>
-                          {m.subject}
-                        </td>
-                        <td className="text-[11px]">{m.to_email}</td>
-                        <td>
-                          <Badge tone={m.status === 'sent' ? 'emerald' : m.status === 'failed' ? 'rose' : 'amber'}>{m.status.replace('_', ' ')}</Badge>
-                        </td>
-                        <td className="text-[11px] text-slate-500">{fmtDateTime(m.created_at)}</td>
+                <div className="overflow-x-auto">
+                  <table className="crm-table">
+                    <thead>
+                      <tr>
+                        <th>Subject</th>
+                        <th>To</th>
+                        <th>Status</th>
+                        <th>When</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {detail.emails.map((m) => (
+                        <tr key={m.id}>
+                          <td className="max-w-xs truncate" title={m.subject}>
+                            {m.subject}
+                          </td>
+                          <td className="text-[11px]">{m.to_email}</td>
+                          <td>
+                            <Badge tone={m.status === 'sent' ? 'emerald' : m.status === 'failed' ? 'rose' : 'amber'}>{m.status.replace('_', ' ')}</Badge>
+                          </td>
+                          <td className="text-[11px] text-slate-500">{fmtDateTime(m.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </Section>
           )}

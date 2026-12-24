@@ -6,7 +6,7 @@ import { useToast } from '@/context/ToastContext';
 import { crmStore } from '@/lib/crmStore';
 import { downloadCsv } from '@/lib/adminList/utils';
 import { formatStatus, statusBadgeClass } from '@/lib/adminList/helpers';
-import type { AdminListQuery, AdminListResult, AdminModuleConfig } from '@/lib/adminList/types';
+import type { AdminListQuery, AdminListResult, AdminModuleConfig, AdminRowAction } from '@/lib/adminList/types';
 import { AdminListFilters } from './AdminListFilters';
 import { AdminListTable } from './AdminListTable';
 import { AdminListPagination } from './AdminListPagination';
@@ -93,6 +93,20 @@ export function AdminListPage<T>({
     };
   }, [load]);
 
+  /** Finds a record by id whatever the current filters are. */
+  const findRecord = useCallback(
+    async (id: string): Promise<T | null> => {
+      for (let page = 1; page <= 50; page += 1) {
+        const res = await config.load({ page, pageSize: 100, sortBy: 'date', sortDir: 'desc' });
+        const match = res.rows.find((row) => (row as { id?: string }).id === id);
+        if (match) return match;
+        if (page * res.pageSize >= res.total) break;
+      }
+      return null;
+    },
+    [config]
+  );
+
   // Deep link: `?id=<recordId>` (or the legacy `?clientId=`) opens that
   // record's drawer, scanning pages since the record may not be on page 1.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -102,21 +116,29 @@ export function AdminListPage<T>({
     if (!deepLinkId) return;
     let active = true;
     (async () => {
-      for (let page = 1; page <= 50; page += 1) {
-        const res = await config.load({ page, pageSize: 100, sortBy: 'date', sortDir: 'desc' });
-        const match = res.rows.find((row) => (row as { id?: string }).id === deepLinkId);
-        if (match) {
-          if (active) setSelected(match);
-          return;
-        }
-        if (page * res.pageSize >= res.total) break;
-      }
-      if (active) showToast('The linked record could not be found.', 'error');
+      const match = await findRecord(deepLinkId);
+      if (!active) return;
+      if (match) setSelected(match);
+      else showToast('The linked record could not be found.', 'error');
     })().catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [config, deepLinkId, showToast]);
+  }, [findRecord, deepLinkId, showToast]);
+
+  const runAction = async (action: AdminRowAction<T>, row: T) => {
+    try {
+      await action.run(row);
+      showToast(action.successMessage, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : `${action.label} failed. Try again.`, 'error');
+    }
+    // Refresh after a failure too: it can mean someone else changed the record.
+    const id = (row as { id?: string }).id;
+    const [fresh] = await Promise.all([id ? findRecord(id).catch(() => null) : null, load()]);
+    // Without fresh data, close the record rather than leave old buttons active.
+    setSelected((current) => (current && (current as { id?: string }).id === id ? fresh : current));
+  };
 
   const closeDetail = () => {
     setSelected(null);
@@ -258,10 +280,7 @@ export function AdminListPage<T>({
           row={selected}
           renderDetail={renderDetail}
           onClose={closeDetail}
-          onAction={async (action) => {
-            await action.run(selected);
-            await load();
-          }}
+          onAction={(action) => runAction(action, selected)}
         />
       )}
     </div>

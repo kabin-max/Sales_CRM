@@ -107,7 +107,7 @@ export const FollowUpSection: React.FC<FollowUpSectionProps> = ({
             </select>
           </div>
           <textarea
-            className="crm-input text-xs w-full"
+            className="crm-textarea text-xs"
             rows={2}
             placeholder="Follow-up note…"
             value={notes}

@@ -14,7 +14,7 @@ export function AdminListFilters<T>({
   hasActiveFilters: boolean;
 }) {
   return (
-    <div className="flex flex-1 flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       <div className="relative w-full sm:w-64">
         <MagnifyingGlass
           aria-hidden="true"
@@ -48,7 +48,7 @@ export function AdminListFilters<T>({
             updateQuery({ ownerId: event.target.value === 'all' ? undefined : event.target.value })
           }
           aria-label={`Filter ${config.title} by employee`}
-          className="crm-select"
+          className="crm-select sm:max-w-64"
         >
           {config.ownerOptions.map((option) => (
             <option key={option.value} value={option.value}>
@@ -65,7 +65,7 @@ export function AdminListFilters<T>({
             updateQuery({ status: event.target.value === 'all' ? undefined : event.target.value })
           }
           aria-label={`Filter ${config.title} by status`}
-          className="crm-select"
+          className="crm-select sm:max-w-64"
         >
           {config.statusOptions.map((option) => (
             <option key={option.value} value={option.value}>
@@ -82,7 +82,7 @@ export function AdminListFilters<T>({
             updateQuery({ source: event.target.value === 'all' ? undefined : event.target.value })
           }
           aria-label={`Filter ${config.title}: ${config.sourceOptions?.[0]?.label ?? 'source'}`}
-          className="crm-select"
+          className="crm-select sm:max-w-64"
         >
           {config.sourceOptions.map((option) => (
             <option key={option.value} value={option.value}>

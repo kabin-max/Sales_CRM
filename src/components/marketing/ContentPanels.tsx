@@ -33,6 +33,7 @@ import {
 } from '@/lib/marketing/dmDomain';
 import { dmService } from '@/lib/marketing/dmService';
 import { ConfirmModal } from '@/components/common/ConfirmModal';
+import { FormAlert } from '@/components/common/FormAlert';
 import { useToast } from '@/context/ToastContext';
 import {
   ActivityFeed,
@@ -159,7 +160,9 @@ export const ContentFormModal: React.FC<{
       planned_publish_at: toLocalInput(content?.planned_publish_at),
       status: 'idea',
     });
-  }, [open, content, actor.id, defaultReviewer]);
+    // Only when the pop-up opens: a data refresh must not discard typed text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, content?.id]);
 
   const upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -238,7 +241,7 @@ export const ContentFormModal: React.FC<{
     >
       <form id="dm-content-form" onSubmit={submit} className="grid grid-cols-1 md:grid-cols-[1fr_260px] gap-4">
         <div className="space-y-3">
-          {error && <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+          <FormAlert message={error} />
           <div>
             <label className="crm-label" htmlFor="sc-title">Title / topic *</label>
             <input id="sc-title" className="crm-input w-full" maxLength={200} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. AWS cost optimisation tips — carousel" autoFocus />

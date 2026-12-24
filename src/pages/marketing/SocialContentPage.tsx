@@ -154,12 +154,12 @@ export const SocialContentPage: React.FC = () => {
 
       <div className="crm-card overflow-hidden">
         <div className="crm-toolbar">
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <div className="relative">
               <MagnifyingGlass size={14} weight="bold" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input className="crm-input pl-8 w-52" placeholder="Search title, caption, #tag..." value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search content" />
             </div>
-            <select className="crm-select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status">
+            <select className="crm-select sm:max-w-56" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Filter by status">
               <option value="all">All statuses</option>
               <option value="mine">Created by me</option>
               {(Object.keys(SOCIAL_LIFECYCLE_LABELS) as SocialLifecycleStage[]).map((s) => (
@@ -167,19 +167,19 @@ export const SocialContentPage: React.FC = () => {
               ))}
               {SOCIAL_CONTENT_STATUSES.map((s) => <option key={s} value={s}>{SOCIAL_CONTENT_STATUS_LABELS[s]}</option>)}
             </select>
-            <select className="crm-select" value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Filter by platform">
+            <select className="crm-select sm:max-w-56" value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Filter by platform">
               <option value="all">All platforms</option>
               {SOCIAL_PLATFORMS.map((p) => <option key={p} value={p}>{SOCIAL_PLATFORM_LABELS[p]}</option>)}
             </select>
-            <select className="crm-select" value={brand} onChange={(e) => setBrand(e.target.value)} aria-label="Filter by brand">
+            <select className="crm-select sm:max-w-56" value={brand} onChange={(e) => setBrand(e.target.value)} aria-label="Filter by brand">
               <option value="all">All brands</option>
               {brands.map((b) => <option key={b} value={b}>{b}</option>)}
             </select>
-            <select className="crm-select" value={creator} onChange={(e) => setCreator(e.target.value)} aria-label="Filter by creator">
+            <select className="crm-select sm:max-w-56" value={creator} onChange={(e) => setCreator(e.target.value)} aria-label="Filter by creator">
               <option value="all">All creators</option>
               {data.members.map((m) => <option key={m.id} value={m.id}>{m.full_name}</option>)}
             </select>
-            <select className="crm-select" value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Filter by campaign">
+            <select className="crm-select sm:max-w-56" value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Filter by campaign">
               <option value="all">All campaigns</option>
               <option value="none">No campaign</option>
               {data.projects.map((p) => <option key={p.id} value={p.id}>{p.key} · {p.name}</option>)}
