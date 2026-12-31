@@ -164,6 +164,10 @@ export class PostgresHrRepo implements HrRepo {
     }
   }
 
+  async lock(name: string): Promise<void> {
+    await this.run(`SELECT pg_advisory_xact_lock(hashtext($1))::text`, [name]);
+  }
+
   async profiles(): Promise<DirectoryProfile[]> {
     const rows = await this.run<DirectoryProfile>(
       `SELECT p.id::text AS id, lower(p.email) AS email, coalesce(p.full_name, p.email) AS full_name,

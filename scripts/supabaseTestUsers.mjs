@@ -4,6 +4,7 @@
  *
  *   node scripts/supabaseTestUsers.mjs seed                        preview only
  *   node scripts/supabaseTestUsers.mjs seed --apply <project-ref>  write
+ *   node scripts/supabaseTestUsers.mjs reset-password [--apply <project-ref>]
  *   node scripts/supabaseTestUsers.mjs cleanup [--apply <project-ref>]
  *
  * The project ref must match VITE_SUPABASE_URL. Admin accounts are never created.
@@ -59,8 +60,8 @@ const must = ({ data, error }, what) => {
 };
 
 const [command, flag, confirmedRef] = process.argv.slice(2);
-if (!['seed', 'cleanup'].includes(command) || (flag && flag !== '--apply')) {
-  console.error('Usage: node scripts/supabaseTestUsers.mjs <seed|cleanup> [--apply <project-ref>]');
+if (!['seed', 'reset-password', 'cleanup'].includes(command) || (flag && flag !== '--apply')) {
+  console.error('Usage: node scripts/supabaseTestUsers.mjs <seed|reset-password|cleanup> [--apply <project-ref>]');
   process.exit(1);
 }
 const env = readEnv();
@@ -156,6 +157,20 @@ async function seed() {
   console.log(`Verified ${rows.length} test profiles in ${ref}.`);
 }
 
+/** Gives every seeded test account the password in SEED_TEST_PASSWORD. Real accounts are never touched. */
+async function resetPassword() {
+  const existing = await authUsersByEmail();
+  const targets = USERS.filter((u) => isSeeded(existing.get(u.email), u));
+  console.table(targets.map((u) => ({ email: u.email, name: u.name, department: u.department, role: u.orgRole })));
+  if (!apply) return console.log(`Preview only; no password changed. Target: ${ref}. To write: --apply ${ref}`);
+  const password = env.SEED_TEST_PASSWORD ?? '';
+  if (password.length < 12) throw new Error('Set SEED_TEST_PASSWORD to at least 12 characters.');
+  for (const user of targets) {
+    must(await db.auth.admin.updateUserById(existing.get(user.email).id, { password }), `Reset ${user.email}`);
+    console.log(`password reset for ${user.email}`);
+  }
+}
+
 async function cleanup() {
   const existing = await authUsersByEmail();
   const targets = USERS.filter((u) => isSeeded(existing.get(u.email), u));
@@ -170,4 +185,4 @@ async function cleanup() {
   }
 }
 
-await (command === 'seed' ? seed() : cleanup());
+await { seed, 'reset-password': resetPassword, cleanup }[command]();

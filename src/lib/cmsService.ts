@@ -651,7 +651,8 @@ export const cmsService = {
         .upsert(payload.id ? { ...stampedPayload, id: payload.id } : stampedPayload)
         .select()
         .single();
-      if (error) throw error;
+      // Supabase errors are plain objects: wrap them so the editor shows the reason.
+      if (error) throw new Error(error.message);
       return data as CmsBlogPost;
     }
 

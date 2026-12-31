@@ -111,7 +111,9 @@ export const MyAttendancePage: React.FC = () => {
             </div>
             <div className="text-xs text-slate-500">
               {todayRec?.check_in_at ? `In: ${fmtDateTime(todayRec.check_in_at)}` : 'Shift starts at ' + (load.data?.settings.work_start_time ?? '10:00')}
-              {todayRec?.check_out_at ? ` · Out: ${fmtDateTime(todayRec.check_out_at)}` : ''}
+              {todayRec?.check_out_at
+                ? ` · Out: ${fmtDateTime(todayRec.check_out_at)}`
+                : ` · Shift ends at ${load.data?.settings.work_end_time ?? '18:00'}`}
             </div>
           </div>
 

@@ -390,6 +390,8 @@ export interface HrRepo {
   nextNumber(counter: string): Promise<number>;
   /** Runs fn atomically (one SQL transaction / one synchronous JS turn per write). */
   transaction<T>(fn: (repo: HrRepo) => Promise<T>): Promise<T>;
+  /** Waits until no other transaction holds this lock; released when the transaction ends. */
+  lock?(name: string): Promise<void>;
   /** Read-only employee directory (public.profiles). */
   profiles(): Promise<DirectoryProfile[]>;
   /**

@@ -142,7 +142,12 @@ export function createHrmsHandler(env: HrmsEnv, deps: HrmsDeps): (req: Request) 
       if (path === '/internal/run-scheduled' && req.method === 'POST') {
         const secret = req.headers.get('x-cron-secret') ?? '';
         if (!env.cronSecret || !timingSafeEqual(secret, env.cronSecret)) throw new HrError(401, 'UNAUTHORIZED', 'Not allowed.');
-        const out = await repo.transaction((r) => runScheduled(make(SYSTEM_ACTOR, r)));
+        // New applications also start this job, so runs can overlap: one at a
+        // time, or an applicant could be emailed twice.
+        const out = await repo.transaction(async (r) => {
+          await r.lock?.('hrms-scheduled');
+          return runScheduled(make(SYSTEM_ACTOR, r));
+        });
         return json(200, out, headers);
       }
 
