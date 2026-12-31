@@ -57,6 +57,7 @@ export const EmployeeDirectoryPage: React.FC = () => {
   const dirLoad = useHrLoad(
     () => hrApi.employees({ q: q.trim() || undefined, department_id: deptId || undefined, status: status || undefined, employment_type: empType || undefined, page, page_size: 25 }),
     [q, deptId, status, empType, page],
+    'directory',
   );
   const treeLoad = useHrLoad(() => (tab === 'hierarchy' ? hrApi.orgHierarchy() : Promise.resolve(null)), [tab]);
 

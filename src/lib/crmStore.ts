@@ -96,6 +96,7 @@ import {
 } from '@/types/crm';
 import { leadFullValueNpr, leadSimulatedValueNpr } from './leadValue';
 import { currentWeekStart, isWeekStart, shiftWeek, weekEndFor } from './weeklyReportWeek';
+import { clearPageMemory, setPageMemoryOwner } from './pageMemory';
 
 const STORAGE_KEY = 'digo_sales_crm_db_v5';
 const ACTIVE_USER_STORAGE_KEY = 'digo_sales_crm_active_user_v1';
@@ -994,6 +995,7 @@ if (remoteStore) {
 export function resetLocalDb(): CrmDatabaseState {
   clearPrivateEmployeeFileVault();
   authenticatedActorProfile = null;
+  clearPageMemory();
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(ACTIVE_USER_STORAGE_KEY);
@@ -1009,6 +1011,7 @@ export function resetLocalDb(): CrmDatabaseState {
 export function setAuthenticatedActorProfile(profile: Profile | null): void {
   const canonical = profile ? canonicalizeProfileRecord(profile) : null;
   remoteStore?.setActor(canonical?.id ?? null);
+  setPageMemoryOwner(canonical);
   authenticatedActorProfile = canonical ? structuredClone(canonical) : null;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {

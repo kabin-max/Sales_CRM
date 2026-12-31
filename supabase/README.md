@@ -210,7 +210,7 @@ Every action is one `crm_apply_changes` call: all of it is saved, or none, and r
 
 Do these in order; the app cannot sign in to the database until 1 and 2 are done:
 
-1. Apply `042_crm_database_storage.sql` (after 041).
+1. Apply `042_crm_database_storage.sql` (after 041), then `043_faster_row_security.sql` (same access rules, much faster reads).
 2. `supabase functions deploy crm-session --no-verify-jwt`. It uses the secrets `GOOGLE_CLIENT_ID`,
    `ALLOWED_EMAIL_DOMAINS` and `CORS_ALLOWED_ORIGINS` (add `http://localhost:5173` or your dev address
    to test locally). It swaps a checked Google sign-in for a database session.

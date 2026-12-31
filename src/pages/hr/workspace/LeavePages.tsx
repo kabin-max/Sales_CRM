@@ -32,7 +32,7 @@ export const MyLeavePage: React.FC = () => {
       hrApi.holidays(),
     ]);
     return { types: types.filter((t) => t.is_active), balances, requests, settings, holidays };
-  }, [year]);
+  }, [year], 'my-leave');
 
   const weekendDays = load.data?.settings.weekend_days ?? [6];
   const holidaySet = useMemo(
@@ -237,7 +237,7 @@ export const HrLeavePage: React.FC = () => {
       loadEarlierLeave().catch(() => []),
     ]);
     return { me, requests, balances, types, people, earlier: earlier.filter((r) => r.status === 'pending') };
-  }, [year]);
+  }, [year], 'leave');
 
   const decide = async (id: string, decision: 'approve' | 'reject') => {
     try {

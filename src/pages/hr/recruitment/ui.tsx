@@ -6,6 +6,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { X } from '@phosphor-icons/react';
 import { FormAlert, FormAlertSlotContext } from '@/components/common/FormAlert';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 import { HRMS_UPDATED_EVENT, HrClientError, STATUS_LABELS, type HrMe, type Person, type PipelineStatus } from '@/lib/hrms/api';
 
 // ---- formatting ---------------------------------------------------------------
@@ -83,20 +84,22 @@ export const Badge: React.FC<{ tone?: 'neutral' | 'blue' | 'amber' | 'emerald' |
 // ---- data loading ----------------------------------------------------------------
 
 /** Loads data, reloads after any HRMS change in this tab, and exposes errors. */
-/** `pageKey`: show what this list had last time while it is read again. Not for forms. */
-export function useHrLoad<T>(load: () => Promise<T>, deps: React.DependencyList, pageKey?: string): {
+export function useHrLoad<T>(
+  load: () => Promise<T>,
+  deps: React.DependencyList,
+  /** Open with what this list showed last time while it is read again. Not for data that fills a form. */
+  pageKey?: string,
+): {
   data: T | null;
   error: string | null;
   loading: boolean;
   reload: () => void;
   setData: (d: T) => void;
 } {
-  const mount = useId();
-  const key = pageKey ? `hr:${pageKey}:${JSON.stringify(deps)}` : null;
-  const [kept, setKept] = usePageState<T | null>(key ?? mount, null);
-  const [fresh, setFresh] = useState<T | null>(null);
-  const [firstLoad, setKeptLoading] = usePageLoading(key ?? mount);
+  const key = pageKey ? `hr-${pageKey}:${JSON.stringify(deps)}` : null;
+  const [data, setData] = usePageState<T | null>(key, null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = usePageLoading(key);
   const seq = useRef(0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const run = useCallback(load, deps);
@@ -117,7 +120,7 @@ export function useHrLoad<T>(load: () => Promise<T>, deps: React.DependencyList,
       .finally(() => {
         if (n === seq.current) setLoading(false);
       });
-  }, [run]);
+  }, [run, setData, setLoading]);
 
   useEffect(() => {
     reload();

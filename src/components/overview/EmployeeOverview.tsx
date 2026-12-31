@@ -26,6 +26,8 @@ export interface EmployeeOverviewProps {
   mainWork: { label: string; value: number; subtext: string; to: string };
   leaves: ReadonlyArray<{ status: string; days?: number }>;
   loading: boolean;
+  /** Being read again while the last figures stay on screen. */
+  refreshing?: boolean;
   onRefresh: () => void;
 }
 
@@ -208,6 +210,7 @@ export const EmployeeOverview: React.FC<EmployeeOverviewProps> = ({
   mainWork,
   leaves,
   loading,
+  refreshing = loading,
   onRefresh,
 }) => {
   const { showToast } = useToast();
@@ -244,8 +247,8 @@ export const EmployeeOverview: React.FC<EmployeeOverviewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={refresh} disabled={loading} className="crm-btn-secondary h-8" title="Refresh">
-            <ArrowClockwise aria-hidden="true" weight="bold" size={13} className={loading ? 'animate-spin' : ''} />
+          <button type="button" onClick={refresh} disabled={refreshing} className="crm-btn-secondary h-8" title="Refresh">
+            <ArrowClockwise aria-hidden="true" weight="bold" size={13} className={refreshing ? 'animate-spin' : ''} />
             <span>Refresh</span>
           </button>
           <Link to={departmentHomePath} className="crm-btn-primary h-8">

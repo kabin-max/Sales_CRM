@@ -442,17 +442,9 @@ function listEscalatedTickets(actor: Partial<CmsActorLike> | null): Promise<CmsS
   );
 }
 
-/** Every blog without its article text: for the bell. The bridge adds the CRM review state. */
-function listBlogStates(actor: Partial<CmsActorLike> | null): Promise<CmsBlogPost[]> {
-  return bridgeQuery<CmsBlogPost[]>(
-    {
-      table: 'blogs',
-      select: 'id, title, status, author_name, created_at',
-      order: { column: 'created_at', ascending: false },
-    },
-    actor
-  );
-}
+/** The blog columns a save writes, without the article text (`content`), which is most of a list's size. */
+const BLOG_LIST_COLUMNS =
+  'id, title, slug, category, status, featured_image_url, meta_title, meta_description, description, author_name, show_on_solution, show_on_academy, created_at';
 
 async function bridgeMutate<T>(
   params: {
@@ -577,13 +569,15 @@ export const cmsService = {
   // -------------------------------------------------------------------------
   // BLOGS
   // -------------------------------------------------------------------------
+  /** Lists leave out the article text (`content` is empty); `getBlog` reads it. */
   async listBlogs(actor?: Partial<CmsActorLike> | null): Promise<CmsBlogPost[]> {
     const resolvedActor = resolveCurrentActor(actor);
     if (isCmsBridgeEnabled) {
-      return bridgeQuery<CmsBlogPost[]>(
-        { table: 'blogs', order: { column: 'created_at', ascending: false } },
+      const blogs = await bridgeQuery<CmsBlogPost[]>(
+        { table: 'blogs', select: BLOG_LIST_COLUMNS, order: { column: 'created_at', ascending: false } },
         resolvedActor
       );
+      return blogs.map((blog) => ({ ...blog, content: '' }));
     }
     if (isSupabaseConfigured && supabase) {
       const { data, error } = await supabase
@@ -2974,11 +2968,7 @@ export const cmsService = {
         ? listEscalatedTickets(resolvedActor)
         : this.listSupportTickets(resolvedActor)
       : null;
-    const blogsRead = canBlogs
-      ? isCmsBridgeEnabled
-        ? listBlogStates(resolvedActor)
-        : this.listBlogs(resolvedActor)
-      : null;
+    const blogsRead = canBlogs ? this.listBlogs(resolvedActor) : null;
     for (const read of [inquiriesRead, applicationsRead, ticketsRead, blogsRead]) read?.catch(() => undefined);
 
     try {

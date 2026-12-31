@@ -35,7 +35,7 @@ export const MyAttendancePage: React.FC = () => {
       overtimeRequests,
       overtimeByDate: new Map(overtime.days.map((d) => [d.date, d.overtime_minutes])),
     };
-  }, [month]);
+  }, [month], 'my-attendance');
 
   const doCheckIn = async () => {
     setBusyClock(true);
@@ -282,7 +282,7 @@ export const HrAttendancePage: React.FC = () => {
       me.can.administer_hr || me.can.manage_recruitment ? hrApi.people() : Promise.resolve([] as Person[]),
     ]);
     return { me, dash, monthly, corrections, holidays, audit, people };
-  }, [date, month]);
+  }, [date, month], 'attendance');
 
   const decideCorr = async (id: string, decision: 'approve' | 'reject') => {
     try {

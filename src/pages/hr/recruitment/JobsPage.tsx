@@ -72,7 +72,7 @@ export const JobStatusButtons: React.FC<{ job: JobOpening; onChanged?: (j: JobOp
 };
 
 export const JobsPage: React.FC = () => {
-  const { data, error, loading, reload } = useHrLoad(() => hrApi.jobs(), []);
+  const { data, error, loading, reload } = useHrLoad(() => hrApi.jobs(), [], 'jobs');
   const [filter, setFilter] = useState<JobStatus | ''>('');
   const jobs = useMemo(() => (data ?? []).filter((j) => (filter ? j.job_status === filter : j.job_status !== 'archived')), [data, filter]);
   return (
