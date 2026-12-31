@@ -3,10 +3,11 @@
  * (crm-card, crm-badge-*, crm-btn-*, crm-modal…), so these screens look like
  * the rest of the portal.
  */
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { X } from '@phosphor-icons/react';
 import { FormAlert, FormAlertSlotContext } from '@/components/common/FormAlert';
 import { HRMS_UPDATED_EVENT, HrClientError, STATUS_LABELS, type HrMe, type Person, type PipelineStatus } from '@/lib/hrms/api';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 // ---- formatting ---------------------------------------------------------------
 
@@ -95,7 +96,9 @@ export function useHrLoad<T>(load: () => Promise<T>, deps: React.DependencyList,
   const key = pageKey ? `hr:${pageKey}:${JSON.stringify(deps)}` : null;
   const [kept, setKept] = usePageState<T | null>(key ?? mount, null);
   const [fresh, setFresh] = useState<T | null>(null);
-  const [firstLoad, setKeptLoading] = usePageLoading(key ?? mount);
+  const [loading, setLoading] = usePageLoading(key ?? mount);
+  const data = key ? kept : fresh;
+  const setData: (d: T) => void = key ? setKept : setFresh;
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -117,7 +120,7 @@ export function useHrLoad<T>(load: () => Promise<T>, deps: React.DependencyList,
       .finally(() => {
         if (n === seq.current) setLoading(false);
       });
-  }, [run]);
+  }, [run, setData, setLoading]);
 
   useEffect(() => {
     reload();
