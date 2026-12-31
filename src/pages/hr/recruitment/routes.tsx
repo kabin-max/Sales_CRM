@@ -1,9 +1,12 @@
 import React from 'react';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { hrmsAvailable } from '@/lib/hrms/availability';
-import { JobApplicationsPage } from '../JobApplicationsPage';
-import { EmployeeDirectoryPage } from '../workspace/EmployeeDirectoryPage';
-import { HrLeavePage, MyLeavePage } from '../workspace/LeavePages';
+import { lazyPage } from '@/lib/lazyPage';
+
+const JobApplicationsPage = lazyPage(() => import('../JobApplicationsPage'), 'JobApplicationsPage');
+const EmployeeDirectoryPage = lazyPage(() => import('../workspace/EmployeeDirectoryPage'), 'EmployeeDirectoryPage');
+const HrLeavePage = lazyPage(() => import('../workspace/LeavePages'), 'HrLeavePage');
+const MyLeavePage = lazyPage(() => import('../workspace/LeavePages'), 'MyLeavePage');
 
 /**
  * /hr/applications: once the HRMS backend is live the old page must not be

@@ -137,11 +137,12 @@ export const TeamPage: React.FC = () => {
   const currentMonth = new Date().getMonth() + 1;
 
   const loadData = async () => {
+    // The spinner is for the first load only: refreshes keep the table on screen.
     try {
-      setLoading(true);
+      const profilesRequest = crmStore.getProfiles();
       const [allProfiles, perf, requests] = await Promise.all([
-        crmStore.getProfiles(),
-        crmStore.getSalesPerformanceSummary(currentYear, currentMonth),
+        profilesRequest,
+        crmStore.getSalesPerformanceSummary(currentYear, currentMonth, profilesRequest),
         isAdmin ? crmStore.getEmailProvisioningRequests().catch(() => []) : Promise.resolve([]),
       ]);
       setProfiles(allProfiles);
@@ -883,10 +884,8 @@ export const TeamPage: React.FC = () => {
         initialClientsTarget={targetModalState?.clientsTarget}
         initialEarningTargetNpr={targetModalState?.earningTargetNpr}
         onClose={() => setTargetModalState(null)}
-        onSaved={() => {
-          setTargetModalState(null);
-          loadData();
-        }}
+        // Saving fires crm-data-updated, which already reloads this page.
+        onSaved={() => setTargetModalState(null)}
       />
 
       {editUserState && (

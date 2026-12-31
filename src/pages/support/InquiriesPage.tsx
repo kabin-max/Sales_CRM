@@ -28,6 +28,7 @@ import {
 } from '../../lib/inquiryAssignment';
 import type { Profile } from '../../types/crm';
 import type { CmsInquiry } from '../../types/cms';
+import { gmailComposeUrl } from '../../lib/emailCompose';
 
 const STATUS_OPTIONS = [
   { value: 'new', label: 'New', badge: 'crm-badge-blue' },
@@ -359,7 +360,9 @@ const InquiriesPage: React.FC = () => {
                       </span>
                     </div>
                     <a
-                      href={`mailto:${selectedInquiry.email}`}
+                      href={gmailComposeUrl(selectedInquiry.email)}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="mt-0.5 inline-block text-xs font-medium text-blue-600 hover:underline"
                     >
                       {selectedInquiry.email}
@@ -377,9 +380,9 @@ const InquiriesPage: React.FC = () => {
 
                   <div className="flex flex-wrap items-center gap-2">
                     <a
-                      href={`mailto:${selectedInquiry.email}?subject=${encodeURIComponent(
-                        `Re: ${selectedInquiry.subject || 'Your Inquiry with Digo'}`
-                      )}`}
+                      href={gmailComposeUrl(selectedInquiry.email, `Re: ${selectedInquiry.subject || 'Your Inquiry with Digo'}`)}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="crm-btn-primary h-8"
                     >
                       <PaperPlaneTilt aria-hidden="true" weight="bold" size={13} />

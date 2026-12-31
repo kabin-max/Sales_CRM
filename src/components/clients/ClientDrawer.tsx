@@ -9,6 +9,7 @@ import { formatCurrency, formatKathmanduDateTime } from '../../lib/formatters';
 import { canViewDepartmentRecords, resolveDepartmentCode } from '../../lib/rbac';
 import { LogActivityModal } from '../activities/LogActivityModal';
 import { logLoadError } from '../../lib/logLoadError';
+import { gmailComposeUrl } from '../../lib/emailCompose';
 
 interface ClientDrawerProps {
   client: Client | null;
@@ -111,7 +112,9 @@ export const ClientDrawer: React.FC<ClientDrawerProps> = ({
                 )}
                 {client.email && (
                   <a
-                    href={`mailto:${client.email}`}
+                    href={gmailComposeUrl(client.email)}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 truncate max-w-52"
                   >
                     <EnvelopeSimple aria-hidden="true" weight="bold" size={13} />

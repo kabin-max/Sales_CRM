@@ -23,6 +23,7 @@ import {
 } from '../../lib/rbac';
 import type { Profile } from '../../types/crm';
 import type { CmsProductQuery } from '../../types/cms';
+import { gmailComposeUrl } from '../../lib/emailCompose';
 
 const STATUS_OPTIONS = [
   { value: 'new', label: 'New', badge: 'crm-badge-blue' },
@@ -287,7 +288,9 @@ const ProductQueriesPage: React.FC = () => {
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-xs">
                       <a
-                        href={`mailto:${selectedItem.email}`}
+                        href={gmailComposeUrl(selectedItem.email)}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="min-w-0 font-medium text-blue-600 hover:underline [overflow-wrap:anywhere]"
                       >
                         {selectedItem.email}
@@ -312,9 +315,9 @@ const ProductQueriesPage: React.FC = () => {
 
                   <div className="flex items-center gap-2">
                     <a
-                      href={`mailto:${selectedItem.email}?subject=${encodeURIComponent(
-                        `Re: ${selectedItem.selected_plan}`
-                      )}`}
+                      href={gmailComposeUrl(selectedItem.email, `Re: ${selectedItem.selected_plan}`)}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="crm-btn-primary h-8"
                     >
                       <PaperPlaneTilt aria-hidden="true" weight="bold" size={13} />

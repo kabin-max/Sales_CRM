@@ -22,6 +22,7 @@ import {
 } from '../../lib/rbac';
 import type { Profile } from '../../types/crm';
 import type { CmsConsultation, CmsConsultationStatus } from '../../types/cms';
+import { gmailComposeUrl } from '../../lib/emailCompose';
 
 const STATUS_OPTIONS: Array<{
   value: CmsConsultationStatus;
@@ -284,7 +285,9 @@ const ConsultationsPage: React.FC = () => {
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-xs">
                       <a
-                        href={`mailto:${selectedItem.email}`}
+                        href={gmailComposeUrl(selectedItem.email)}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="min-w-0 font-medium text-blue-600 hover:underline [overflow-wrap:anywhere]"
                       >
                         {selectedItem.email}
@@ -306,9 +309,9 @@ const ConsultationsPage: React.FC = () => {
 
                   <div className="flex items-center gap-2">
                     <a
-                      href={`mailto:${selectedItem.email}?subject=${encodeURIComponent(
-                        `Consultation: ${selectedItem.service}`
-                      )}`}
+                      href={gmailComposeUrl(selectedItem.email, `Consultation: ${selectedItem.service}`)}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="crm-btn-primary h-8"
                     >
                       <PaperPlaneTilt aria-hidden="true" weight="bold" size={13} />

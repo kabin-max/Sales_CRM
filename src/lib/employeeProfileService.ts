@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from './supabase';
+import { fromSalesTargetRow } from './salesTargetRow';
 import { loadLocalDb, saveLocalDb } from './crmStore';
 import { formatNpr, getKathmanduDateString } from './formatters';
 import { isNepalWorkingDay } from './nepalCalendar';
@@ -1037,7 +1038,7 @@ export const employeeProfileService = {
       if (lrRes.error) throw new Error(lrRes.error.message);
 
       monthDailyLogs = (logsRes.data || []) as DailyProgressLog[];
-      salesTarget = (salesTgtRes.data as SalesTarget | null) || null;
+      salesTarget = salesTgtRes.data ? fromSalesTargetRow(salesTgtRes.data) : null;
       empTargets = ((empTgtRes.data || []) as EmployeeTarget[]).filter((t) =>
         targetCoversMonth(t, year, month1To12, month),
       );

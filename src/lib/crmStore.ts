@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured, assertAllowedCompanyEmail, isDesignatedAdminEmail, loginDirectoryClient } from './supabase';
+import { fromSalesTargetRow, toSalesTargetRow } from './salesTargetRow';
 import { createLoginDirectoryLookup, mergeDirectoryProfile } from './loginDirectory';
 import { createEmptyDatabaseState, type CrmDatabaseState } from './seedData';
 import { recordsUnawareOfHandover } from './handover/staleOwnerGuard';
@@ -3958,7 +3959,7 @@ async listDailyProgressReports(
       }
       const { data, error } = await query;
       if (error) throw error;
-      return (data || []) as SalesTarget[];
+      return (data || []).map(fromSalesTargetRow);
     }
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
@@ -3988,13 +3989,14 @@ async listDailyProgressReports(
       const { data, error } = await supabase
         .from('sales_targets')
         .upsert(
-          { ...input, set_by: actorId, updated_at: new Date().toISOString() },
+          { ...toSalesTargetRow(input), set_by: actorId, updated_at: new Date().toISOString() },
           { onConflict: 'user_id,period_month' }
         )
         .select('*')
         .single();
-      if (error) throw error;
-      return data as SalesTarget;
+      // Supabase errors are plain objects: wrap them so the form shows the reason.
+      if (error) throw new Error(error.message);
+      return fromSalesTargetRow(data);
     }
 
     const db = loadLocalDb();
@@ -7185,14 +7187,16 @@ export const crmStore = {
 
   async getSalesPerformanceSummary(
     year: number = new Date().getFullYear(),
-    month: number = new Date().getMonth() + 1
+    month: number = new Date().getMonth() + 1,
+    /** Pass the profiles the caller is already loading to avoid fetching them twice. */
+    profiles?: Promise<Profile[]>
   ): Promise<SalesPersonPerformance[]> {
     const actorId = getCurrentActorId();
     if (!actorId) return [];
 
     let allProfiles: Profile[] = [];
     try {
-      allProfiles = await this.getProfiles();
+      allProfiles = await (profiles ?? this.getProfiles());
     } catch {
       return [];
     }
