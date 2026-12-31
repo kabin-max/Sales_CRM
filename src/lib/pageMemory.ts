@@ -32,20 +32,22 @@ function remember(key: string, value: unknown): void {
   if (memory.size > MAX_ENTRIES) memory.delete(memory.keys().next().value as string);
 }
 
+const isRemembered = (key: string | null): key is string => key !== null && memory.has(key);
+
 /**
  * `useState` for loaded records. A page that was open before starts with the
  * value it had. When `key` changes to one not seen yet, the value on screen
- * stays until the new one is set.
+ * stays until the new one is set. With a `null` key nothing is remembered.
  */
-export function usePageState<T>(key: string, initial: T | (() => T)): [T, (next: SetStateAction<T>) => void] {
+export function usePageState<T>(key: string | null, initial: T | (() => T)): [T, (next: SetStateAction<T>) => void] {
   const mountedIn = useRef(generation).current;
-  const [slot, setSlot] = useState<{ key: string; value: T }>(() => ({
+  const [slot, setSlot] = useState<{ key: string | null; value: T }>(() => ({
     key,
-    value: memory.has(key) ? (memory.get(key) as T) : initial instanceof Function ? initial() : initial,
+    value: isRemembered(key) ? (memory.get(key) as T) : initial instanceof Function ? initial() : initial,
   }));
   let current = slot;
   if (slot.key !== key) {
-    current = { key, value: memory.has(key) ? (memory.get(key) as T) : slot.value };
+    current = { key, value: isRemembered(key) ? (memory.get(key) as T) : slot.value };
     setSlot(current);
   }
   const set = useCallback(
@@ -55,7 +57,7 @@ export function usePageState<T>(key: string, initial: T | (() => T)): [T, (next:
         if (prev.key !== key) return prev;
         const value = next instanceof Function ? next(prev.value) : next;
         // Never keep an answer that arrives after someone else signed in.
-        if (mountedIn === generation) remember(key, value);
+        if (key !== null && mountedIn === generation) remember(key, value);
         return { key, value };
       }),
     [key, mountedIn]
@@ -68,7 +70,7 @@ export function usePageState<T>(key: string, initial: T | (() => T)): [T, (next:
  * while there is nothing to show for that key. `busy` is true during every
  * read, for a refresh button.
  */
-export function usePageLoading(key: string): [loading: boolean, setLoading: (busy: boolean) => void, busy: boolean] {
+export function usePageLoading(key: string | null): [loading: boolean, setLoading: (busy: boolean) => void, busy: boolean] {
   const [, update] = useReducer((n: number) => n + 1, 0);
   const state = useRef({ key, busy: true });
   if (state.current.key !== key) state.current = { key, busy: true };
@@ -81,5 +83,5 @@ export function usePageLoading(key: string): [loading: boolean, setLoading: (bus
     [key]
   );
   const { busy } = state.current;
-  return [busy && !memory.has(key), set, busy];
+  return [busy && !isRemembered(key), set, busy];
 }

@@ -187,6 +187,9 @@ const STATUS_BADGE_META: Record<
   other: { label: 'Other', badgeClass: 'crm-badge-neutral' },
 };
 
+/** Shared by every row: creating one per row made long lists slow. */
+const SHORT_MONTH = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' });
+
 export const DashboardPage: React.FC = () => {
   const { user, profile } = useAuth();
   const { showToast } = useToast();
@@ -956,7 +959,7 @@ export const DashboardPage: React.FC = () => {
                     >
                       <div className="flex flex-col items-center justify-center rounded-md border border-slate-200 bg-slate-50 px-2 py-1 min-w-[40px] shrink-0">
                         <span className="text-[10px] font-semibold text-slate-500 uppercase leading-none">
-                          {evDateObj.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })}
+                          {SHORT_MONTH.format(evDateObj)}
                         </span>
                         <span className="text-xs font-bold tabular-nums text-slate-900 leading-tight mt-0.5">
                           {evDateObj.getUTCDate()}

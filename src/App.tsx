@@ -1,5 +1,5 @@
 import React from 'react';
-import { Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
+import { createRoutesFromElements, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { RoleGuard } from './components/auth/RoleGuard';
 import { AdminGuard } from './components/auth/AdminGuard';
@@ -13,7 +13,7 @@ import { OnboardingPortalPage } from './pages/public/OnboardingPortalPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { PERMISSIONS } from './lib/rbac';
-import { lazyPage } from './lib/lazyPage';
+import { lazyPage, setPreloadRoutes } from './lib/lazyPage';
 
 // Pages are code-split: each route loads its own chunk on first visit.
 const AdminDepartmentDashboardPage = lazyPage(() => import('./pages/AdminDepartmentDashboardPage'), 'AdminDepartmentDashboardPage');
@@ -116,9 +116,8 @@ const LEGACY_ALIASES: ReadonlyArray<readonly [string, string]> = [
   ['/product-queries', '/support/product-queries'],
 ];
 
-export const App: React.FC = () => {
-  return (
-    <Routes>
+const appRoutes = (
+    <>
       <Route path="/" element={<Navigate to="/login" replace />} />
       <Route path="/login" element={<LoginPage />} />
 
@@ -688,8 +687,10 @@ export const App: React.FC = () => {
         <Route path="/me/profile" element={<Navigate to="/profile" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
-    </Routes>
-  );
-};
+    </>
+);
+setPreloadRoutes(createRoutesFromElements(appRoutes));
+
+export const App: React.FC = () => <Routes>{appRoutes}</Routes>;
 
 export default App;

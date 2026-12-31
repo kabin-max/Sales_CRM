@@ -594,6 +594,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
           mainWork={ownQueueSummary}
           leaves={scopedSummaryInput.leaves}
           loading={loading}
+          refreshing={refreshing}
           onRefresh={() => void loadWorkspaceData()}
         />
       );

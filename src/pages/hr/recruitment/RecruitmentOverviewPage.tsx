@@ -73,7 +73,7 @@ const Todo: React.FC<{ icon: React.ReactNode; count: number; label: string; to: 
 
 export const RecruitmentOverviewPage: React.FC = () => {
   const { me } = useRecruitment();
-  const { data, error, loading, reload } = useHrLoad(() => hrApi.dashboard(), []);
+  const { data, error, loading, reload } = useHrLoad(() => hrApi.dashboard(), [], 'recruitment');
   const hr = me.can.manage_recruitment;
 
   const maxStageCount = data

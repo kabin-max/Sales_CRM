@@ -16,6 +16,7 @@ export const InterviewsPage: React.FC = () => {
   const { data, error, loading, reload } = useHrLoad(
     () => hrApi.interviews({ mine, from: range === 'upcoming' ? today : undefined, to: range === 'past' ? today : undefined }),
     [mine, range, today],
+    'interviews',
   );
   const [evaluate, setEvaluate] = useState<InterviewListItem | null>(null);
 

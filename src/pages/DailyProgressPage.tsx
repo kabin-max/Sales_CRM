@@ -81,10 +81,10 @@ export const DailyProgressPage: React.FC = () => {
   const [adminLoadingMore, setAdminLoadingMore] = useState(false);
 
   // Signed-in user's own report history.
-  const [myReports, setMyReports] = useState<DailyProgressLog[]>([]);
-  const [myTotal, setMyTotal] = useState(0);
-  const [myPage, setMyPage] = useState(1);
-  const [myLoading, setMyLoading] = useState(false);
+  const [myReports, setMyReports] = usePageState<DailyProgressLog[]>('daily:myReports', []);
+  const [myTotal, setMyTotal] = usePageState('daily:myTotal', 0);
+  const [myPage, setMyPage] = usePageState('daily:myPage', 1);
+  const [myLoading, setMyLoading] = usePageLoading('daily:myReports');
   const [myLoadingMore, setMyLoadingMore] = useState(false);
 
   const loadData = async () => {

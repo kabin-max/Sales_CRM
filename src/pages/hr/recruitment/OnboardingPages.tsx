@@ -177,7 +177,7 @@ export const ApplicationOnboardingSection: React.FC<{ appId: string; canStart: b
 
 export const OnboardingListPage: React.FC = () => {
   const [status, setStatus] = useState('');
-  const { data, error, loading, reload } = useHrLoad(() => hrApi.onboardingList({ status: status || undefined }), [status]);
+  const { data, error, loading, reload } = useHrLoad(() => hrApi.onboardingList({ status: status || undefined }), [status], 'onboarding');
   return (
     <>
       <PageHeader title="Onboarding" subtitle="New hires between offer acceptance and their first day: details, documents, account and checklist." />

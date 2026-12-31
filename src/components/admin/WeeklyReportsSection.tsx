@@ -15,6 +15,7 @@ import { formatKathmanduDateTime } from '../../lib/formatters';
 import { departmentDisplayName, normalizeDepartmentCode, resolveOrgRole } from '../../lib/rbac';
 import { currentWeekStart, formatWeekRange, shiftWeek } from '../../lib/weeklyReportWeek';
 import type { DepartmentCode, WeeklyReport, WeeklyReportStatusRow } from '../../types/crm';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 type ReportDepartment = Exclude<DepartmentCode, 'admin'>;
 
@@ -184,10 +185,10 @@ const AdminWeeklyReports: React.FC = () => {
   const { showToast } = useToast();
   const thisWeek = currentWeekStart();
   const [week, setWeek] = useState(thisWeek);
-  const [rows, setRows] = useState<WeeklyReportStatusRow[]>([]);
-  const [history, setHistory] = useState<WeeklyReport[]>([]);
+  const [rows, setRows] = usePageState<WeeklyReportStatusRow[]>(`weekly-reports:rows:${week}`, []);
+  const [history, setHistory] = usePageState<WeeklyReport[]>('weekly-reports:history', []);
   const [departmentFilter, setDepartmentFilter] = useState<'all' | ReportDepartment>('all');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = usePageLoading(`weekly-reports:rows:${week}`);
   const [viewing, setViewing] = useState<WeeklyReport | null>(null);
 
   const load = useCallback(async () => {
@@ -203,7 +204,7 @@ const AdminWeeklyReports: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [showToast, week]);
+  }, [showToast, week, setRows, setHistory, setLoading]);
 
   useEffect(() => {
     void load();

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   clearGoogleSession,
@@ -74,7 +74,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       fullName: prof.full_name,
     };
     setAuthenticatedActorProfile(hydrated);
-    setUser(hydrated);
+    // This also runs on focus and after every change. An unchanged profile stays
+    // the same object, so the screens that depend on it do not all load again.
+    setUser((current) => (JSON.stringify(current) === JSON.stringify(hydrated) ? current : hydrated));
     setAuthError(null);
     return hydrated;
   }, []);
@@ -273,18 +275,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     queryClient.clear();
   };
 
-  const userWithFullName = user
-    ? (() => {
-        const canonDept = resolveDepartmentCode(user);
-        return {
-          ...user,
-          role: canonDept,
-          department_code: canonDept,
-          department_id: canonDept,
-          fullName: user.full_name,
-        };
-      })()
-    : null;
+  const userWithFullName = useMemo(() => {
+    if (!user) return null;
+    const canonDept = resolveDepartmentCode(user);
+    return {
+      ...user,
+      role: canonDept,
+      department_code: canonDept,
+      department_id: canonDept,
+      fullName: user.full_name,
+    };
+  }, [user]);
 
   return (
     <AuthContext.Provider

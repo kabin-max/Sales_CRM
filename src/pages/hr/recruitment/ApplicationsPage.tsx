@@ -33,8 +33,8 @@ export const ApplicationsPage: React.FC = () => {
   const view = params.get('view') === 'board' ? 'board' : 'table';
   const [q, setQ] = useState(params.get('q') ?? '');
 
-  const jobs = useHrLoad(() => hrApi.jobs(), []);
-  const apps = useHrLoad(() => hrApi.applications({ career_id: careerId || undefined, status: view === 'board' ? '' : status }), [careerId, status, view]);
+  const jobs = useHrLoad(() => hrApi.jobs(), [], 'jobs');
+  const apps = useHrLoad(() => hrApi.applications({ career_id: careerId || undefined, status: view === 'board' ? '' : status }), [careerId, status, view], 'applications');
 
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);

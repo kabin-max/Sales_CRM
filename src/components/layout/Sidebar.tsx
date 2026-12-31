@@ -54,6 +54,7 @@ import {
   type NavSectionModel,
 } from '../../lib/rbac';
 import { readJson, writeJson } from '../../lib/browserPrefs';
+import { preloadPage } from '@/lib/lazyPage';
 
 interface SidebarProps {
   collapsed?: boolean;
@@ -161,6 +162,9 @@ const SECTION_ICONS: Record<string, IconComponent> = {
   common: CalendarCheck,
 };
 
+/** Enough for every page of most people; the rest load on hover or focus. */
+const PRELOADED_PAGES = 14;
+
 const TICKET_ITEM_IDS = new Set(['sup-tickets', 'admin-support-tickets']);
 
 const asStringArray = (v: unknown): string[] =>
@@ -180,11 +184,14 @@ interface NavRowProps {
 
 const NavRow: React.FC<NavRowProps> = ({ item, active, expanded, badge, pinned, onTogglePin, onNavigate }) => {
   const Icon = NAV_ICON_MAP[item.id] || SquaresFour;
+  const preload = () => void preloadPage(navItemHref(item));
   return (
     <div className="group/item relative shrink-0">
       <Link
         to={navItemHref(item)}
         onClick={onNavigate}
+        onPointerEnter={preload}
+        onFocus={preload}
         title={expanded ? undefined : item.label}
         aria-label={badge > 0 ? `${item.label}, ${badge} escalated` : item.label}
         aria-current={active ? 'page' : undefined}
@@ -283,6 +290,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const items = useMemo(() => navItemsFor(viewer), [viewer]);
   const sections = useMemo(() => buildNavSections(viewer, items), [viewer, items]);
+  // Once the first page has settled, fetch the code of the pages this person
+  // can open, one at a time, so opening one does not wait for a download.
+  useEffect(() => {
+    let stopped = false;
+    const timer = window.setTimeout(async () => {
+      for (const item of items.slice(0, PRELOADED_PAGES)) {
+        if (stopped) return;
+        await preloadPage(navItemHref(item));
+      }
+    }, 2000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [items]);
   const activeItem = findActiveNavItem(items, location.pathname, location.search);
   const activeSectionKey = findSection(sections, activeItem?.id)?.key;
 

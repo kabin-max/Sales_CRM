@@ -4,6 +4,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { FormAlertSlotContext } from '@/components/common/FormAlert';
 import { dmService, DM_DATA_EVENT } from '@/lib/marketing/dmService';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 import type { DmCommand } from '@/lib/marketing/dmDomain';
 import {
   DM_PRIORITY_LABELS,
@@ -40,8 +41,9 @@ export interface UseDmWorkspace {
 export function useDmWorkspace(): UseDmWorkspace {
   const { profile } = useAuth();
   const { showToast } = useToast();
-  const [data, setData] = useState<DmSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  // One snapshot serves every marketing workspace page.
+  const [data, setData] = usePageState<DmSnapshot | null>('dm-workspace', null);
+  const [loading, setLoading] = usePageLoading('dm-workspace');
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
 
@@ -55,7 +57,7 @@ export function useDmWorkspace(): UseDmWorkspace {
     } finally {
       if (mounted.current) setLoading(false);
     }
-  }, [profile]);
+  }, [profile, setData, setLoading]);
 
   useEffect(() => {
     mounted.current = true;

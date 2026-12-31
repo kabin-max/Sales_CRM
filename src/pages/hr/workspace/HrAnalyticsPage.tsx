@@ -48,7 +48,7 @@ const MetricTile: React.FC<{ label: string; value: React.ReactNode; tone?: strin
 );
 
 export const HrAnalyticsPage: React.FC = () => {
-  const load = useHrLoad(() => hrApi.analytics(), []);
+  const load = useHrLoad(() => hrApi.analytics(), [], 'analytics');
   const { profile } = useAuth();
   // Payroll totals (and the link to Payroll) only for people who work payroll:
   // on a one-person run the total is that person's salary.

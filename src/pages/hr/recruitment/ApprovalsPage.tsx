@@ -5,7 +5,7 @@ import { hrApi } from '@/lib/hrms/api';
 import { Empty, ErrorState, fmtDate, fmtMoney, Loading, PageHeader, Section, useHrLoad } from './ui';
 
 export const ApprovalsPage: React.FC = () => {
-  const { data, error, loading, reload } = useHrLoad(() => hrApi.approvals(), []);
+  const { data, error, loading, reload } = useHrLoad(() => hrApi.approvals(), [], 'approvals');
   if (error)
     return (
       <div className="crm-card">

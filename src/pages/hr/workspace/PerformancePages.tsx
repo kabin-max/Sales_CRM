@@ -24,7 +24,7 @@ export const HrPerformancePage: React.FC = () => {
       hrApi.departments().catch(() => [] as OrgDepartment[]),
     ]);
     return { me, goals, cycles, reviews, pips, people, depts };
-  }, []);
+  }, [], 'performance');
 
   return (
     <div className="crm-page">
