@@ -6,6 +6,9 @@ interface ProtectedRouteProps {
   children: React.ReactNode;
 }
 
+/** Who used the CRM last in this tab. Their page is not the next person's page. */
+let lastUserId: string | null = null;
+
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   const { user, isLoading, signOut } = useAuth();
   const location = useLocation();
@@ -19,8 +22,9 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   }
 
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location }} />;
+    return <Navigate to="/login" replace state={{ from: location, userId: lastUserId }} />;
   }
+  lastUserId = user.id;
 
   // An account deactivated while signed in fails every route guard, which
   // left an empty workspace. Show why, and let the user sign out.

@@ -32,9 +32,13 @@ const inForce = (rows: DepartmentWorkingTime[], date: string) =>
 
 /** The attendance settings that apply to one employee, for any date. */
 export async function settingsByDate(ctx: HrContext, profileId: string): Promise<(date: string) => AttendanceSettings> {
-  const [base, profile] = await Promise.all([getAttendanceSettings(ctx), ctx.profile(profileId)]);
+  const [base, profile, all] = await Promise.all([
+    getAttendanceSettings(ctx),
+    ctx.profile(profileId),
+    ctx.repo.list<DepartmentWorkingTime>('hr_department_working_time'),
+  ]);
   const dept = normalizeDept(profile?.department_code);
-  const rows = await ctx.repo.list<DepartmentWorkingTime>('hr_department_working_time', { department_code: dept });
+  const rows = all.filter((r) => r.department_code === dept);
   return (date) => applyTo(base, inForce(rows, date));
 }
 

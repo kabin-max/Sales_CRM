@@ -112,7 +112,7 @@ const TEAM_IDS = new Set(['team-lead-workspace', 'team-handover', 'common-hiring
 /** Task-based sections for the departments with a longer list of pages. */
 const DEPARTMENT_SECTIONS: Partial<Record<DepartmentCode, ReadonlyArray<{ label: string; ids: readonly string[] }>>> = {
   sales: [
-    { label: 'Sales', ids: ['sales-leads', 'sales-clients', 'sales-tasks', 'sup-inquiries'] },
+    { label: 'Sales', ids: ['sales-leads', 'sales-clients', 'sales-tasks', 'sup-inquiries', 'sup-consultations'] },
     { label: 'Reports & Partners', ids: ['sales-daily', 'sales-partners'] },
   ],
   marketing: [

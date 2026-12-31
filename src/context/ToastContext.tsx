@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { CheckCircle, WarningCircle, Info, X } from '@phosphor-icons/react';
 
 type ToastVariant = 'success' | 'error' | 'info';
@@ -18,6 +18,16 @@ const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const timers = useRef(new Set<number>());
+
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      pending.forEach((timer) => window.clearTimeout(timer));
+      pending.clear();
+    };
+  }, []);
+
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
@@ -26,9 +36,11 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (message: string, variant: ToastVariant = 'success') => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev.slice(-3), { id, message, variant }]);
-      window.setTimeout(() => {
+      const timer = window.setTimeout(() => {
+        timers.current.delete(timer);
         removeToast(id);
       }, 4500);
+      timers.current.add(timer);
     },
     [removeToast]
   );

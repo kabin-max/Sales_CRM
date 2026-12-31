@@ -21,6 +21,7 @@ import {
 } from '../../lib/rbac';
 import {
   INQUIRY_TRANSFER_REASON_MAX,
+  canAssignInquiries,
   canAssignThisInquiry,
   canManageAllInquiries,
   inquiryAssigneeOptions,
@@ -244,8 +245,8 @@ const InquiriesPage: React.FC = () => {
         <p className="text-xs text-slate-500">
           {canManageAll
             ? 'Triage inbound website inquiries, assign team members, and track response progress.'
-            : assigneeOptions.ownDepartment.length > 0
-              ? 'Inquiries held by you and your team. Assign them within your team or transfer to another department’s Team Lead.'
+            : canAssignInquiries(profile)
+              ? 'New website inquiries, and those held by your team. Assign them within your team or transfer to another department’s Team Lead.'
               : 'Viewing inbound inquiries specifically assigned to you.'}
         </p>
 
@@ -290,9 +291,9 @@ const InquiriesPage: React.FC = () => {
           <EnvelopeSimple aria-hidden="true" weight="duotone" size={34} className="text-slate-400" />
           <p className="mt-2 text-sm font-semibold text-slate-700">No inquiries match your view</p>
           <p className="mt-0.5 text-xs text-slate-500">
-            {canManageAll
+            {canAssignInquiries(profile)
               ? 'New contact form submissions will appear here.'
-              : 'You currently have no assigned inquiries.'}
+              : 'None are assigned to you. New website inquiries go to the Sales team lead, who assigns them.'}
           </p>
         </div>
       ) : (

@@ -157,7 +157,7 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
 
     setLoading(true);
     try {
-      await crmStore.createLead({
+      const created = await crmStore.createLead({
         name: name.trim(),
         company_name: companyName.trim(),
         phone: phone.trim(),
@@ -172,16 +172,9 @@ export const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
       });
 
       showToast(`Added lead for ${companyName.trim()}`, 'success');
-      window.dispatchEvent(new CustomEvent('crm-data-updated'));
-      const created = await crmStore.getLeads({ search: name.trim() });
-      const match = created.find(
-        (lead) =>
-          lead.name === name.trim() &&
-          lead.company_name === companyName.trim() &&
-          (lead.phone === phone.trim() || lead.email === email.trim())
-      );
-      onCreated(match);
+      onCreated(created);
       onClose();
+      window.dispatchEvent(new CustomEvent('crm-data-updated'));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to register lead';
       showToast(message, 'error');

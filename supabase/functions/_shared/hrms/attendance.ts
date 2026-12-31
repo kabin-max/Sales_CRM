@@ -259,12 +259,15 @@ export async function checkIn(ctx: HrContext, body: unknown): Promise<Attendance
   f.done();
 
   const today = ctx.today();
-  const existing = (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: profileId, work_date: today }))[0];
+  const [[existing], settingsOn] = await Promise.all([
+    ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: profileId, work_date: today }),
+    settingsByDate(ctx, profileId),
+  ]);
   if (existing && existing.check_in_at) {
     throw conflict('You have already checked in today.');
   }
 
-  const settings = (await settingsByDate(ctx, profileId))(today);
+  const settings = settingsOn(today);
   const nowIso = ctx.iso();
   const metrics = computeAttendanceMetrics(nowIso, null, workMode, settings);
 
@@ -317,7 +320,8 @@ export async function checkOut(ctx: HrContext, body: unknown): Promise<Attendanc
   const today = ctx.today();
   const recordOf = async (workDate: string) =>
     (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: profileId, work_date: workDate }))[0];
-  let existing = await recordOf(today);
+  const [todays, settingsOn] = await Promise.all([recordOf(today), settingsByDate(ctx, profileId)]);
+  let existing = todays;
   if (!existing?.check_in_at) {
     // Past midnight: finish yesterday's shift if it is still open.
     const last = await recordOf(nepalDate(new Date(ctx.now().getTime() - 86_400_000).toISOString()));
@@ -330,7 +334,7 @@ export async function checkOut(ctx: HrContext, body: unknown): Promise<Attendanc
     throw conflict('You have already checked out today.');
   }
 
-  const settings = (await settingsByDate(ctx, profileId))(existing.work_date);
+  const settings = settingsOn(existing.work_date);
   const nowIso = ctx.iso();
   if (new Date(nowIso).getTime() < new Date(existing.check_in_at).getTime()) {
     throw conflict('Check-out time cannot be earlier than check-in time.');
@@ -449,9 +453,10 @@ export async function listAttendanceRecords(
   ctx: HrContext,
   query: { profile_id?: string; from?: string; to?: string; mine?: boolean } = {},
 ): Promise<{ records: AttendanceRecord[]; today: AttendanceRecord | null; open_shift: AttendanceRecord | null; settings: AttendanceSettings }> {
-  const roles = await ctx.roles();
-  const isHr = roles.isHrAdmin || roles.isRecruiter || roles.isAdmin || roles.isFinance;
   let targetProfileId = query.mine ? ctx.actor.profile_id ?? undefined : query.profile_id;
+  // Everyone may read their own records, so the roles only matter for someone else's.
+  const roles = targetProfileId && targetProfileId === ctx.actor.profile_id ? null : await ctx.roles();
+  const isHr = Boolean(roles && (roles.isHrAdmin || roles.isRecruiter || roles.isAdmin || roles.isFinance));
 
   if (targetProfileId && targetProfileId !== ctx.actor.profile_id && !isHr) {
     const mgr = await isManagerOf(ctx, targetProfileId);
@@ -461,28 +466,25 @@ export async function listAttendanceRecords(
     targetProfileId = ctx.actor.profile_id ?? undefined;
   }
 
-  const all = targetProfileId
-    ? await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: targetProfileId })
-    : await ctx.repo.list<AttendanceRecord>('hr_attendance_records');
+  const me = ctx.actor.profile_id;
+  const [all, own, settings] = await Promise.all([
+    ctx.repo.list<AttendanceRecord>('hr_attendance_records', targetProfileId ? { profile_id: targetProfileId } : undefined),
+    me && me !== targetProfileId ? ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: me }) : null,
+    // The caller's own shift today (HR's list of everyone shows the company default).
+    targetProfileId && targetProfileId === me
+      ? settingsByDate(ctx, targetProfileId).then((on) => on(ctx.today()))
+      : getAttendanceSettings(ctx),
+  ]);
 
   const filtered = all
     .filter((r) => (!query.from || r.work_date >= query.from) && (!query.to || r.work_date <= query.to))
     .sort((a, b) => b.work_date.localeCompare(a.work_date));
 
-  const todayDate = ctx.today();
-  const todayRec = ctx.actor.profile_id
-    ? (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: ctx.actor.profile_id, work_date: todayDate }))[0] ?? null
-    : null;
-
-  // The caller's own shift today (HR's list of everyone shows the company default).
-  const settings =
-    targetProfileId && targetProfileId === ctx.actor.profile_id ? (await settingsByDate(ctx, targetProfileId))(todayDate) : await getAttendanceSettings(ctx);
+  const mine = me ? own ?? all : [];
+  const todayRec = mine.find((r) => r.work_date === ctx.today()) ?? null;
   // Yesterday's shift, when it ran past midnight and can still be checked out.
   const yesterday = nepalDate(new Date(ctx.now().getTime() - 86_400_000).toISOString());
-  const lastRec =
-    ctx.actor.profile_id && !todayRec?.check_in_at
-      ? (await ctx.repo.list<AttendanceRecord>('hr_attendance_records', { profile_id: ctx.actor.profile_id, work_date: yesterday }))[0]
-      : undefined;
+  const lastRec = todayRec?.check_in_at ? undefined : mine.find((r) => r.work_date === yesterday);
 
   return { records: filtered, today: todayRec, open_shift: lastRec && isOpenShift(lastRec, ctx.now()) ? lastRec : null, settings };
 }

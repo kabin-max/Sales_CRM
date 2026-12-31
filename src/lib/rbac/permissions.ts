@@ -120,6 +120,8 @@ export const DEFAULT_DEPARTMENT_PERMISSIONS: Record<DepartmentCode, readonly Per
     PERMISSIONS.INCENTIVE_VIEW,
     PERMISSIONS.INVOICE_VIEW_OWN_CLIENTS,
     PERMISSIONS.INQUIRY_VIEW_ASSIGNED,
+    // Website consultations: the Team Lead hands them out, employees see their own.
+    PERMISSIONS.CONSULTATION_MANAGE,
     ...COMMON_PERMISSIONS,
   ],
   finance: [

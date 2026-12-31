@@ -62,7 +62,8 @@ export function canAssignInquiries(actor: ActorLike | null | undefined): boolean
 
 /**
  * Ids whose inquiries a non-manage team lead (e.g. Sales TL) can see and
- * reassign: themselves and the active members of their own department.
+ * reassign: themselves and the active members of their own department. New,
+ * unassigned inquiries are theirs to hand out as well.
  */
 export function teamLeadInquiryScopeIds(actor: ActorLike, profiles: readonly TargetLike[]): string[] {
   const dept = resolveDepartmentCode(actor);
@@ -83,7 +84,7 @@ export function canAssignThisInquiry(
   if (canManageAllInquiries(actor)) return true;
   if (!isInquiryTeamLead(actor)) return false;
   const assignee = inquiry.assigned_to || '';
-  return Boolean(assignee) && teamLeadInquiryScopeIds(actor, profiles).includes(assignee);
+  return !assignee || teamLeadInquiryScopeIds(actor, profiles).includes(assignee);
 }
 
 /** Assignee picker options for the actor, split into the two groups the UI shows. */

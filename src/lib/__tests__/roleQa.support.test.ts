@@ -340,7 +340,8 @@ describe('1. Permission set', () => {
       const perms = resolvePermissions(other);
       expect(perms.has(PERMISSIONS.TICKET_MANAGE), other.email).toBe(false);
       expect(perms.has(PERMISSIONS.INQUIRY_MANAGE), other.email).toBe(false);
-      expect(perms.has(PERMISSIONS.CONSULTATION_MANAGE), other.email).toBe(false);
+      // Sales hands out website consultations.
+      expect(perms.has(PERMISSIONS.CONSULTATION_MANAGE), other.email).toBe(other === salesTL || other === salesEmp);
       expect(perms.has(PERMISSIONS.PRODUCT_QUERY_MANAGE), other.email).toBe(false);
       expect(canViewDepartmentRecords(other, 'support'), other.email).toBe(false);
     }
@@ -415,13 +416,15 @@ describe('2. Visible navigation', () => {
   });
 
   it('negative: other departments and inactive users see no Support-only items', () => {
-    const supportOnly = ['/support', '/support/tickets', '/support/consultations', '/support/product-queries'];
+    const supportOnly = ['/support', '/support/tickets', '/support/product-queries'];
     for (const other of [salesTL, salesEmp, mktTL, hrTL, finEmp, supTLInactive]) {
       const paths = navPaths(other);
       for (const p of supportOnly) expect(paths, `${other.email} ${p}`).not.toContain(p);
     }
     // By design Sales holds inquiry.view_assigned, so Sales sees the Inquiries item.
     expect(navPaths(salesEmp)).toContain('/support/inquiries');
+    expect(navPaths(salesEmp)).toContain('/support/consultations');
+    expect(navPaths(mktTL)).not.toContain('/support/consultations');
     expect(navPaths(mktTL)).not.toContain('/support/inquiries');
     expect(navPaths(supTLInactive)).not.toContain('/support/inquiries');
     expect(navPaths(supTLInactive)).not.toContain('/handoff');
@@ -556,12 +559,13 @@ describe('3. Route guard', () => {
   }, 120_000);
 
   it('negative: Sales/Marketing users are bounced from support-only routes', async () => {
-    const supportOnly = ['/support', '/support/tickets', '/support/consultations', '/support/product-queries'];
-    const s = await routeReport(salesEmp, [...supportOnly, '/handoff', '/support/inquiries']);
+    const supportOnly = ['/support', '/support/tickets', '/support/product-queries'];
+    const s = await routeReport(salesEmp, [...supportOnly, '/handoff', '/support/inquiries', '/support/consultations']);
+    expect(s['/support/consultations']).toBe('/support/consultations');
     for (const p of [...supportOnly, '/handoff']) expect(s[p], `sales ${p}`).not.toBe(p);
     expect(s['/support/inquiries']).toBe('/support/inquiries'); // by design (inquiry.view_assigned)
-    const m = await routeReport(mktTL, [...supportOnly, '/support/inquiries', '/handoff']);
-    for (const p of [...supportOnly, '/support/inquiries', '/handoff']) expect(m[p], `marketing ${p}`).not.toBe(p);
+    const m = await routeReport(mktTL, [...supportOnly, '/support/inquiries', '/support/consultations', '/handoff']);
+    for (const p of [...supportOnly, '/support/inquiries', '/support/consultations', '/handoff']) expect(m[p], `marketing ${p}`).not.toBe(p);
   }, 120_000);
 
   it('negative: inactive Support TL gets the "Account deactivated" screen on support routes', async () => {
@@ -639,7 +643,7 @@ describe('4a. Support records: reads', () => {
     for (const other of [salesTL, mktTL, hrTL]) {
       actAs(other);
       expect(await cmsService.listSupportTickets(other), other.email).toEqual([]);
-      expect(await cmsService.listConsultations(other), other.email).toEqual([]);
+      if (other !== salesTL) expect(await cmsService.listConsultations(other), other.email).toEqual([]);
       expect(await cmsService.listProductQueries(other), other.email).toEqual([]);
     }
   });
@@ -911,7 +915,21 @@ describe('5b. Inquiries: assignment rules', () => {
       transferred_from_department: 'support',
     });
     actAs(salesTL);
-    expect(ids(await cmsService.listInquiries(salesTL, { profiles: profilesNow() }))).toEqual(['inq-sales', 'inq-test-1']);
+    expect(ids(await cmsService.listInquiries(salesTL, { profiles: profilesNow() }))).toEqual(['inq-sales', 'inq-test-1', 'inq-test-2']);
+  });
+
+  it('Sales Team Lead gets new inquiries and consultations and hands them to a Sales employee', async () => {
+    actAs(salesTL);
+    const fresh = (await cmsService.listInquiries(salesTL, { profiles: profilesNow() })).find((i) => i.id === 'inq-test-2')!;
+    expect(fresh.assigned_to ?? null).toBeNull();
+    await cmsService.assignInquiry(fresh, { target: salesEmp, profiles: profilesNow() }, salesTL);
+    expect(ids(await cmsService.listConsultations(salesTL))).toContain('con-u');
+    await cmsService.assignConsultation('con-u', { assignedTo: salesEmp.id, assignedEmail: salesEmp.email }, salesTL);
+    await expect(cmsService.assignConsultation('con-u', { assignedTo: hrTL.id }, salesTL)).rejects.toThrow(/FORBIDDEN/);
+    await expect(cmsService.deleteConsultation('con-u', salesTL)).rejects.toThrow(/FORBIDDEN/);
+    actAs(salesEmp);
+    expect(ids(await cmsService.listInquiries(salesEmp))).toContain('inq-test-2');
+    expect(ids(await cmsService.listConsultations(salesEmp))).toEqual(['con-u']);
   });
 
   it('Support Team Lead CANNOT assign to a Sales employee, an HR TL, or an inactive user', async () => {
@@ -1187,13 +1205,15 @@ describe('6. Backend: CMS bridge row filter (server/cmsBridge.ts)', () => {
   it('Other-department Team Leads get no tickets/consultations/queries; writes are department-scoped', () => {
     for (const other of [mktTL, hrTL, salesTL]) {
       for (const t of ['support_tickets', 'consultations', 'product_queries']) {
-        expect(filterRowsForActor(t, rows(), bridge(other)), `${other.email} ${t}`).toEqual([]);
+        const allowed = t === 'consultations' && other === salesTL;
+        expect(filterRowsForActor(t, rows(), bridge(other)), `${other.email} ${t}`).toEqual(allowed ? rows() : []);
       }
     }
     expect(employeeCanWriteTable('support_tickets', bridge(supEmpA))).toBe(true);
     expect(employeeCanWriteTable('partner_billing', bridge(supEmpA))).toBe(false);
     expect(employeeCanWriteTable('support_tickets', bridge(salesEmp))).toBe(false);
-    expect(employeeCanWriteTable('consultations', bridge(salesEmp))).toBe(false);
+    expect(employeeCanWriteTable('consultations', bridge(salesEmp))).toBe(true); // rows assigned to them
+    expect(employeeCanWriteTable('product_queries', bridge(salesEmp))).toBe(false);
   });
 });
 

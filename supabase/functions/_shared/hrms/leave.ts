@@ -260,9 +260,8 @@ export function scheduleLeaveEndDate(
 }
 
 export async function calculateLeaveWorkingDays(ctx: HrContext, startDate: string, endDate: string): Promise<{ dates: string[]; working_dates: string[]; working_days: number }> {
-  const settings = await getAttendanceSettings(ctx);
   const year = Number(startDate.slice(0, 4));
-  const holidays = await listHolidays(ctx, year);
+  const [settings, holidays] = await Promise.all([getAttendanceSettings(ctx), listHolidays(ctx, year)]);
   const holidaySet = new Set(holidays.filter((h) => !h.is_optional).map((h) => h.holiday_date));
   const dates = eachDate(startDate, endDate);
   const workingDates = dates.filter((d) => !settings.weekend_days.includes(dayOfWeek(d)) && !holidaySet.has(d));
@@ -370,17 +369,20 @@ export async function applyLeave(ctx: HrContext, body: unknown): Promise<LeaveRe
     throw invalid({ [hasDays ? 'days' : 'end_date']: 'Submit separate requests for dates spanning two calendar years.' });
   }
 
-  const types = await ensureLeaveTypes(ctx);
+  const [types, { working_days: workingDays }, existing, me] = await Promise.all([
+    ensureLeaveTypes(ctx),
+    calculateLeaveWorkingDays(ctx, startDate, endDate),
+    ctx.repo.list<HrLeaveRequest>('leave_requests', { user_id: userId }),
+    ctx.profile(userId),
+  ]);
   const lt = types.find((t) => t.id === leaveTypeId && t.is_active);
   if (!lt) throw notFound('The leave type');
 
-  const { working_days: workingDays } = await calculateLeaveWorkingDays(ctx, startDate, endDate);
   if (workingDays <= 0) {
     throw invalid({ start_date: 'Selected dates fall entirely on weekends or public holidays.' });
   }
 
   // Overlap check against pending/approved leave
-  const existing = await ctx.repo.list<HrLeaveRequest>('leave_requests', { user_id: userId });
   if (existing.some((r) => (r.status === 'pending' || r.status === 'approved') && r.start_date <= endDate && r.end_date >= startDate)) {
     throw conflict('You already have a pending or approved leave request overlapping those dates.');
   }
@@ -408,7 +410,6 @@ export async function applyLeave(ctx: HrContext, body: unknown): Promise<LeaveRe
     throw invalid({ file: `${lt.name} requires a supporting document.` });
   }
 
-  const me = await ctx.profile(userId);
   const managerId = me?.manager_id ?? null;
   const nowIso = ctx.iso();
 

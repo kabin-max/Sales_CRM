@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CalendarBlank, Check, Clock, Plus } from '@phosphor-icons/react';
 import type { Activity, ActivityType } from '@/types/crm';
 import { formatKathmanduDateTime } from '@/lib/formatters';
+import { DateTimePicker } from './DateTimePicker';
 
 const FOLLOW_UP_TYPES: Array<{ value: ActivityType; label: string }> = [
   { value: 'call', label: 'Call' },
@@ -86,13 +87,7 @@ export const FollowUpSection: React.FC<FollowUpSectionProps> = ({
       {!disabled && (
         <div className="rounded-lg border border-slate-200 p-3 space-y-2 bg-slate-50">
           <div className="grid grid-cols-2 gap-2">
-            <input
-              type="datetime-local"
-              className="crm-input text-xs"
-              value={dueAt}
-              onChange={(event) => setDueAt(event.target.value)}
-              aria-label="Follow-up date and time"
-            />
+            <DateTimePicker value={dueAt} onChange={setDueAt} label="Follow-up date and time" />
             <select
               className="crm-input text-xs"
               value={type}
@@ -163,12 +158,11 @@ export const FollowUpSection: React.FC<FollowUpSectionProps> = ({
                   onChange={(event) => setOutcome(event.target.value)}
                 />
                 <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="datetime-local"
-                    className="crm-input text-xs"
+                  <DateTimePicker
                     value={nextDueAt}
-                    onChange={(event) => setNextDueAt(event.target.value)}
-                    aria-label="Next follow-up date"
+                    onChange={setNextDueAt}
+                    label="Next follow-up date"
+                    placeholder="Next follow-up (optional)"
                   />
                   <input
                     className="crm-input text-xs"

@@ -1,7 +1,18 @@
 import React, { useState } from 'react';
+import { X } from '@phosphor-icons/react';
 import { supabase } from '@/lib/supabase';
 import { crmStore } from '@/lib/crmStore';
 import { countBrowserRecords, readBrowserRecords, uploadBrowserRecords, type UploadResult } from '@/lib/browserRecords';
+
+const HIDDEN_KEY = 'digo_crm_browser_records_notice_hidden';
+
+function wasHidden(): boolean {
+  try {
+    return window.sessionStorage.getItem(HIDDEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 /** Offers to move records that were only saved in this browser into the database. */
 export const BrowserRecordsNotice: React.FC = () => {
@@ -9,8 +20,19 @@ export const BrowserRecordsNotice: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<UploadResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [hidden, setHidden] = useState(wasHidden);
 
-  if (!supabase || (!records && !result)) return null;
+  if (!supabase || hidden || (!records && !result)) return null;
+
+  /** Until this tab is closed. The records stay in the browser, so the notice comes back while they do. */
+  const hide = () => {
+    try {
+      window.sessionStorage.setItem(HIDDEN_KEY, '1');
+    } catch {
+      /* hidden on this page only */
+    }
+    setHidden(true);
+  };
 
   const upload = async () => {
     if (!records) return;
@@ -41,7 +63,17 @@ export const BrowserRecordsNotice: React.FC = () => {
   const count = records ? countBrowserRecords(records) : null;
   const button = 'rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-60';
   return (
-    <section role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+    <section role="status" className="relative border-b border-amber-200 bg-amber-50 py-3 pl-4 pr-12 text-sm text-amber-950">
+      <button
+        type="button"
+        onClick={hide}
+        disabled={busy}
+        aria-label="Hide this notice"
+        title="Hide for now. Your records stay in this browser."
+        className="absolute right-3 top-3 rounded p-1 hover:bg-amber-100 disabled:opacity-60"
+      >
+        <X aria-hidden="true" weight="bold" size={16} />
+      </button>
       {result ? (
         <p>
           {result.saved} records uploaded, {result.alreadyThere} were already in the database

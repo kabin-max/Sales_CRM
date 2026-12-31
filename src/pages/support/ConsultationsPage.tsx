@@ -12,6 +12,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { cmsService } from '../../lib/cmsService';
 import { crmStore } from '../../lib/crmStore';
+import { INQUIRY_DEPARTMENTS } from '../../lib/inquiryAssignment';
 import { supportAssignees } from '../../lib/supportAssignment';
 import { useRevealDetail } from '../../lib/useRevealDetail';
 import {
@@ -19,6 +20,7 @@ import {
   isEmployeeProfile,
   isTeamLeadProfile,
   normalizeDepartmentCode,
+  resolveDepartmentCode,
 } from '../../lib/rbac';
 import type { Profile } from '../../types/crm';
 import type { CmsConsultation, CmsConsultationStatus } from '../../types/cms';
@@ -45,7 +47,10 @@ const ConsultationsPage: React.FC = () => {
   const canManageAll =
     !isEmployee &&
     (isAdminProfile(profile) ||
-      (isTeamLeadProfile(profile) && normalizeDepartmentCode(profile?.role) === 'support'));
+      (isTeamLeadProfile(profile) && INQUIRY_DEPARTMENTS.includes(resolveDepartmentCode(profile))));
+  const canDelete = canManageAll && resolveDepartmentCode(profile) !== 'sales';
+  /** Admin picks from both departments, a Team Lead from their own team. */
+  const assigneeDepartments = isAdminProfile(profile) ? INQUIRY_DEPARTMENTS : [resolveDepartmentCode(profile)];
 
   const [consultations, setConsultations] = usePageState<CmsConsultation[]>('consultations:consultations', []);
   const [teamMembers, setTeamMembers] = usePageState<Profile[]>('consultations:teamMembers', []);
@@ -224,7 +229,9 @@ const ConsultationsPage: React.FC = () => {
           <CalendarCheck aria-hidden="true" weight="duotone" size={34} className="text-slate-400" />
           <p className="mt-2 text-sm font-semibold text-slate-700">No consultations found</p>
           <p className="mt-0.5 text-xs text-slate-500">
-            Consultation booking requests will appear here.
+            {canManageAll
+              ? 'Consultation booking requests will appear here.'
+              : 'None are assigned to you. New requests go to the Sales team lead, who assigns them.'}
           </p>
         </div>
       ) : (
@@ -318,7 +325,7 @@ const ConsultationsPage: React.FC = () => {
                       <PaperPlaneTilt aria-hidden="true" weight="bold" size={13} />
                       <span>Schedule / Email</span>
                     </a>
-                    {canManageAll && (
+                    {canDelete && (
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(selectedItem)}
@@ -368,7 +375,7 @@ const ConsultationsPage: React.FC = () => {
                         className="crm-select w-full"
                       >
                         <option value="">Unassigned</option>
-                        {supportAssignees(teamMembers, selectedItem.assigned_to).map((m) => (
+                        {supportAssignees(teamMembers, selectedItem.assigned_to, assigneeDepartments).map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.fullName || m.full_name || m.email} ({normalizeDepartmentCode(m.role)})
                           </option>

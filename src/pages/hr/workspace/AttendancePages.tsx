@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { CalendarBlank, Clock, NotePencil, Plus, SignIn, SignOut } from '@phosphor-icons/react';
 import { useToast } from '@/context/ToastContext';
-import { ATTENDANCE_MODES, hrApi, type AttendanceWorkMode, type Person } from '@/lib/hrms/api';
+import { ATTENDANCE_MODES, hrApi, type AttendanceRecord, type AttendanceWorkMode, type Person } from '@/lib/hrms/api';
 import { Badge, Empty, ErrorState, Field, FormError, Loading, Modal, PageHeader, Section, fmtDateTime, nepalToday, useHrLoad, useSubmit } from '../recruitment/ui';
 import { MyOvertimeSection, previousMonth } from './OvertimeSections';
 
@@ -15,20 +15,29 @@ export const MyAttendancePage: React.FC = () => {
   const [corrOpen, setCorrOpen] = useState(false);
 
   const [yr, mo] = month.split('-').map(Number);
+  // Read first and on its own, so the buttons don't wait for the monthly figures below.
+  const clockRead = useRef<Promise<unknown>>(Promise.resolve());
+  const clock = useHrLoad(
+    () => {
+      const read = hrApi.attendanceRecords({ mine: true, from: `${month}-01`, to: `${month}-31` });
+      clockRead.current = read.catch(() => undefined);
+      return read;
+    },
+    [month],
+    'my-attendance-clock',
+  );
   const load = useHrLoad(async () => {
-    const me = await hrApi.me();
+    await clockRead.current;
     const last = previousMonth();
-    const [recs, summary, corrections, overtime, lastOvertime, overtimeRequests] = await Promise.all([
-      hrApi.attendanceRecords({ mine: true, from: `${month}-01`, to: `${month}-31` }),
-      hrApi.attendanceSummary(yr, mo, me.profile_id ?? undefined),
+    const [mine, corrections, overtime, lastOvertime, overtimeRequests] = await Promise.all([
+      hrApi.me().then(async (me) => ({ me, summary: await hrApi.attendanceSummary(yr, mo, me.profile_id ?? undefined) })),
       hrApi.attendanceCorrections({ mine: true }),
       hrApi.overtimePreview(month),
       month === last ? null : hrApi.overtimePreview(last),
       hrApi.overtimeRequests({ mine: true }),
     ]);
     return {
-      ...recs,
-      summary: summary.rows.find((r) => r.profile_id === me.profile_id) ?? null,
+      summary: mine.summary.rows.find((r) => r.profile_id === mine.me.profile_id) ?? null,
       corrections,
       overtime,
       lastOvertime: lastOvertime && !lastOvertime.blocked_reason ? lastOvertime : null,
@@ -37,13 +46,24 @@ export const MyAttendancePage: React.FC = () => {
     };
   }, [month]);
 
+  /** Shows a saved check-in or check-out at once; the page then reads the records again by itself. */
+  const showSaved = (rec: AttendanceRecord) => {
+    if (!clock.data) return;
+    const records = [rec, ...clock.data.records.filter((r) => r.id !== rec.id)].sort((x, y) => y.work_date.localeCompare(x.work_date));
+    clock.setData({
+      ...clock.data,
+      records: rec.work_date.startsWith(month) ? records : clock.data.records,
+      today: rec.work_date === today ? rec : clock.data.today,
+      open_shift: null,
+    });
+  };
+
   const doCheckIn = async () => {
     setBusyClock(true);
     try {
-      await hrApi.checkIn({ work_mode: workMode, notes: notes.trim() || undefined });
+      showSaved(await hrApi.checkIn({ work_mode: workMode, notes: notes.trim() || undefined }));
       setNotes('');
       showToast('Checked in for today', 'success');
-      load.reload();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Check-in failed.', 'error');
     } finally {
@@ -54,10 +74,9 @@ export const MyAttendancePage: React.FC = () => {
   const doCheckOut = async () => {
     setBusyClock(true);
     try {
-      await hrApi.checkOut({ notes: notes.trim() || undefined });
+      showSaved(await hrApi.checkOut({ notes: notes.trim() || undefined }));
       setNotes('');
       showToast('Checked out', 'success');
-      load.reload();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Check-out failed.', 'error');
     } finally {
@@ -65,8 +84,8 @@ export const MyAttendancePage: React.FC = () => {
     }
   };
 
-  const todayRec = load.data?.today ?? null;
-  const openShift = load.data?.open_shift ?? null;
+  const todayRec = clock.data?.today ?? null;
+  const openShift = clock.data?.open_shift ?? null;
 
   return (
     <div className="crm-page">
@@ -101,7 +120,11 @@ export const MyAttendancePage: React.FC = () => {
                   ? todayRec.check_out_at
                     ? `Completed (${(todayRec.worked_minutes / 60).toFixed(1)}h worked)`
                     : 'Checked in — shift in progress'
-                  : 'Not checked in yet'}
+                  : clock.data
+                    ? 'Not checked in yet'
+                    : clock.error
+                      ? 'Could not load today’s attendance'
+                      : 'Loading today’s attendance…'}
               </span>
               {todayRec && (
                 <Badge tone={todayRec.status === 'present' || todayRec.status === 'remote' ? 'emerald' : todayRec.status === 'late' ? 'amber' : 'blue'}>
@@ -110,15 +133,15 @@ export const MyAttendancePage: React.FC = () => {
               )}
             </div>
             <div className="text-xs text-slate-500">
-              {todayRec?.check_in_at ? `In: ${fmtDateTime(todayRec.check_in_at)}` : 'Shift starts at ' + (load.data?.settings.work_start_time ?? '10:00')}
+              {todayRec?.check_in_at ? `In: ${fmtDateTime(todayRec.check_in_at)}` : 'Shift starts at ' + (clock.data?.settings.work_start_time ?? '10:00')}
               {todayRec?.check_out_at
                 ? ` · Out: ${fmtDateTime(todayRec.check_out_at)}`
-                : ` · Shift ends at ${load.data?.settings.work_end_time ?? '18:00'}`}
+                : ` · Shift ends at ${clock.data?.settings.work_end_time ?? '18:00'}`}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {!todayRec?.check_in_at && (
+            {clock.data && !todayRec?.check_in_at && (
               <>
                 <select className="crm-select h-8" value={workMode} onChange={(e) => setWorkMode(e.target.value as AttendanceWorkMode)}>
                   {ATTENDANCE_MODES.map((m) => (
@@ -166,11 +189,11 @@ export const MyAttendancePage: React.FC = () => {
       )}
 
       <Section title="Attendance History">
-        {load.error ? (
-          <ErrorState message={load.error} onRetry={load.reload} />
-        ) : load.loading && !load.data ? (
+        {clock.error ? (
+          <ErrorState message={clock.error} onRetry={clock.reload} />
+        ) : clock.loading && !clock.data ? (
           <Loading rows={4} />
-        ) : !load.data?.records.length ? (
+        ) : !clock.data?.records.length ? (
           <Empty title="No attendance records for this month" hint="Use Check In above when starting your workday." />
         ) : (
           <div className="overflow-x-auto -mx-4">
@@ -188,14 +211,14 @@ export const MyAttendancePage: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {load.data.records.map((r) => (
+                {clock.data.records.map((r) => (
                   <tr key={r.id}>
                     <td className="font-mono text-xs">{r.work_date}</td>
                     <td className="capitalize text-xs">{r.work_mode}</td>
                     <td className="text-xs text-slate-600">{r.check_in_at ? fmtDateTime(r.check_in_at) : '—'}</td>
                     <td className="text-xs text-slate-600">{r.check_out_at ? fmtDateTime(r.check_out_at) : '—'}</td>
                     <td className="text-xs tabular-nums">{(r.worked_minutes / 60).toFixed(1)}h</td>
-                    <td className="text-xs tabular-nums text-slate-500">{r.late_minutes}m / {load.data!.overtimeByDate.get(r.work_date) ?? 0}m</td>
+                    <td className="text-xs tabular-nums text-slate-500">{r.late_minutes}m / {load.data?.overtimeByDate.get(r.work_date) ?? 0}m</td>
                     <td>
                       <Badge tone={r.status === 'present' || r.status === 'remote' ? 'emerald' : r.status === 'late' || r.status === 'incomplete' ? 'amber' : 'neutral'}>
                         {r.status.replace('_', ' ')}

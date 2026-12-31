@@ -69,7 +69,6 @@ export const MyLeavePage: React.FC = () => {
       setDaysInput('1');
       setFile(null);
       showToast('Leave request submitted', 'success');
-      load.reload();
     }
   };
 
@@ -229,13 +228,15 @@ export const HrLeavePage: React.FC = () => {
 
   const load = useHrLoad(async () => {
     const me = await hrApi.me();
-    const [requests, balances, types, people, earlier] = await Promise.all([
-      hrApi.leaveRequests({ year }),
+    const [allRequests, balances, types, people, earlier] = await Promise.all([
+      hrApi.leaveRequests(),
       hrApi.leaveBalances({ year }),
       hrApi.leaveTypes(),
       me.can.administer_hr || me.can.manage_recruitment ? hrApi.people() : Promise.resolve([] as Person[]),
       loadEarlierLeave().catch(() => []),
     ]);
+    // Leave is often requested for next year, and a pending request must never be hidden.
+    const requests = allRequests.filter((r) => r.status === 'pending' || r.end_date >= `${year}-01-01`);
     return { me, requests, balances, types, people, earlier: earlier.filter((r) => r.status === 'pending') };
   }, [year]);
 
@@ -304,7 +305,7 @@ export const HrLeavePage: React.FC = () => {
       ) : load.data && tab === 'requests' && (
         <Section title="Leave Requests">
           {!load.data.requests.length ? (
-            <Empty title="No leave requests for this year" />
+            <Empty title="No leave requests" />
           ) : (
             <div className="overflow-x-auto -mx-4">
               <table className="crm-table">

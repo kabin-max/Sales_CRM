@@ -6,7 +6,7 @@ import { MemoryHrRepo } from '../../../supabase/functions/_shared/hrms/memoryRep
 import { MemoryMailer } from '../../../supabase/functions/_shared/hrms/mailer';
 import type { DirectoryProfile } from '../../../supabase/functions/_shared/hrms/types';
 import { ToastProvider } from '@/context/ToastContext';
-import { MyLeavePage } from '@/pages/hr/workspace/LeavePages';
+import { HrLeavePage, MyLeavePage } from '@/pages/hr/workspace/LeavePages';
 import { __setHrActorForTests, __setHrTransportForTests, memoryFileStore } from '../hrms/client';
 import { hrApi } from '../hrms/api';
 import { scheduleLeaveEndDate } from '../leaveQueue';
@@ -59,6 +59,21 @@ describe('leave end date auto-scheduling', () => {
     box.remove();
     __setHrActorForTests(null);
     __setHrTransportForTests(null);
+  });
+
+  it('shows HR a pending request that starts next year', async () => {
+    const annual = (await hrApi.leaveTypes()).find((t) => t.code === 'annual')!;
+    const nextYear = new Date().getFullYear() + 1;
+    const start = [10, 11].map((d) => `${nextYear}-01-${d}`).find((d) => new Date(`${d}T00:00:00Z`).getUTCDay() !== 6)!;
+    await hrApi.applyLeave({ leave_type_id: annual.id, start_date: start, days: 1, reason: 'Family event', file: null });
+
+    __setHrActorForTests({ ...EMPLOYEE, id: 'hr-1', email: 'hr@digosolution.com', role: 'hr', department_code: 'hr', org_role: 'team_lead', status: 'active' } as never);
+    await act(async () => {
+      root.render(<MemoryRouter><ToastProvider><HrLeavePage /></ToastProvider></MemoryRouter>);
+    });
+    await flush();
+    expect(box.textContent).toContain('Leave Requests (1 pending)');
+    expect(box.textContent).toContain(start);
   });
 
   it('schedules end dates by counting working days and skipping weekends and public holidays', () => {

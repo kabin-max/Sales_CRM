@@ -63,7 +63,7 @@ const FOREIGN: Record<Dept, string> = { sales: '/finance/billing', marketing: '/
 
 /** Items of another section an employee sees on purpose (shared inquiries, payroll). */
 const SHARED_ITEMS: Partial<Record<Dept, string[]>> = {
-  sales: ['sup-inquiries'],
+  sales: ['sup-inquiries', 'sup-consultations'],
 };
 
 const PDF = btoa('%PDF-1.4\n%%EOF');

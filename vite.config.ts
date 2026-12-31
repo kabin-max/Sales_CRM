@@ -845,6 +845,7 @@ function digoCmsBridgePlugin(config: {
                 'partner_kyc',
                 'partner_announcements',
                 'inquiries',
+                'consultations',
               ]),
               finance: new Set([
                 'partner_profiles',
@@ -869,10 +870,10 @@ function digoCmsBridgePlugin(config: {
               return;
             }
 
-            // Sales Team Leads hand inquiries on; deleting them is Support's call
-            // (RLS inquiries_staff_delete needs inquiry.manage, which Sales lacks).
-            if (op === 'delete' && table === 'inquiries' && actor.departmentCode === 'sales') {
-              sendJson(res, 403, { error: 'FORBIDDEN: Only Support Team Leads or Admin can delete inquiries.' });
+            // Sales Team Leads hand these on; deleting them is Support's call
+            // (RLS inquiries_staff_delete / consultations_support_delete).
+            if (op === 'delete' && (table === 'inquiries' || table === 'consultations') && actor.departmentCode === 'sales') {
+              sendJson(res, 403, { error: 'FORBIDDEN: Only Support Team Leads or Admin can delete these records.' });
               return;
             }
 

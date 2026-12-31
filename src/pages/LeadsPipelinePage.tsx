@@ -657,9 +657,9 @@ export const LeadsPipelinePage: React.FC = () => {
       <CreateLeadModal
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
-        onCreated={async (lead) => {
+        onCreated={(lead) => {
           setIsCreateOpen(false);
-          await loadData();
+          void loadData();
           if (lead) {
             // Open the new lead directly on the Follow-ups tab so the employee
             // can immediately schedule the next step.

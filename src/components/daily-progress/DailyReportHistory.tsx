@@ -3,6 +3,7 @@ import {
   CalendarBlank,
   CircleNotch,
   Clock,
+  PencilSimple,
   Phone,
   Target,
   Trophy,
@@ -26,6 +27,9 @@ export interface DailyReportHistoryProps {
   ownerLabel?: string;
   /** Optional action element rendered on the right side of the section header. */
   headerAction?: React.ReactNode;
+  /** Date (YYYY-MM-DD) of the one report that may still be changed. */
+  editableDate?: string;
+  onEdit?: () => void;
 }
 
 function reportDate(log: DailyProgressLog): string {
@@ -72,6 +76,8 @@ export const DailyReportHistory: React.FC<DailyReportHistoryProps> = ({
   emptyDescription,
   ownerLabel,
   headerAction,
+  editableDate,
+  onEdit,
 }) => {
   return (
     <div className="crm-card overflow-hidden">
@@ -182,6 +188,11 @@ export const DailyReportHistory: React.FC<DailyReportHistoryProps> = ({
                           <span className="font-semibold tabular-nums text-slate-900">{meetings}</span>
                           {meetings === 1 ? 'meeting' : 'meetings'}
                         </span>
+                        {onEdit && reportDate(log) === editableDate && (
+                          <button type="button" className="crm-btn-secondary h-7 px-2.5 text-[11px]" onClick={onEdit}>
+                            <PencilSimple aria-hidden="true" weight="bold" size={12} /> Edit
+                          </button>
+                        )}
                       </div>
                     </div>
 

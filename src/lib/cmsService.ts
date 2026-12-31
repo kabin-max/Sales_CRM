@@ -2,6 +2,7 @@ import { hrApplicationsPath } from '@/lib/hrms/availability';
 import { supabase, isSupabaseConfigured, isCmsBridgeEnabled } from './supabase';
 import { loadSavedGoogleSession } from './googleAuth';
 import {
+  departmentDisplayName,
   departmentHomePath,
   hasPermission,
   normalizeDepartmentCode,
@@ -10,7 +11,7 @@ import {
   resolveOrgRole,
   resolvePermissions,
 } from './rbac';
-import type { Profile } from '@/types/crm';
+import type { DepartmentCode, Profile } from '@/types/crm';
 import type {
   CmsApplicationStage,
   CmsBlogPost,
@@ -38,6 +39,7 @@ import type {
 } from '@/types/cms';
 import { getKathmanduDateString } from './formatters';
 import {
+  INQUIRY_DEPARTMENTS,
   canAssignThisInquiry,
   evaluateInquiryAssignment,
   isInquiryTeamLead,
@@ -265,7 +267,10 @@ function assertCanAssign(actor?: Partial<CmsActorLike> | null, permission?: stri
  * Assignment target for a Support record: an active member of Support (or an
  * Admin). Checked only where the local CRM directory is available.
  */
-function assertSupportAssignee(assigneeId: string | null | undefined): void {
+function assertSupportAssignee(
+  assigneeId: string | null | undefined,
+  departments: readonly DepartmentCode[] = ['support'],
+): void {
   if (!assigneeId || !isLocalCmsMode()) return;
   try {
     const rawDb = typeof window !== 'undefined' ? window.localStorage.getItem(CRM_DB_STORAGE_KEY) : null;
@@ -273,8 +278,9 @@ function assertSupportAssignee(assigneeId: string | null | undefined): void {
     const target = profiles.find((p) => p.id === assigneeId);
     if (!target) return;
     const dept = normalizeDepartmentCode(target.department_code ?? target.role);
-    if (target.status !== 'active' || (dept !== 'support' && dept !== 'admin')) {
-      throw new Error('FORBIDDEN: Support items can only be assigned to an active Support team member.');
+    if (target.status !== 'active' || (dept !== 'admin' && !departments.includes(dept))) {
+      const names = departments.map(departmentDisplayName).join(' or ');
+      throw new Error(`FORBIDDEN: These items can only be assigned to an active ${names} team member.`);
     }
   } catch (err) {
     if (err instanceof Error && err.message.startsWith('FORBIDDEN')) throw err;
@@ -2636,14 +2642,17 @@ export const cmsService = {
     // Who a scoped viewer may see: just themselves, or (team lead) their team.
     // Employees stay on their own queue even when their department manages inquiries.
     const viewsAll = canManageAll && !isStrictEmployee(resolvedActor);
+    // The Sales Team Lead hands out new website inquiries.
+    const seesUnassigned = isInquiryTeamLead(resolvedActor as Profile);
     const scopeIds: string[] | null =
       viewsAll || !resolvedActor?.id
         ? null
-        : isInquiryTeamLead(resolvedActor as Profile)
+        : seesUnassigned
           ? teamLeadInquiryScopeIds(resolvedActor as Profile, options?.profiles || [])
           : [resolvedActor.id];
     const inScope = (inq: CmsInquiry) =>
       !scopeIds ||
+      (seesUnassigned && !inq.assigned_to) ||
       (Boolean(inq.assigned_to) && scopeIds.includes(String(inq.assigned_to))) ||
       (resolvedActor ? isAssignedToEmployee(inq, resolvedActor) : false);
 
@@ -2658,7 +2667,9 @@ export const cmsService = {
     if (isSupabaseConfigured && supabase) {
       let query = supabase.from('inquiries').select('*').order('created_at', { ascending: false });
       if (scopeIds) {
-        query = query.in('assigned_to', scopeIds);
+        query = seesUnassigned
+          ? query.or(`assigned_to.is.null,assigned_to.in.(${scopeIds.join(',')})`)
+          : query.in('assigned_to', scopeIds);
       }
       const { data, error } = await query;
       if (error) throw error;
@@ -2772,6 +2783,7 @@ export const cmsService = {
 
   async listConsultations(actor?: Partial<CmsActorLike> | null): Promise<CmsConsultation[]> {
     const resolvedActor = resolveCurrentActor(actor);
+    if (isSupabaseConfigured && !localActorHas(resolvedActor, PERMISSIONS.CONSULTATION_MANAGE)) return [];
     if (isCmsBridgeEnabled) {
       return bridgeQuery<CmsConsultation[]>(
         { table: 'consultations', order: { column: 'created_at', ascending: false } },
@@ -2784,7 +2796,8 @@ export const cmsService = {
         .select('*')
         .order('created_at', { ascending: false });
       if (error) throw error;
-      return (data || []) as CmsConsultation[];
+      const rows = (data || []) as CmsConsultation[];
+      return isStrictEmployee(resolvedActor) ? rows.filter((c) => isAssignedToEmployee(c, resolvedActor)) : rows;
     }
     if (!localActorHas(resolvedActor, PERMISSIONS.CONSULTATION_MANAGE)) return [];
     const db = loadCmsDb();
@@ -2824,7 +2837,7 @@ export const cmsService = {
     actor?: Partial<CmsActorLike> | null
   ): Promise<void> {
     assertCanAssign(actor, PERMISSIONS.CONSULTATION_MANAGE);
-    assertSupportAssignee(params.assignedTo);
+    assertSupportAssignee(params.assignedTo, INQUIRY_DEPARTMENTS);
     const payload = {
       assigned_to: params.assignedTo,
       assigned_name: params.assignedName ?? null,
@@ -2837,6 +2850,11 @@ export const cmsService = {
       );
       return;
     }
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.from('consultations').update(payload).eq('id', id).select('id').single();
+      if (error) throw error;
+      return;
+    }
     const db = loadCmsDb();
     db.consultations = db.consultations.map((c) => (c.id === id ? { ...c, ...payload } : c));
     saveCmsDb(db);
@@ -2844,6 +2862,9 @@ export const cmsService = {
 
   async deleteConsultation(id: string, actor?: Partial<CmsActorLike> | null): Promise<void> {
     assertNotEmployeeDelete(actor, PERMISSIONS.CONSULTATION_MANAGE);
+    if (resolveDepartmentCode(resolveCurrentActor(actor) as Profile) === 'sales') {
+      throw new Error('FORBIDDEN: Only the Support Team Lead or Admin can delete consultations.');
+    }
     if (isCmsBridgeEnabled) {
       await bridgeMutate({ op: 'delete', table: 'consultations', match: { id } }, actor);
       return;
@@ -2925,6 +2946,11 @@ export const cmsService = {
       );
       return;
     }
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.from('product_queries').update(payload).eq('id', id).select('id').single();
+      if (error) throw error;
+      return;
+    }
     const db = loadCmsDb();
     db.productQueries = db.productQueries.map((q) => (q.id === id ? { ...q, ...payload } : q));
     saveCmsDb(db);
@@ -2968,6 +2994,8 @@ export const cmsService = {
 
     // Asked for together. They are used in this order, and as before the first
     // one that fails ends the list with what was read until then.
+    const consultationsRead =
+      isAdmin || hasPermission(granted, PERMISSIONS.CONSULTATION_MANAGE) ? this.listConsultations(resolvedActor) : null;
     const inquiriesRead = canInquiries ? this.listInquiries(resolvedActor) : null;
     const applicationsRead = canApps ? this.listCareerApplications(undefined, resolvedActor) : null;
     const ticketsRead = canTickets
@@ -2980,7 +3008,7 @@ export const cmsService = {
         ? listBlogStates(resolvedActor)
         : this.listBlogs(resolvedActor)
       : null;
-    for (const read of [inquiriesRead, applicationsRead, ticketsRead, blogsRead]) read?.catch(() => undefined);
+    for (const read of [inquiriesRead, consultationsRead, applicationsRead, ticketsRead, blogsRead]) read?.catch(() => undefined);
 
     try {
       if (inquiriesRead) {
@@ -2996,6 +3024,22 @@ export const cmsService = {
               message: `Received from ${i.name}`,
               path: '/support/inquiries',
               time: i.created_at,
+            })
+          );
+      }
+
+      if (consultationsRead) {
+        (await consultationsRead)
+          .filter((c) => c.status === 'new')
+          .slice(0, 5)
+          .forEach((c) =>
+            items.push({
+              id: `con-${c.id}`,
+              type: 'inquiry',
+              title: 'New Consultation',
+              message: `Requested by ${c.full_name}`,
+              path: '/support/consultations',
+              time: c.created_at,
             })
           );
       }

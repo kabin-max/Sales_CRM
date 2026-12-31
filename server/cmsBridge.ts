@@ -592,9 +592,9 @@ export function filterRowsForActor(
           : [];
       case 'support_tickets':
       case 'support_ticket_messages':
-      case 'consultations':
       case 'product_queries':
         return actor.departmentCode === 'support' ? rows : [];
+      case 'consultations':
       case 'inquiries':
         return actor.departmentCode === 'support' || actor.departmentCode === 'sales'
           ? rows
@@ -639,9 +639,9 @@ export function filterRowsForActor(
         (row) => assignedTicketIds?.has(String(row.ticket_id ?? '')) ?? false,
       );
     case 'inquiries':
+    case 'consultations':
       if (actor.departmentCode !== 'support' && actor.departmentCode !== 'sales') return [];
       return rows.filter((row) => isRowAssignedToActor(row, actor));
-    case 'consultations':
     case 'product_queries':
       if (actor.departmentCode !== 'support') return [];
       return rows.filter((row) => isRowAssignedToActor(row, actor));
@@ -678,9 +678,9 @@ export function employeeCanWriteTable(
       return dept === 'hr';
     case 'support_tickets':
     case 'support_ticket_messages':
-    case 'consultations':
     case 'product_queries':
       return dept === 'support';
+    case 'consultations':
     case 'inquiries':
       return dept === 'support' || dept === 'sales';
     case 'partner_onboarding':

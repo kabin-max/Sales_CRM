@@ -214,18 +214,16 @@ export class HrContext {
   // ---- notifications ------------------------------------------------------
 
   async notify(userIds: Iterable<string | null | undefined>, type: string, title: string, body: string | null, link: string | null): Promise<void> {
-    const seen = new Set<string>();
-    for (const id of userIds) {
-      if (!id || seen.has(id) || id === this.actor.profile_id) continue;
-      seen.add(id);
-      await this.repo.insert('notifications', { user_id: id, type, title, body, link, read_at: null, created_at: this.iso() });
-    }
+    const ids = new Set([...userIds].filter((id): id is string => Boolean(id) && id !== this.actor.profile_id));
+    await Promise.all(
+      [...ids].map((id) => this.repo.insert('notifications', { user_id: id, type, title, body, link, read_at: null, created_at: this.iso() })),
+    );
   }
 
   async hrTeamIds(): Promise<string[]> {
-    const grants = await this.repo.list<RoleGrant>('hr_role_grants');
+    const [grants, directory] = await Promise.all([this.repo.list<RoleGrant>('hr_role_grants'), this.directory()]);
     const granted = new Set(grants.filter((g) => g.role === 'hr_admin' || g.role === 'recruiter').map((g) => g.profile_id));
-    return (await this.directory())
+    return directory
       .filter((p) => p.status === 'active' && (p.department_code === 'hr' || granted.has(p.id)))
       .map((p) => p.id);
   }

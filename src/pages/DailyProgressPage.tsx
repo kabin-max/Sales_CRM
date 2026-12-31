@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   CircleNotch,
   ArrowUpRight,
+  PencilSimple,
   Plus,
   Users,
   X,
@@ -289,6 +290,13 @@ export const DailyProgressPage: React.FC = () => {
     } finally {
       setSavingLog(false);
     }
+  };
+
+  const hasTodayReport = myReports.some((log) => (log.logDate || log.log_date) === todayKathmandu);
+  const openTodayReport = () => {
+    setSelectedDate(todayKathmandu);
+    setHighlightsError(null);
+    setSummaryModalOpen(true);
   };
 
   const teamMatrix = useMemo(() => {
@@ -656,18 +664,20 @@ export const DailyProgressPage: React.FC = () => {
         onLoadMore={() => void loadMyReports(myPage + 1, 'append')}
         emptyTitle="No daily reports yet"
         emptyDescription="Your submitted daily reports will appear here, newest first."
+        editableDate={todayKathmandu}
+        onEdit={openTodayReport}
         headerAction={
           <button
             type="button"
-            onClick={() => {
-              setSelectedDate(todayKathmandu);
-              setHighlightsError(null);
-              setSummaryModalOpen(true);
-            }}
+            onClick={openTodayReport}
             className="crm-btn-primary h-8 text-xs"
           >
-            <Plus aria-hidden="true" weight="bold" size={14} />
-            <span>Add Today Log</span>
+            {hasTodayReport ? (
+              <PencilSimple aria-hidden="true" weight="bold" size={14} />
+            ) : (
+              <Plus aria-hidden="true" weight="bold" size={14} />
+            )}
+            <span>{hasTodayReport ? "Edit Today's Log" : 'Add Today Log'}</span>
           </button>
         }
       />
