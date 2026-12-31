@@ -200,3 +200,22 @@ Deploy 029 after 027 and 028 (`supabase db push`); redeploy `hrms` Edge Function
 ```bash
 npx vitest run src/lib/__tests__/hrmsRecruitment.test.ts src/lib/__tests__/hrmsOnboarding.test.ts src/lib/__tests__/hrmsEnterpriseE2E.test.ts
 ```
+
+## CRM records in the database (migration 042)
+
+With `VITE_USE_SUPABASE_BACKEND=true`, leads, notes, follow-ups, clients, quotations, products,
+Finance / Support handoffs, targets and workspace requests are read from and saved to the database
+(`src/lib/crmRemote.ts`). The browser keeps only the employee directory and data without a table.
+Every action is one `crm_apply_changes` call: all of it is saved, or none, and row security decides.
+
+Do these in order; the app cannot sign in to the database until 1 and 2 are done:
+
+1. Apply `042_crm_database_storage.sql` (after 041).
+2. `supabase functions deploy crm-session --no-verify-jwt`. It uses the secrets `GOOGLE_CLIENT_ID`,
+   `ALLOWED_EMAIL_DOMAINS` and `CORS_ALLOWED_ORIGINS` (add `http://localhost:5173` or your dev address
+   to test locally). It swaps a checked Google sign-in for a database session.
+3. Build with `VITE_USE_SUPABASE_BACKEND=true`. For production, set the GitHub Actions variable of
+   that name and run the deploy workflow.
+4. Anyone whose browser has older records sees a notice with **Upload to database**. An Administrator
+   can upload records of any owner. The browser's copy is removed only when all of them are saved.
+   Price settings are not uploaded: an Administrator checks them once after the move.

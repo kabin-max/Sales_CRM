@@ -2,6 +2,7 @@ import React, { Suspense, useState, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { BrowserRecordsNotice } from './BrowserRecordsNotice';
 import { CommandPalette } from './CommandPalette';
 import { AiDailyBriefingModal } from '../dashboard/AiDailyBriefingModal';
 
@@ -114,6 +115,7 @@ export const AppLayout: React.FC = () => {
           onOpenMobileNav={() => setIsMobileNavOpen(true)}
         />
 
+        <BrowserRecordsNotice />
         <main id="main-content" className="flex-1 overflow-y-auto overflow-x-clip min-w-0">
           <Suspense
             fallback={

@@ -21,6 +21,7 @@ import {
 } from '../lib/formatters';
 import { toBikramSambat } from '../lib/nepalCalendar';
 import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const FOLLOW_UP_TYPE_LABELS: Record<string, string> = {
   call: 'Phone Call',
@@ -52,10 +53,10 @@ export const TasksPage: React.FC = () => {
     }
   };
 
-  const [activities, setActivities] = useState<Activity[]>([]);
-  const [clients, setClients] = useState<Client[]>([]);
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [activities, setActivities] = usePageState<Activity[]>('tasks:activities', []);
+  const [clients, setClients] = usePageState<Client[]>('tasks:clients', []);
+  const [leads, setLeads] = usePageState<Lead[]>('tasks:leads', []);
+  const [loading, setLoading] = usePageLoading('tasks:activities');
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
@@ -76,7 +77,7 @@ export const TasksPage: React.FC = () => {
       setLoading(true);
       setLoadError(null);
       const [allActs, allClients, allLeads] = await Promise.all([
-        crmStore.getActivities(),
+        crmStore.getFollowUpTasks(),
         crmStore.getClients(),
         crmStore.getLeads(),
       ]);

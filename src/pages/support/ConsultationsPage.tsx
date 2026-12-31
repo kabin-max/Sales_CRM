@@ -23,6 +23,7 @@ import {
 import type { Profile } from '../../types/crm';
 import type { CmsConsultation, CmsConsultationStatus } from '../../types/cms';
 import { gmailComposeUrl } from '../../lib/emailCompose';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const STATUS_OPTIONS: Array<{
   value: CmsConsultationStatus;
@@ -46,11 +47,11 @@ const ConsultationsPage: React.FC = () => {
     (isAdminProfile(profile) ||
       (isTeamLeadProfile(profile) && normalizeDepartmentCode(profile?.role) === 'support'));
 
-  const [consultations, setConsultations] = useState<CmsConsultation[]>([]);
-  const [teamMembers, setTeamMembers] = useState<Profile[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [consultations, setConsultations] = usePageState<CmsConsultation[]>('consultations:consultations', []);
+  const [teamMembers, setTeamMembers] = usePageState<Profile[]>('consultations:teamMembers', []);
+  const [selectedId, setSelectedId] = useState<string | null>(() => consultations[0]?.id ?? null);
   const { detailRef, revealDetail } = useRevealDetail<HTMLDivElement>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = usePageLoading('consultations:consultations');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');

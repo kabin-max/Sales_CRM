@@ -29,6 +29,7 @@ import {
 import type { Profile } from '../../types/crm';
 import type { CmsInquiry } from '../../types/cms';
 import { gmailComposeUrl } from '../../lib/emailCompose';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const STATUS_OPTIONS = [
   { value: 'new', label: 'New', badge: 'crm-badge-blue' },
@@ -44,11 +45,11 @@ const InquiriesPage: React.FC = () => {
   // Admin / Support Team Lead: every inquiry. Sales Team Lead: their team's.
   const canManageAll = canManageAllInquiries(profile);
 
-  const [inquiries, setInquiries] = useState<CmsInquiry[]>([]);
-  const [teamMembers, setTeamMembers] = useState<Profile[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [inquiries, setInquiries] = usePageState<CmsInquiry[]>('inquiries:inquiries', []);
+  const [teamMembers, setTeamMembers] = usePageState<Profile[]>('inquiries:teamMembers', []);
+  const [selectedId, setSelectedId] = useState<string | null>(() => inquiries[0]?.id ?? null);
   const { detailRef, revealDetail } = useRevealDetail<HTMLDivElement>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = usePageLoading('inquiries:inquiries');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');

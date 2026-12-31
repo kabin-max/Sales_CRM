@@ -23,6 +23,7 @@ import {
 import { mergeBills, money, summarize, type BillView } from '../../lib/partnerBilling/view';
 import { CurrencyCode, type HandoffTask } from '../../types/crm';
 import type { CmsPartnerProfile } from '../../types/cms';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 type BillStateFilter = 'all' | 'attention' | 'clear' | 'none';
 type ModalTab = 'bills' | 'form' | 'fields';
@@ -76,15 +77,15 @@ export const BillingPage: React.FC = () => {
   const myEmail = String(profile?.email || '').toLowerCase();
 
   const [mainTab, setMainTab] = useState<'partner' | 'crm'>('partner');
-  const [partners, setPartners] = useState<CmsPartnerProfile[]>([]);
-  const [crmBills, setCrmBills] = useState<BillRow[]>([]);
-  const [perms, setPerms] = useState<BillingPermissionSet>(NO_PERMS);
-  const [billingUnavailable, setBillingUnavailable] = useState<string | null>(null);
-  const [portalSendEnabled, setPortalSendEnabled] = useState(false);
-  const [partnersLoaded, setPartnersLoaded] = useState(false);
-  const [crmBillingTasks, setCrmBillingTasks] = useState<HandoffTask[]>([]);
-  const [followupDays, setFollowupDays] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [partners, setPartners] = usePageState<CmsPartnerProfile[]>('billing:partners', []);
+  const [crmBills, setCrmBills] = usePageState<BillRow[]>('billing:crmBills', []);
+  const [perms, setPerms] = usePageState<BillingPermissionSet>('billing:perms', NO_PERMS);
+  const [billingUnavailable, setBillingUnavailable] = usePageState<string | null>('billing:billingUnavailable', null);
+  const [portalSendEnabled, setPortalSendEnabled] = usePageState('billing:portalSendEnabled', false);
+  const [partnersLoaded, setPartnersLoaded] = usePageState('billing:partnersLoaded', false);
+  const [crmBillingTasks, setCrmBillingTasks] = usePageState<HandoffTask[]>('billing:crmBillingTasks', []);
+  const [followupDays, setFollowupDays] = usePageState<number | null>('billing:followupDays', null);
+  const [loading, setLoading] = usePageLoading('billing:followupDays');
 
   // Partner list filters
   const [search, setSearch] = useState('');

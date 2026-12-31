@@ -65,6 +65,7 @@ import type {
   CmsProductQuery,
   CmsSupportTicket,
 } from '../types/cms';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 export type WorkspaceViewKind =
   | 'admin-overview'
@@ -123,32 +124,40 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
   const isAdmin = isAdminProfile(profile);
   const todayStr = getKathmanduDateString();
 
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [clients, setClients] = useState<Client[]>([]);
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [handoffs, setHandoffs] = useState<HandoffTask[]>([]);
-  const [dailyLogs, setDailyLogs] = useState<Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [cmsBlogs, setCmsBlogs] = useState<CmsBlogPost[]>([]);
-  const [cmsCareers, setCmsCareers] = useState<CmsCareer[]>([]);
-  const [cmsApplications, setCmsApplications] = useState<CmsCareerApplication[]>([]);
-  const [cmsPartners, setCmsPartners] = useState<CmsPartnerLogo[]>([]);
-  const [cmsPartnerProfiles, setCmsPartnerProfiles] = useState<CmsPartnerProfile[]>([]);
-  const [cmsReviews, setCmsReviews] = useState<CmsPartnerReview[]>([]);
-  const [cmsInquiries, setCmsInquiries] = useState<CmsInquiry[]>([]);
-  const [cmsTickets, setCmsTickets] = useState<CmsSupportTicket[]>([]);
-  const [cmsConsultations, setCmsConsultations] = useState<CmsConsultation[]>([]);
-  const [cmsProductQueries, setCmsProductQueries] = useState<CmsProductQuery[]>([]);
-  const [escalatedTicketsCount, setEscalatedTicketsCount] = useState(0);
-  const [leaveQueue, setLeaveQueue] = useState<WorkspaceLeaveItem[]>([]);
-  const [myLeaves, setMyLeaves] = useState<WorkspaceLeaveItem[]>([]);
+  const [profiles, setProfiles] = usePageState<Profile[]>(`workspace:profiles:${view}`, []);
+  const [clients, setClients] = usePageState<Client[]>(`workspace:clients:${view}`, []);
+  const [leads, setLeads] = usePageState<Lead[]>(`workspace:leads:${view}`, []);
+  const [handoffs, setHandoffs] = usePageState<HandoffTask[]>(`workspace:handoffs:${view}`, []);
+  const [dailyLogs, setDailyLogs] = usePageState<Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>>(`workspace:dailyLogs:${view}`, []);
+  const [auditLogs, setAuditLogs] = usePageState<AuditLog[]>(`workspace:auditLogs:${view}`, []);
+  const [cmsBlogs, setCmsBlogs] = usePageState<CmsBlogPost[]>(`workspace:cmsBlogs:${view}`, []);
+  const [cmsCareers, setCmsCareers] = usePageState<CmsCareer[]>(`workspace:cmsCareers:${view}`, []);
+  const [cmsApplications, setCmsApplications] = usePageState<CmsCareerApplication[]>(`workspace:cmsApplications:${view}`, []);
+  const [cmsPartners, setCmsPartners] = usePageState<CmsPartnerLogo[]>(`workspace:cmsPartners:${view}`, []);
+  const [cmsPartnerProfiles, setCmsPartnerProfiles] = usePageState<CmsPartnerProfile[]>(`workspace:cmsPartnerProfiles:${view}`, []);
+  const [cmsReviews, setCmsReviews] = usePageState<CmsPartnerReview[]>(`workspace:cmsReviews:${view}`, []);
+  const [cmsInquiries, setCmsInquiries] = usePageState<CmsInquiry[]>(`workspace:cmsInquiries:${view}`, []);
+  const [cmsTickets, setCmsTickets] = usePageState<CmsSupportTicket[]>(`workspace:cmsTickets:${view}`, []);
+  const [cmsConsultations, setCmsConsultations] = usePageState<CmsConsultation[]>(`workspace:cmsConsultations:${view}`, []);
+  const [cmsProductQueries, setCmsProductQueries] = usePageState<CmsProductQuery[]>(`workspace:cmsProductQueries:${view}`, []);
+  const [escalatedTicketsCount, setEscalatedTicketsCount] = usePageState(`workspace:escalatedTicketsCount:${view}`, 0);
+  const [leaveQueue, setLeaveQueue] = usePageState<WorkspaceLeaveItem[]>(`workspace:leaveQueue:${view}`, []);
+  const [myLeaves, setMyLeaves] = usePageState<WorkspaceLeaveItem[]>(`workspace:myLeaves:${view}`, []);
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveStart, setLeaveStart] = useState(() => nextWorkingLeaveDate(todayStr));
   const [leaveDays, setLeaveDays] = useState('1');
-  const [allRequests, setAllRequests] = useState<WorkspaceRequestItem[]>([]);
-  const [emailRequests, setEmailRequests] = useState<EmailProvisioningRequest[]>([]);
+  const [allRequests, setAllRequests] = usePageState<WorkspaceRequestItem[]>(`workspace:allRequests:${view}`, []);
+  const [emailRequests, setEmailRequests] = usePageState<EmailProvisioningRequest[]>(`workspace:emailRequests:${view}`, []);
   const [isRequestEmailOpen, setIsRequestEmailOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  // The last list each view loads tells whether it has been loaded before.
+  const lastList = view === 'me-leave'
+    ? 'myLeaves'
+    : view.startsWith('hr-')
+      ? 'emailRequests'
+      : view.startsWith('marketing-') || view === 'sales-partner-onboarding'
+        ? 'cmsPartners'
+        : 'cmsProductQueries';
+  const [loading, setLoading, refreshing] = usePageLoading(`workspace:${lastList}:${view}`);
   const [overviewError, setOverviewError] = useState<string | null>(null);
 
   const loadWorkspaceData = useCallback(
@@ -620,7 +629,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
             <button
               type="button"
               onClick={() => void loadWorkspaceData()}
-              disabled={loading}
+              disabled={refreshing}
               className="crm-btn-secondary h-8"
               title="Refresh overview"
             >
@@ -628,7 +637,7 @@ export const DepartmentWorkspacePage: React.FC<DepartmentWorkspacePageProps> = (
                 aria-hidden="true"
                 weight="bold"
                 size={13}
-                className={loading ? 'animate-spin' : ''}
+                className={refreshing ? 'animate-spin' : ''}
               />
               <span>Refresh</span>
             </button>

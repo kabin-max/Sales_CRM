@@ -124,10 +124,9 @@ describe('Lead Pipeline calendar — Phase C', () => {
     });
 
     const events = await crmStore.getLeadCalendar();
-    const event = events.find(
-      (item) => item.leadId === lead.id && item.sourceType === 'followup'
-    );
-    expect(event).toBeTruthy();
+    const mine = events.filter((item) => item.leadId === lead.id);
+    expect(mine).toHaveLength(1); // the task only, not the lead's date as well
+    const [event] = mine;
     expect(event?.date).toBe(futureKey(2));
     expect(event?.ownerId).toBe(TEST_USERS.SALES_SITA);
   });

@@ -51,6 +51,7 @@ import {
   type TeamDepartmentFilter,
   type TeamStatusFilter,
 } from '../../lib/teamFilters';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const ROLE_DISPLAY_NAMES: Record<UserRole, string> = {
   admin: 'Admin',
@@ -67,11 +68,11 @@ export const TeamPage: React.FC = () => {
   const { profile: currentUserProfile } = useAuth();
   const { showToast } = useToast();
 
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [performanceList, setPerformanceList] = useState<SalesPersonPerformance[]>([]);
-  const [emailRequests, setEmailRequests] = useState<EmailProvisioningRequest[]>([]);
+  const [profiles, setProfiles] = usePageState<Profile[]>('team:profiles', []);
+  const [performanceList, setPerformanceList] = usePageState<SalesPersonPerformance[]>('team:performanceList', []);
+  const [emailRequests, setEmailRequests] = usePageState<EmailProvisioningRequest[]>('team:emailRequests', []);
   const [showRequestHistory, setShowRequestHistory] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = usePageLoading('team:profiles');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);

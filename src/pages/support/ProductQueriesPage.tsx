@@ -24,6 +24,7 @@ import {
 import type { Profile } from '../../types/crm';
 import type { CmsProductQuery } from '../../types/cms';
 import { gmailComposeUrl } from '../../lib/emailCompose';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const STATUS_OPTIONS = [
   { value: 'new', label: 'New', badge: 'crm-badge-blue' },
@@ -42,11 +43,11 @@ const ProductQueriesPage: React.FC = () => {
     (isAdminProfile(profile) ||
       (isTeamLeadProfile(profile) && normalizeDepartmentCode(profile?.role) === 'support'));
 
-  const [queries, setQueries] = useState<CmsProductQuery[]>([]);
-  const [teamMembers, setTeamMembers] = useState<Profile[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [queries, setQueries] = usePageState<CmsProductQuery[]>('product-queries:queries', []);
+  const [teamMembers, setTeamMembers] = usePageState<Profile[]>('product-queries:teamMembers', []);
+  const [selectedId, setSelectedId] = useState<string | null>(() => queries[0]?.id ?? null);
   const { detailRef, revealDetail } = useRevealDetail<HTMLDivElement>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = usePageLoading('product-queries:queries');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');

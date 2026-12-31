@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   CircleNotch,
@@ -20,6 +20,7 @@ import {
 import { getKathmanduDateString } from '../lib/formatters';
 import { normalizeDepartmentCode, resolveOrgRole } from '../lib/rbac';
 import { DailyReportHistory } from '../components/daily-progress/DailyReportHistory';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const HISTORY_PAGE_SIZE = 5;
 
@@ -34,18 +35,23 @@ function activityDayKey(iso?: string | null): string {
 export const DailyProgressPage: React.FC = () => {
   const { user, profile } = useAuth();
   const { showToast } = useToast();
+  const todayKathmandu = getKathmanduDateString();
+  const [selectedDate, setSelectedDate] = useState(todayKathmandu);
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activities, setActivities] = useState<Activity[]>([]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [dailyLogs, setDailyLogs] = useState<DailyProgressLog[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [activities, setActivities] = usePageState<Activity[]>('daily:activities', []);
+  const [profiles, setProfiles] = usePageState<Profile[]>('daily:profiles', []);
+  const [dailyLogs, setDailyLogs] = usePageState<DailyProgressLog[]>(`daily:dailyLogs:${selectedDate}`, []);
+  const [loading, setLoading] = usePageLoading(`daily:dailyLogs:${selectedDate}`);
   const [savingLog, setSavingLog] = useState(false);
   const [summaryModalOpen, setSummaryModalOpen] = useState(false);
 
   const [highlights, setHighlights] = useState('');
+  const [highlightsError, setHighlightsError] = useState<string | null>(null);
   const [blockers, setBlockers] = useState('');
   const [tomorrowPriorities, setTomorrowPriorities] = useState('');
+  /** The saved report the form was last filled from. */
+  const filledFrom = useRef<{ date: string; highlights: string; blockers: string; tomorrowPriorities: string } | null>(null);
 
   const orgRole = resolveOrgRole(profile);
   const isAdmin = orgRole === 'admin';
@@ -55,8 +61,6 @@ export const DailyProgressPage: React.FC = () => {
   // Admins read anyone's report history; Team Leads read their own team's.
   // The service re-checks this scope on every request.
   const canViewMemberReports = isAdmin || orgRole === 'team_lead';
-  const todayKathmandu = getKathmanduDateString();
-  const [selectedDate, setSelectedDate] = useState(todayKathmandu);
   const isToday = selectedDate === todayKathmandu;
   // Reports may be viewed for up to 30 days in the past; future dates are blocked.
   const minSelectableDate = (() => {
@@ -96,14 +100,19 @@ export const DailyProgressPage: React.FC = () => {
       setProfiles(allProfiles);
 
       const myLog = mySelectedLog.logs.find((l) => (l.userId || l.user_id) === user?.id);
-      if (myLog) {
-        setHighlights(myLog.highlights || myLog.summary_note || '');
-        setBlockers(myLog.blockers || '');
-        setTomorrowPriorities(myLog.tomorrowPriorities || '');
-      } else {
-        setHighlights('');
-        setBlockers('');
-        setTomorrowPriorities('');
+      const saved = {
+        date: selectedDate,
+        highlights: myLog?.highlights || myLog?.summary_note || '',
+        blockers: myLog?.blockers || '',
+        tomorrowPriorities: myLog?.tomorrowPriorities || '',
+      };
+      // This also runs when other records change: only a different saved report
+      // may replace what the person is typing.
+      if (JSON.stringify(saved) !== JSON.stringify(filledFrom.current)) {
+        filledFrom.current = saved;
+        setHighlights(saved.highlights);
+        setBlockers(saved.blockers);
+        setTomorrowPriorities(saved.tomorrowPriorities);
       }
 
       // Team matrix is a separate, explicitly scoped read for admins/TLs.
@@ -233,11 +242,9 @@ export const DailyProgressPage: React.FC = () => {
   );
 
   const userTodayMetrics = useMemo(() => {
-    const userActs = activities.filter((a) => {
-      const isMyAct = a.performedBy === user?.id;
-      const actDate = activityDayKey(a.activityDate);
-      return isMyAct && actDate === selectedDate;
-    });
+    const userActs = activities.filter(
+      (a) => a.performedBy === user?.id && activityDayKey(a.activityDate) === selectedDate
+    );
 
     const callsCount = userActs.filter((a) => a.type === ActivityType.CALL).length;
     const meetingsCount = userActs.filter((a) => a.type === ActivityType.MEETING).length;
@@ -254,6 +261,11 @@ export const DailyProgressPage: React.FC = () => {
   const handleSubmitCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !isToday) return;
+    if (highlights.trim().length < 5) {
+      setHighlightsError('Write a short summary of your day (at least 5 characters).');
+      document.getElementById('daily-highlights')?.focus();
+      return;
+    }
 
     try {
       setSavingLog(true);
@@ -262,7 +274,7 @@ export const DailyProgressPage: React.FC = () => {
         logDate: selectedDate,
         callsCount: userTodayMetrics.callsCount,
         meetingsCount: userTodayMetrics.meetingsCount,
-        highlights: highlights.trim() || undefined,
+        highlights: highlights.trim(),
         blockers: blockers.trim() || undefined,
         tomorrowPriorities: tomorrowPriorities.trim() || undefined,
       });
@@ -288,12 +300,10 @@ export const DailyProgressPage: React.FC = () => {
       return normalizeDepartmentCode(p.department_code ?? p.role) === viewerDept;
     });
 
+    const dayActs = activities.filter((a) => activityDayKey(a.activityDate) === selectedDate);
+
     return scopedProfiles.map((p) => {
-      const repActs = activities.filter((a) => {
-        const isRep = a.performedBy === p.id;
-        const actDate = activityDayKey(a.activityDate);
-        return isRep && actDate === selectedDate;
-      });
+      const repActs = dayActs.filter((a) => a.performedBy === p.id);
 
       const calls = repActs.filter((a) => a.type === ActivityType.CALL).length;
       const meetings = repActs.filter((a) => a.type === ActivityType.MEETING).length;
@@ -436,11 +446,22 @@ export const DailyProgressPage: React.FC = () => {
                     id="daily-highlights"
                     rows={3}
                     value={highlights}
-                    onChange={(e) => setHighlights(e.target.value)}
+                    onChange={(e) => {
+                      setHighlights(e.target.value);
+                      setHighlightsError(null);
+                    }}
                     readOnly={!isToday}
+                    aria-required="true"
+                    aria-invalid={Boolean(highlightsError)}
+                    aria-describedby={highlightsError ? 'daily-highlights-error' : undefined}
                     placeholder="Sent revised quote, confirmed kickoff..."
                     className="crm-textarea"
                   />
+                  {highlightsError && (
+                    <p id="daily-highlights-error" role="alert" className="mt-1 text-xs text-rose-600">
+                      {highlightsError}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -640,6 +661,7 @@ export const DailyProgressPage: React.FC = () => {
             type="button"
             onClick={() => {
               setSelectedDate(todayKathmandu);
+              setHighlightsError(null);
               setSummaryModalOpen(true);
             }}
             className="crm-btn-primary h-8 text-xs"

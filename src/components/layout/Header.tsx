@@ -228,11 +228,14 @@ export const Header: React.FC<HeaderProps> = ({ onOpenCommandPalette, onOpenMobi
     const poll = window.setInterval(() => {
       if (document.visibilityState === 'visible') handleRefresh();
     }, 60_000);
-    document.addEventListener('visibilitychange', handleRefresh);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') handleRefresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
 
     return () => {
       window.clearInterval(poll);
-      document.removeEventListener('visibilitychange', handleRefresh);
+      document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('cms-data-updated', handleRefresh);
       window.removeEventListener('crm-data-updated', handleRefresh);
       if (channel && rtClient) {

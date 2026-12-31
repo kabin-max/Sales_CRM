@@ -13,6 +13,7 @@ import { useToast } from '../../context/ToastContext';
 import { cmsService } from '../../lib/cmsService';
 import { cmsRealtimeClient, isSupabaseConfigured, supabase } from '../../lib/supabase';
 import type { CmsSupportTicket, CmsSupportTicketStatus } from '../../types/cms';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const CATEGORIES = [
   { value: 'all', label: 'All Categories' },
@@ -46,8 +47,8 @@ const SupportTicketsPage: React.FC = () => {
   const { showToast } = useToast();
   const navigate = useNavigate();
 
-  const [tickets, setTickets] = useState<CmsSupportTicket[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [tickets, setTickets] = usePageState<CmsSupportTicket[]>('tickets:tickets', []);
+  const [loading, setLoading] = usePageLoading('tickets:tickets');
   const [refreshing, setRefreshing] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState<string>('all');

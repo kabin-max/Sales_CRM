@@ -83,16 +83,20 @@ export const Badge: React.FC<{ tone?: 'neutral' | 'blue' | 'amber' | 'emerald' |
 // ---- data loading ----------------------------------------------------------------
 
 /** Loads data, reloads after any HRMS change in this tab, and exposes errors. */
-export function useHrLoad<T>(load: () => Promise<T>, deps: React.DependencyList): {
+/** `pageKey`: show what this list had last time while it is read again. Not for forms. */
+export function useHrLoad<T>(load: () => Promise<T>, deps: React.DependencyList, pageKey?: string): {
   data: T | null;
   error: string | null;
   loading: boolean;
   reload: () => void;
   setData: (d: T) => void;
 } {
-  const [data, setData] = useState<T | null>(null);
+  const mount = useId();
+  const key = pageKey ? `hr:${pageKey}:${JSON.stringify(deps)}` : null;
+  const [kept, setKept] = usePageState<T | null>(key ?? mount, null);
+  const [fresh, setFresh] = useState<T | null>(null);
+  const [firstLoad, setKeptLoading] = usePageLoading(key ?? mount);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const seq = useRef(0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const run = useCallback(load, deps);

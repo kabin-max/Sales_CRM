@@ -35,6 +35,7 @@ import { CurrencyCode, DepartmentCode, IncentiveRequest, Profile, SalesPersonPer
 import { OvertimeReviewSection } from './hr/workspace/OvertimeSections';
 import { WorkingTimeSection } from './hr/workspace/WorkingTimeSection';
 import { SetTargetModal } from '../components/admin/SetTargetModal';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 type WorkspaceTab = 'members' | 'progress' | 'approvals';
 
@@ -102,13 +103,13 @@ export const TeamLeadWorkspacePage: React.FC = () => {
 
   const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(searchParams.get('tab') === 'approvals' ? 'approvals' : 'members');
-  const [loading, setLoading] = useState(true);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [performanceList, setPerformanceList] = useState<SalesPersonPerformance[]>([]);
-  const [dailyLogs, setDailyLogs] = useState<Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>>([]);
-  const [leaveItems, setLeaveItems] = useState<LeaveApprovalItem[]>([]);
-  const [incentiveItems, setIncentiveItems] = useState<IncentiveRequest[]>([]);
-  const [overtimeItems, setOvertimeItems] = useState<OvertimeRequestView[]>([]);
+  const [loading, setLoading] = usePageLoading('team-workspace:incentiveItems');
+  const [profiles, setProfiles] = usePageState<Profile[]>('team-workspace:profiles', []);
+  const [performanceList, setPerformanceList] = usePageState<SalesPersonPerformance[]>('team-workspace:performanceList', []);
+  const [dailyLogs, setDailyLogs] = usePageState<Awaited<ReturnType<typeof crmStore.getDailyProgressLogs>>>('team-workspace:dailyLogs', []);
+  const [leaveItems, setLeaveItems] = usePageState<LeaveApprovalItem[]>('team-workspace:leaveItems', []);
+  const [incentiveItems, setIncentiveItems] = usePageState<IncentiveRequest[]>('team-workspace:incentiveItems', []);
+  const [overtimeItems, setOvertimeItems] = usePageState<OvertimeRequestView[]>('team-workspace:overtimeItems', []);
   const [selectedMemberId, setSelectedMemberId] = useState<string>('all');
   const [targetModalState, setTargetModalState] = useState<{
     profile: Profile;

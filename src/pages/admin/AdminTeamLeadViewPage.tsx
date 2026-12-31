@@ -21,6 +21,7 @@ import {
   type TrackedTaskState,
 } from '../../lib/departmentTaskBoard';
 import type { DepartmentCode, Profile } from '../../types/crm';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 type ReportDepartment = Exclude<DepartmentCode, 'admin'>;
 
@@ -209,9 +210,9 @@ export const AdminTeamLeadViewPage: React.FC = () => {
   const { showToast } = useToast();
   const dept = TEAM_LEAD_VIEW_DEPARTMENTS.find((d) => d.code === department)?.code;
 
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [tasks, setTasks] = useState<TrackedTask[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [profiles, setProfiles] = usePageState<Profile[]>(`team-lead-view:profiles:${dept ?? ''}`, []);
+  const [tasks, setTasks] = usePageState<TrackedTask[]>(`team-lead-view:tasks:${dept ?? ''}`, []);
+  const [loading, setLoading] = usePageLoading(`team-lead-view:tasks:${dept ?? ''}`);
   const [stateFilter, setStateFilter] = useState<'all' | TrackedTaskState>('all');
   const [memberFilter, setMemberFilter] = useState('all');
   const [viewingMember, setViewingMember] = useState<Profile | null>(null);
@@ -240,7 +241,7 @@ export const AdminTeamLeadViewPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [dept, profile, showToast]);
+  }, [dept, profile, showToast, setProfiles, setTasks, setLoading]);
 
   const members = useMemo(() => {
     if (!dept) return [];

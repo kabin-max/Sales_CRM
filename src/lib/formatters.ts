@@ -43,14 +43,30 @@ export function formatCurrency(amount: number, currency: CurrencyCode): string {
   return formatNpr(amount);
 }
 
+// Creating an Intl formatter costs far more than using one, and lists format
+// thousands of dates, so each formatter is created once.
+const KATHMANDU_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kathmandu',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const KATHMANDU_DATE_TIME = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Kathmandu',
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+const KATHMANDU_TIME = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Kathmandu',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+const SHORT_DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
 export function getKathmanduDateString(date: Date = new Date()): string {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kathmandu',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  return formatter.format(date);
+  return KATHMANDU_DAY.format(date);
 }
 
 /**
@@ -91,24 +107,14 @@ export function formatKathmanduDateTime(iso?: string | null): string {
   if (!iso) return 'Not set';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return 'Not set';
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kathmandu',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(parsed);
+  return KATHMANDU_DATE_TIME.format(parsed);
 }
 
 export function formatKathmanduTime(iso?: string | null): string {
   if (!iso) return '';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return '';
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kathmandu',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(parsed);
+  return KATHMANDU_TIME.format(parsed);
 }
 
 export type FollowUpDueStatus = 'completed' | 'overdue' | 'today' | 'upcoming';
@@ -159,24 +165,14 @@ export function formatShortDate(isoOrDate?: string | null): string {
   if (!isoOrDate) return 'Not set';
   const parsed = isoOrDate.length === 10 ? new Date(`${isoOrDate}T00:00:00`) : new Date(isoOrDate);
   if (Number.isNaN(parsed.getTime())) return 'Not set';
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  }).format(parsed);
+  return SHORT_DATE.format(parsed);
 }
 
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return 'Never';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return 'Never';
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kathmandu',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(parsed);
+  return KATHMANDU_DATE_TIME.format(parsed);
 }
 
 export function formatDurationSeconds(seconds?: number | null): string {

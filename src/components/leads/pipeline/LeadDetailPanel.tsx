@@ -27,7 +27,8 @@ import {
   type LeadTimelineItem,
   type Profile,
 } from '@/types/crm';
-import { formatKathmanduDateTime } from '@/lib/formatters';
+import { formatKathmanduDateTime, formatNpr } from '@/lib/formatters';
+import { LEAD_STATUS_CHANCE, leadFullValueNpr, leadSimulatedValueNpr } from '@/lib/leadValue';
 import { FollowUpSection } from './FollowUpSection';
 import { ActivityTimeline } from './ActivityTimeline';
 
@@ -453,6 +454,12 @@ export const LeadDetailPanel: React.FC<LeadDetailPanelProps> = ({
                       )
                     }
                   />
+                  {leadFullValueNpr(draft) > 0 && LEAD_STATUS_CHANCE[draft.status] > 0 && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Counts as {formatNpr(leadSimulatedValueNpr(draft))} (
+                      {Math.round(LEAD_STATUS_CHANCE[draft.status] * 100)}%) in Simulated Earnings.
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className={labelClass}>Owner</label>

@@ -149,6 +149,8 @@ export function saveCmsDb(db: CmsLocalDatabase): void {
 }
 
 function emitCmsUpdated(): void {
+  // Answers asked for before this change must not be given to anyone asking after it.
+  queriesUnderWay.clear();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cms-data-updated'));
   }
@@ -396,6 +398,15 @@ async function callCmsBridge<T>(
   return json;
 }
 
+/**
+ * Queries that just started, so the header, sidebar and page asking the same
+ * thing at once share one request. Only a query started within SHARE_MS is
+ * shared: news of a change takes longer to arrive, so whoever asks because of
+ * that news never gets an answer from before the change.
+ */
+const SHARE_MS = 100;
+const queriesUnderWay = new Map<string, { startedAt: number; answer: Promise<unknown> }>();
+
 async function bridgeQuery<T>(
   params: {
     table: string;
@@ -408,8 +419,39 @@ async function bridgeQuery<T>(
   },
   actor?: Partial<CmsActorLike> | null
 ): Promise<T> {
-  const res = await callCmsBridge<{ data: T }>({ action: 'query', ...params }, actor);
-  return res.data;
+  // The headers carry the session, so two people never share an answer.
+  const key = JSON.stringify([getBridgeHeaders(actor), params]);
+  const shared = queriesUnderWay.get(key);
+  // Every caller gets its own copy, so none can change another's rows.
+  if (shared && Date.now() - shared.startedAt < SHARE_MS) return structuredClone((await shared.answer) as T);
+  const answer = callCmsBridge<{ data: T }>({ action: 'query', ...params }, actor).then((res) => res.data);
+  const entry = { startedAt: Date.now(), answer };
+  queriesUnderWay.set(key, entry);
+  try {
+    return structuredClone(await answer);
+  } finally {
+    if (queriesUnderWay.get(key) === entry) queriesUnderWay.delete(key);
+  }
+}
+
+/** Escalated tickets only, without their messages: for the sidebar count and the bell. */
+function listEscalatedTickets(actor: Partial<CmsActorLike> | null): Promise<CmsSupportTicket[]> {
+  return bridgeQuery<CmsSupportTicket[]>(
+    { table: 'support_tickets', eq: { status: 'escalated' }, order: { column: 'last_message_at', ascending: false } },
+    actor
+  );
+}
+
+/** Every blog without its article text: for the bell. The bridge adds the CRM review state. */
+function listBlogStates(actor: Partial<CmsActorLike> | null): Promise<CmsBlogPost[]> {
+  return bridgeQuery<CmsBlogPost[]>(
+    {
+      table: 'blogs',
+      select: 'id, title, status, author_name, created_at',
+      order: { column: 'created_at', ascending: false },
+    },
+    actor
+  );
 }
 
 async function bridgeMutate<T>(
@@ -2099,8 +2141,7 @@ export const cmsService = {
   async getEscalatedTicketCount(actor?: Partial<CmsActorLike> | null): Promise<number> {
     if (isCmsBridgeEnabled) {
       try {
-        const list = await this.listSupportTickets(actor);
-        return list.filter((t) => t.status === 'escalated').length;
+        return (await listEscalatedTickets(resolveCurrentActor(actor))).length;
       } catch {
         return 0;
       }
@@ -2925,9 +2966,25 @@ export const cmsService = {
       hasPermission(granted, [PERMISSIONS.BLOG_WRITE, PERMISSIONS.BLOG_PUBLISH], 'any');
     const canTickets = isAdmin || hasPermission(granted, PERMISSIONS.TICKET_MANAGE);
 
+    // Asked for together. They are used in this order, and as before the first
+    // one that fails ends the list with what was read until then.
+    const inquiriesRead = canInquiries ? this.listInquiries(resolvedActor) : null;
+    const applicationsRead = canApps ? this.listCareerApplications(undefined, resolvedActor) : null;
+    const ticketsRead = canTickets
+      ? isCmsBridgeEnabled
+        ? listEscalatedTickets(resolvedActor)
+        : this.listSupportTickets(resolvedActor)
+      : null;
+    const blogsRead = canBlogs
+      ? isCmsBridgeEnabled
+        ? listBlogStates(resolvedActor)
+        : this.listBlogs(resolvedActor)
+      : null;
+    for (const read of [inquiriesRead, applicationsRead, ticketsRead, blogsRead]) read?.catch(() => undefined);
+
     try {
-      if (canInquiries) {
-        const inqs = await this.listInquiries(resolvedActor);
+      if (inquiriesRead) {
+        const inqs = await inquiriesRead;
         inqs
           .filter((i) => i.status === 'new' || i.status === 'assigned')
           .slice(0, 5)
@@ -2943,8 +3000,8 @@ export const cmsService = {
           );
       }
 
-      if (canApps) {
-        const apps = await this.listCareerApplications(undefined, resolvedActor);
+      if (applicationsRead) {
+        const apps = await applicationsRead;
         apps
           .filter((a) => !a.status || a.status === 'New')
           .slice(0, 5)
@@ -2960,8 +3017,8 @@ export const cmsService = {
           );
       }
 
-      if (canTickets) {
-        const tcks = await this.listSupportTickets(resolvedActor);
+      if (ticketsRead) {
+        const tcks = await ticketsRead;
         tcks
           .filter((t) => t.status === 'escalated')
           .slice(0, 5)
@@ -2977,8 +3034,8 @@ export const cmsService = {
           );
       }
 
-      if (canBlogs) {
-        const blogs = await this.listBlogs(resolvedActor);
+      if (blogsRead) {
+        const blogs = await blogsRead;
         const changedAt = (b: CmsBlogPost) => b.submitted_at || b.updated_at || b.created_at;
         if (canActorPublishBlog(resolvedActor as Profile)) {
           // Lead Marketer / Admin: edits to live posts waiting for approval.

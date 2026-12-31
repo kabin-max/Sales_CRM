@@ -53,14 +53,27 @@ export const RecruitmentLayout: React.FC = () => {
 
   if (session && !canOpenRecruitment(session.me, isTeamLead)) return <Navigate to="/" replace />;
 
-  // A hidden tab's address must not open its screen either.
-  const tab = TABS.find((t) => t.to === pathname.replace(/\/+$/, ''));
-  if (session && tab && !tab.show(session)) return <Navigate to="/hr/recruitment" replace />;
+  // A hidden tab's address must not open its screen either: send the person
+  // home, as for any other page they may not open. The "new job" form follows its
+  // tab, but single records stay open: interviewers and hiring managers reach
+  // their own, and the server checks each one.
+  const tabPath = pathname.replace(/\/+$/, '').replace(/\/new$/, '');
+  const tab = TABS.find((t) => t.to === tabPath);
+  if (session && tab && !tab.show(session)) return <Navigate to="/" replace />;
 
   if (!session) {
     return (
       <div className="crm-page">
-        <div className="crm-card">{error && !loading ? <ErrorState message={error} onRetry={reload} /> : <Loading />}</div>
+        <div className="crm-card">
+          {error && !loading ? (
+            <ErrorState message={error} onRetry={reload} />
+          ) : (
+            <>
+              <p role="status" className="px-4 pt-4 text-xs text-slate-500">Checking your access…</p>
+              <Loading />
+            </>
+          )}
+        </div>
       </div>
     );
   }
