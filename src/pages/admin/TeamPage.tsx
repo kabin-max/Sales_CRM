@@ -43,6 +43,7 @@ import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
 import { AddUserModal } from '../../components/admin/AddUserModal';
 import { SetTargetModal } from '../../components/admin/SetTargetModal';
 import { ProvisionEmailModal } from '../../components/admin/ProvisionEmailModal';
+import { emailRequestNote } from '../../lib/emailRequestNote';
 import {
   filterTeamProfiles,
   parseTeamDepartmentFilter,
@@ -338,7 +339,7 @@ export const TeamPage: React.FC = () => {
                         <div className="font-semibold text-slate-900">{req.full_name}</div>
                         <div className="text-[11px] text-slate-500">
                           {req.job_title || 'New Employee'}
-                          {req.notes ? ` · ${req.notes}` : ''}
+                          {emailRequestNote(req.notes) ? ` · ${emailRequestNote(req.notes)}` : ''}
                         </div>
                       </td>
                       <td className="font-mono text-xs text-slate-800">

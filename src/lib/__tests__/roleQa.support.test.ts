@@ -859,24 +859,24 @@ describe('5a. Tickets: writes', () => {
   it("Support Employee CANNOT change status of / reply to another employee's ticket", async () => {
     actAs(supEmpA);
     const tB = loadCmsDb().supportTickets.find((t) => t.id === 'tck-b')!;
-    await expect(cmsService.updateSupportTicketStatus(tB, 'closed', supEmpA.email)).rejects.toThrow(/FORBIDDEN/);
+    await expect(cmsService.updateSupportTicketStatus(tB, 'closed')).rejects.toThrow(/FORBIDDEN/);
     await expect(
-      cmsService.sendSupportReply({ ticket: tB, message: 'hijack', actorId: SUP_EMP_A, actorEmail: supEmpA.email }),
+      cmsService.sendSupportReply({ ticket: tB, message: 'hijack', actorId: SUP_EMP_A }),
     ).rejects.toThrow(/FORBIDDEN/);
   });
 
   it('Sales employee CANNOT close a support ticket', async () => {
     actAs(salesEmp);
     const t = loadCmsDb().supportTickets.find((x) => x.id === 'tck-a')!;
-    await expect(cmsService.updateSupportTicketStatus(t, 'closed', salesEmp.email)).rejects.toThrow(/FORBIDDEN/);
+    await expect(cmsService.updateSupportTicketStatus(t, 'closed')).rejects.toThrow(/FORBIDDEN/);
   });
 
   it('Support Employee CAN work their own ticket (status + reply)', async () => {
     actAs(supEmpA);
     const tA = loadCmsDb().supportTickets.find((t) => t.id === 'tck-a')!;
-    const { updates } = await cmsService.updateSupportTicketStatus(tA, 'in_progress', supEmpA.email);
+    const { updates } = await cmsService.updateSupportTicketStatus(tA, 'in_progress');
     expect(updates.status).toBe('in_progress');
-    const { message } = await cmsService.sendSupportReply({ ticket: tA, message: 'On it', actorId: SUP_EMP_A, actorEmail: supEmpA.email });
+    const { message } = await cmsService.sendSupportReply({ ticket: tA, message: 'On it', actorId: SUP_EMP_A });
     expect(message.ticket_id).toBe('tck-a');
   });
 });

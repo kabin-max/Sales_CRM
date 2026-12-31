@@ -259,6 +259,8 @@ export interface CmsSupportTicket {
   status: CmsSupportTicketStatus;
   handler_mode: 'ai' | 'human';
   assigned_admin_email?: string | null;
+  /** When someone else gave the ticket to its current agent (kept by the CRM). */
+  assigned_at?: string | null;
   assigned_to?: string | null;
   assigned_name?: string | null;
   escalation_reason?: string | null;

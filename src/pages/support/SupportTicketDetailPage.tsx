@@ -158,7 +158,7 @@ const SupportTicketDetailPage: React.FC = () => {
     try {
       const { updates, systemMessage } = await cmsService.takeOverSupportTicketFromAi(
         ticket,
-        profile?.email
+        profile
       );
       setTicket((prev) => (prev ? { ...prev, ...updates } : prev));
       if (systemMessage) {
@@ -180,8 +180,7 @@ const SupportTicketDetailPage: React.FC = () => {
     try {
       const { updates, systemMessage } = await cmsService.updateSupportTicketStatus(
         ticket,
-        newStatus,
-        profile?.email
+        newStatus
       );
       setTicket((prev) => (prev ? { ...prev, ...updates } : prev));
       if (systemMessage) {
@@ -206,7 +205,6 @@ const SupportTicketDetailPage: React.FC = () => {
         ticket,
         message: replyText.trim(),
         actorId: profile?.id,
-        actorEmail: profile?.email,
       });
       setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
       setTicket((prev) => (prev ? { ...prev, ...updates } : prev));

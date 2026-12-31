@@ -452,6 +452,14 @@ function listEscalatedTickets(actor: Partial<CmsActorLike> | null): Promise<CmsS
 const BLOG_LIST_COLUMNS =
   'id, title, slug, category, status, featured_image_url, meta_title, meta_description, description, author_name, show_on_solution, show_on_academy, created_at';
 
+/** The employee's own tickets (the bridge returns only those), without messages: for the bell. */
+function listOwnTickets(actor: Partial<CmsActorLike> | null): Promise<CmsSupportTicket[]> {
+  return bridgeQuery<CmsSupportTicket[]>(
+    { table: 'support_tickets', order: { column: 'last_message_at', ascending: false } },
+    actor
+  );
+}
+
 async function bridgeMutate<T>(
   params: {
     op: 'insert' | 'update' | 'upsert' | 'delete';
@@ -2342,6 +2350,7 @@ export const cmsService = {
       assigned_name: params.assignedName ?? null,
     };
     if (isCmsBridgeEnabled) {
+      // The bridge records assigned_at itself (see assignmentTimeFor).
       await bridgeMutate(
         {
           op: 'update',
@@ -2354,25 +2363,28 @@ export const cmsService = {
       return;
     }
     const db = loadCmsDb();
-    db.supportTickets = db.supportTickets.map((t) =>
-      t.id === ticketId ? { ...t, ...updates } : t
-    );
+    const assignerId = resolveCurrentActor(actor)?.id;
+    db.supportTickets = db.supportTickets.map((t) => {
+      if (t.id !== ticketId) return t;
+      if (updates.assigned_to === (t.assigned_to ?? null)) return { ...t, ...updates };
+      const notify = updates.assigned_to && updates.assigned_to !== assignerId;
+      return { ...t, ...updates, assigned_at: notify ? new Date().toISOString() : null };
+    });
     saveCmsDb(db);
   },
 
   async updateSupportTicketStatus(
     ticket: CmsSupportTicket,
-    newStatus: CmsSupportTicketStatus,
-    actorEmail?: string | null
+    newStatus: CmsSupportTicketStatus
   ): Promise<{ updates: Partial<CmsSupportTicket>; systemMessage: CmsSupportMessage | null }> {
     // Support (ticket.manage) only; employees only on tickets assigned to them.
     assertCmsPermission(null, PERMISSIONS.TICKET_MANAGE);
     assertEmployeeOwnsSupportRow(null, ticket);
     const nowIso = new Date().toISOString();
+    // Never touches the assignment: the bridge rejects employees who send it.
     const updates: Partial<CmsSupportTicket> = {
       status: newStatus,
       handler_mode: 'human',
-      assigned_admin_email: ticket.assigned_admin_email || actorEmail || null,
       resolved_at: newStatus === 'resolved' || newStatus === 'closed' ? nowIso : null,
       last_message_at: nowIso,
     };
@@ -2442,7 +2454,7 @@ export const cmsService = {
 
   async takeOverSupportTicketFromAi(
     ticket: CmsSupportTicket,
-    actorEmail?: string | null
+    actor?: Partial<CmsActorLike> | null
   ): Promise<{ updates: Partial<CmsSupportTicket>; systemMessage: CmsSupportMessage | null }> {
     // Support only. An employee may take over an unassigned ticket or their own.
     assertCmsPermission(null, PERMISSIONS.TICKET_MANAGE);
@@ -2450,10 +2462,21 @@ export const cmsService = {
       assertEmployeeOwnsSupportRow(null, ticket);
     }
     const nowIso = new Date().toISOString();
+    const taker = resolveCurrentActor(actor);
+    // Whoever takes over becomes the agent, in every assignment field at once.
+    // Left alone when the ticket is already theirs (employees may not send it).
+    const assignment: Partial<CmsSupportTicket> =
+      taker && !isAssignedToEmployee(ticket, taker)
+        ? {
+            assigned_to: taker.id ?? null,
+            assigned_name: (taker as Partial<Profile>).fullName || (taker as Partial<Profile>).full_name || taker.email || null,
+            assigned_admin_email: taker.email ?? null,
+          }
+        : {};
     const updates: Partial<CmsSupportTicket> = {
+      ...assignment,
       handler_mode: 'human',
       status: 'in_progress',
-      assigned_admin_email: actorEmail || ticket.assigned_admin_email || null,
       escalated_at: ticket.escalated_at || nowIso,
       last_message_at: nowIso,
     };
@@ -2516,15 +2539,14 @@ export const cmsService = {
     ticket: CmsSupportTicket;
     message: string;
     actorId?: string | null;
-    actorEmail?: string | null;
   }): Promise<{ message: CmsSupportMessage; updates: Partial<CmsSupportTicket> }> {
     assertCmsPermission(null, PERMISSIONS.TICKET_MANAGE);
     assertEmployeeOwnsSupportRow(null, params.ticket);
     const nowIso = new Date().toISOString();
+    // Replying does not reassign the ticket.
     const updates: Partial<CmsSupportTicket> = {
       handler_mode: 'human',
       status: 'waiting_for_partner',
-      assigned_admin_email: params.actorEmail || params.ticket.assigned_admin_email || null,
       last_message_at: nowIso,
       resolved_at: null,
     };
@@ -2994,7 +3016,9 @@ export const cmsService = {
     const applicationsRead = canApps ? this.listCareerApplications(undefined, resolvedActor) : null;
     const ticketsRead = canTickets
       ? isCmsBridgeEnabled
-        ? listEscalatedTickets(resolvedActor)
+        ? isStrictEmployee(resolvedActor)
+          ? listOwnTickets(resolvedActor)
+          : listEscalatedTickets(resolvedActor)
         : this.listSupportTickets(resolvedActor)
       : null;
     const blogsRead = canBlogs ? this.listBlogs(resolvedActor) : null;
@@ -3053,6 +3077,28 @@ export const cmsService = {
 
       if (ticketsRead) {
         const tcks = await ticketsRead;
+        // Tickets given to this person in the last 7 days that are still open.
+        const assignedSince = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        tcks
+          .filter(
+            (t) =>
+              t.assigned_at &&
+              t.assigned_to === resolvedActor.id &&
+              t.status !== 'resolved' &&
+              t.status !== 'closed' &&
+              new Date(t.assigned_at).getTime() >= assignedSince
+          )
+          .slice(0, 5)
+          .forEach((t) =>
+            items.push({
+              id: `tck-assigned-${t.id}-${t.assigned_at}`,
+              type: 'ticket',
+              title: `Ticket ${t.ticket_number} assigned to you`,
+              message: t.subject,
+              path: `/support/tickets/${t.id}`,
+              time: t.assigned_at as string,
+            })
+          );
         tcks
           .filter((t) => t.status === 'escalated')
           .slice(0, 5)

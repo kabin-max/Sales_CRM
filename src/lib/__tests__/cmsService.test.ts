@@ -106,10 +106,7 @@ describe('CMS Service, RBAC & Invoice PDF Parity', () => {
     const escalatedTicket = tickets.find((t) => t.status === 'escalated') ?? tickets[0];
     expect(escalatedTicket).toBeDefined();
 
-    const takeover = await cmsService.takeOverSupportTicketFromAi(
-      escalatedTicket,
-      'support@digo.com.np'
-    );
+    const takeover = await cmsService.takeOverSupportTicketFromAi(escalatedTicket);
     expect(takeover.updates.handler_mode).toBe('human');
     expect(takeover.updates.status).toBe('in_progress');
     expect(takeover.systemMessage?.sender_type).toBe('system');
@@ -124,7 +121,6 @@ describe('CMS Service, RBAC & Invoice PDF Parity', () => {
       ticket: detailAfterTakeover.ticket,
       message: 'We have verified the consolidated payer account limits.',
       actorId: 'usr-sup-1',
-      actorEmail: 'support@digo.com.np',
     });
     expect(replyRes.message.sender_type).toBe('admin');
     expect(replyRes.updates.status).toBe('waiting_for_partner');

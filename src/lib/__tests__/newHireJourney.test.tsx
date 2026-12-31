@@ -481,8 +481,8 @@ describe('department features as the new hire', () => {
     await cmsService.assignInquiry(loadCmsDb().inquiries[0], { target: me, profiles: crmStore.loadLocalDb().profiles }, lead);
     as(me.id);
     const [ticket] = await cmsService.listSupportTickets(me);
-    await cmsService.sendSupportReply({ ticket, message: 'On it', actorId: me.id, actorEmail: me.email });
-    expect((await cmsService.updateSupportTicketStatus(ticket, 'closed', me.email)).updates.status).toBe('closed');
+    await cmsService.sendSupportReply({ ticket, message: 'On it', actorId: me.id });
+    expect((await cmsService.updateSupportTicketStatus(ticket, 'closed')).updates.status).toBe('closed');
     expect(await cmsService.listInquiries(me)).toHaveLength(1);
 
     as(TEST_USERS.SALES_SITA);

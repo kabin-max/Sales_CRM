@@ -42,6 +42,8 @@ export interface CmsAssignmentOverlay {
   assigned_name?: string | null;
   assigned_email?: string | null;
   assigned_admin_email?: string | null;
+  /** Support tickets only: when someone else gave the ticket to its current agent. */
+  assigned_at?: string | null;
   author_email?: string | null;
   author_id?: string | null;
   /**
@@ -518,6 +520,21 @@ export function isRowAssignedToActor(
     (Boolean(assignedEmail) && assignedEmail === actor.email) ||
     (Boolean(assignedAdminEmail) && assignedAdminEmail === actor.email)
   );
+}
+
+/**
+ * The assigned_at to keep after a ticket write: now for a new agent, unchanged
+ * for the same one, and null when unassigned or taken by the actor themselves
+ * (nobody needs to be told about their own action).
+ */
+export function assignmentTimeFor(
+  previous: Pick<CmsAssignmentOverlay, 'assigned_to' | 'assigned_at'>,
+  assignedTo: string | null,
+  actorId: string,
+  now: string,
+): string | null {
+  if (!assignedTo || assignedTo === actorId) return null;
+  return assignedTo === previous.assigned_to ? previous.assigned_at ?? null : now;
 }
 
 export function applyOverlayToRows(

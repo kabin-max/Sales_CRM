@@ -14,6 +14,7 @@ import {
   resolveActor,
   filterRowsForActor,
   applyOverlayToRows,
+  assignmentTimeFor,
   isRowAssignedToActor,
   employeeCanWriteTable,
   verifyEmployeeOwnsRow,
@@ -1170,6 +1171,13 @@ function digoCmsBridgePlugin(config: {
             const nextOverlay: CmsAssignmentOverlay = { ...prevOverlay };
             if ('assigned_to' in payload)
               nextOverlay.assigned_to = (payload.assigned_to as string | null) ?? null;
+            if (table === 'support_tickets' && 'assigned_to' in payload)
+              nextOverlay.assigned_at = assignmentTimeFor(
+                prevOverlay,
+                nextOverlay.assigned_to ?? null,
+                actor.id,
+                new Date().toISOString(),
+              );
             if ('assigned_name' in payload)
               nextOverlay.assigned_name = (payload.assigned_name as string | null) ?? null;
             if ('assigned_email' in payload)

@@ -15,6 +15,7 @@ import { getPrimaryAllowedDomain } from '../../lib/supabase';
 import { DEPARTMENTS } from '../../lib/rbac';
 import { useToast } from '../../context/ToastContext';
 import type { DepartmentCode, EmailProvisioningRequest, OrgRole } from '../../types/crm';
+import { emailRequestNote } from '../../lib/emailRequestNote';
 
 interface ProvisionEmailModalProps {
   isOpen: boolean;
@@ -42,6 +43,7 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
   onProvisioned,
 }) => {
   const { showToast } = useToast();
+  const note = emailRequestNote(request?.notes);
 
   const [fullName, setFullName] = useState('');
   const [personalEmail, setPersonalEmail] = useState('');
@@ -192,8 +194,8 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
               <div className="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-900">
                 Requested by{' '}
                 <span className="font-semibold">{request.requested_by_name || 'HR Team'}</span>
-                {request.notes ? (
-                  <p className="mt-1 text-[11px] text-blue-800">Note: {request.notes}</p>
+                {note ? (
+                  <p className="mt-1 text-[11px] text-blue-800">Note: {note}</p>
                 ) : null}
               </div>
             )}
@@ -248,7 +250,7 @@ export const ProvisionEmailModal: React.FC<ProvisionEmailModalProps> = ({
                   <option value="employee">Employee</option>
                   <option value="team_lead">Team Lead</option>
                 </select>
-                {request?.notes && <p className="mt-1 text-[11px] text-slate-500">{request.notes}</p>}
+                {note && <p className="mt-1 text-[11px] text-slate-500">{note}</p>}
                 {orgRole === 'team_lead' && (
                   <p className="mt-1 text-[11px] text-amber-700">A department has one Team Lead: the current one becomes an Employee.</p>
                 )}
