@@ -17,6 +17,7 @@ import {
 } from '../lib/adminDepartmentDashboardService';
 import { AdminTargetModal, type AdminTargetModalMode } from '../components/admin/AdminTargetModal';
 import type { TargetPeriodType } from '../types/crm';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 export const AdminDepartmentDashboardPage: React.FC = () => {
   const { department } = useParams<{ department: string }>();
@@ -25,8 +26,8 @@ export const AdminDepartmentDashboardPage: React.FC = () => {
 
   const [periodType, setPeriodType] = useState<TargetPeriodType>('month');
   const [periodStart, setPeriodStart] = useState(() => currentPeriodStart('month'));
-  const [data, setData] = useState<AdminDepartmentDashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = usePageState<AdminDepartmentDashboardData | null>(`admin-department:data:${[department, periodType, periodStart].join()}`, null);
+  const [loading, setLoading] = usePageLoading(`admin-department:data:${[department, periodType, periodStart].join()}`);
   const [targetModalMode, setTargetModalMode] = useState<AdminTargetModalMode | null>(null);
 
   useEffect(() => {
@@ -48,7 +49,7 @@ export const AdminDepartmentDashboardPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [config, periodType, periodStart]);
+  }, [config, periodType, periodStart, setData, setLoading]);
 
   useEffect(() => {
     void loadDashboard();

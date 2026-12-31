@@ -9,6 +9,8 @@
  * 4. Nepal Fiscal Year (Shrawan 1 to Ashadh end, e.g. FY 2083/84)
  */
 
+import { getKathmanduDateString } from './formatters';
+
 export interface BikramSambatDate {
   year: number;
   month: number; // 1-12 (Baishakh to Chaitra)
@@ -207,16 +209,7 @@ export function toBikramSambat(inputDate: Date | string = new Date()): BikramSam
  * Returns today's Bikram Sambat date anchored accurately to Asia/Kathmandu timezone.
  */
 export function getKathmanduTodayBs(now: Date = new Date()): BikramSambatDate {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kathmandu',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now);
-
-  const year = Number(parts.find((p) => p.type === 'year')?.value || now.getFullYear());
-  const month = Number(parts.find((p) => p.type === 'month')?.value || now.getMonth() + 1);
-  const day = Number(parts.find((p) => p.type === 'day')?.value || now.getDate());
+  const [year, month, day] = getKathmanduDateString(now).split('-').map(Number);
 
   // Use noon UTC for that exact Kathmandu calendar date so getDay() and UTC day-diff never drift across timezones
   return toBikramSambat(new Date(Date.UTC(year, month - 1, day, 12, 0, 0)));

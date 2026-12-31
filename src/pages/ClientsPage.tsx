@@ -20,13 +20,14 @@ import {
   resolveOrgRole,
   resolvePermissions,
 } from '../lib/rbac';
-import { Client, Profile, LEAD_SOURCE_LABELS, UserRole } from '../types/crm';
+import { Client, Profile, LEAD_SOURCE_LABELS, LEAD_SOURCES, UserRole } from '../types/crm';
 import { formatNpr } from '../lib/formatters';
 import { CreateClientModal } from '../components/clients/CreateClientModal';
 import { ClientDrawer } from '../components/clients/ClientDrawer';
 import { HandoverBadge } from '../components/handover/HandoverBadge';
 import { logLoadError } from '../lib/logLoadError';
 import { useOpenFromQuery } from '@/lib/useOpenFromQuery';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 /** Clients hold either a lead source code or the wording from the client form. */
 const sourceLabel = (value: string): string =>
@@ -38,9 +39,9 @@ export const ClientsPage: React.FC = () => {
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [clients, setClients] = useState<Client[]>([]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [clients, setClients] = usePageState<Client[]>('clients:clients', []);
+  const [profiles, setProfiles] = usePageState<Profile[]>('clients:profiles', []);
+  const [loading, setLoading] = usePageLoading('clients:clients');
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -135,12 +136,20 @@ export const ClientsPage: React.FC = () => {
     setSearchParams({});
   };
 
-  // Only sources that clients really have, so no choice leads to an empty list.
+  // The Add Client choices, plus any other source that listed clients have.
   const sourceOptions = useMemo(() => {
-    const labels = new Set(clients.map(clientSource));
+    const labels = new Set([...LEAD_SOURCES, ...clients.map(clientSource)]);
     if (selectedSource !== 'all') labels.add(selectedSource);
     return [...labels].sort((a, b) => a.localeCompare(b));
   }, [clients, selectedSource]);
+
+  // Clients belong to Sales: active Sales members, plus anyone who still owns a listed client.
+  const ownerOptions = useMemo(() => {
+    const owners = new Set(clients.map((c) => c.ownerId ?? c.owner_id));
+    return profiles.filter(
+      (p) => owners.has(p.id) || (p.status === 'active' && resolveDepartmentCode(p) === 'sales')
+    );
+  }, [clients, profiles]);
 
   const filteredClients = useMemo(() => {
     return clients.filter((client) => {
@@ -306,7 +315,7 @@ export const ClientsPage: React.FC = () => {
                 className="crm-select"
               >
                 <option value="all">All Owners</option>
-                {profiles.map((p) => (
+                {ownerOptions.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.fullName || p.full_name} {p.id === user?.id ? '(You)' : ''}
                   </option>

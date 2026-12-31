@@ -20,6 +20,7 @@ import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { GoogleIndexing } from '../../components/marketing/GoogleIndexing';
 import { publicPostPath, searchConsoleClient, type SearchConsoleStatus } from '../../lib/marketing/searchConsoleClient';
 import type { CmsBlogPost } from '../../types/cms';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const CATEGORIES = [
   'All',
@@ -35,8 +36,8 @@ export const BlogsPage: React.FC = () => {
   const navigate = useNavigate();
   const isEmployee = isEmployeeProfile(profile);
 
-  const [posts, setPosts] = useState<CmsBlogPost[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [posts, setPosts] = usePageState<CmsBlogPost[]>('blogs:posts', []);
+  const [loading, setLoading] = usePageLoading('blogs:posts');
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('All');

@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { X, ArrowRight, Warning } from '@phosphor-icons/react';
 import { crmStore } from '../../lib/crmStore';
 import { Lead, Activity, Quotation, LEAD_STATUS_LABELS } from '../../types/crm';
-import { formatNpr, getKathmanduDateString } from '../../lib/formatters';
+import { formatNpr, getFollowUpDueStatus } from '../../lib/formatters';
+import { leadFullValueNpr, leadSimulatedValueNpr } from '../../lib/leadValue';
 import { toBikramSambat } from '../../lib/nepalCalendar';
 import { logLoadError } from '../../lib/logLoadError';
 
@@ -30,7 +31,7 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
       setLoading(true);
       Promise.all([
         crmStore.getLeads(),
-        crmStore.getActivities(),
+        crmStore.getFollowUpTasks(),
         crmStore.listQuotations(),
       ])
         .then(([d, a, q]) => {
@@ -54,22 +55,20 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Kathmandu calendar day: the UTC date is still "yesterday" until 05:45 NPT.
-  const todayStr = getKathmanduDateString();
   const bsToday = toBikramSambat();
 
   // Open leads worth pushing today: qualified, or estimated at NPR 2 lakh+.
-  const leadValue = (l: Lead) => l.estimated_value_npr ?? l.expected_value_npr ?? 0;
   const openLeads = leads.filter(
     (l) => !l.is_deleted && l.status !== 'converted' && l.status !== 'disqualified'
   );
   const leadsToPush = openLeads
-    .filter((l) => l.status === 'qualified' || leadValue(l) >= 200000)
+    .filter((l) => l.status === 'qualified' || leadFullValueNpr(l) >= 200000)
     .slice(0, 4);
 
-  const overdueTasks = activities.filter(
-    (a) => a.is_task && !a.completed_at && a.due_at && a.due_at.split('T')[0] <= todayStr
-  );
+  // Same buckets as the Tasks page this links to.
+  const dueStatuses = activities.filter((a) => a.is_task).map((a) => ({ task: a, status: getFollowUpDueStatus(a) }));
+  const overdueTasks = dueStatuses.filter((d) => d.status === 'overdue').map((d) => d.task);
+  const dueTodayCount = dueStatuses.filter((d) => d.status === 'today').length;
 
   const activeQuotes = quotations.filter(
     (q) => q.status === 'sent' || q.status === 'awaiting_approval'
@@ -78,7 +77,8 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
   const fourteenDaysAgo = new Date(Date.now() - 14 * 86400000).toISOString();
   const staleLeads = openLeads.filter((l) => l.updated_at < fourteenDaysAgo);
 
-  const totalPushValueNpr = leadsToPush.reduce((sum, l) => sum + leadValue(l), 0);
+  const totalPushValueNpr = leadsToPush.reduce((sum, l) => sum + leadFullValueNpr(l), 0);
+  const totalPushSimulatedNpr = leadsToPush.reduce((sum, l) => sum + leadSimulatedValueNpr(l), 0);
 
   return (
     <div className="crm-modal-backdrop" onClick={onClose}>
@@ -118,14 +118,15 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
                   <span className="crm-kpi-label">Leads to Advance</span>
                   <div className="mt-1.5 crm-kpi-value">{leadsToPush.length}</div>
                   <div className="mt-0.5 text-[11px] tabular-nums text-slate-500">
-                    {formatNpr(totalPushValueNpr)}
+                    {formatNpr(totalPushValueNpr)} full value
+                    {totalPushValueNpr > 0 && <> · {formatNpr(totalPushSimulatedNpr)} simulated</>}
                   </div>
                 </div>
 
                 <div className="crm-kpi-card">
                   <span className="crm-kpi-label">Overdue Tasks</span>
                   <div className="mt-1.5 crm-kpi-value">{overdueTasks.length}</div>
-                  <div className="mt-0.5 text-[11px] text-slate-500">Due today or earlier</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">{dueTodayCount} more due today</div>
                 </div>
 
                 <div className="crm-kpi-card">
@@ -165,7 +166,7 @@ export const AiDailyBriefingModal: React.FC<AiDailyBriefingModalProps> = ({
                           </div>
                         </div>
                         <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 shrink-0">
-                          {formatNpr(leadValue(lead))}
+                          {formatNpr(leadFullValueNpr(lead))}
                         </span>
                       </button>
                     ))}

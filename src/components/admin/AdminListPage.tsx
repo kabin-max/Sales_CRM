@@ -11,6 +11,7 @@ import { AdminListFilters } from './AdminListFilters';
 import { AdminListTable } from './AdminListTable';
 import { AdminListPagination } from './AdminListPagination';
 import { AdminDetailDrawer } from './AdminDetailDrawer';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 export function AdminListPage<T>({
   config,
@@ -27,14 +28,15 @@ export function AdminListPage<T>({
     sortBy: 'date',
     sortDir: 'desc',
   });
-  const [result, setResult] = useState<AdminListResult<T>>({
+  const listKey = `${config.route}:${JSON.stringify(query)}`;
+  const [result, setResult] = usePageState<AdminListResult<T>>(`admin-list:result:${listKey}`, {
     rows: [],
     total: 0,
     page: 1,
     pageSize: 25,
     summary: [],
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = usePageLoading(`admin-list:result:${listKey}`);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<T | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -73,7 +75,7 @@ export function AdminListPage<T>({
     } finally {
       setLoading(false);
     }
-  }, [config, query, showToast]);
+  }, [config, query, showToast, setResult, setLoading]);
 
   useEffect(() => {
     void load();

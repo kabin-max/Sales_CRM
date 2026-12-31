@@ -23,6 +23,7 @@ import {
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import type { Profile } from '../../types/crm';
 import type { CmsApplicationStage, CmsCareerApplication } from '../../types/cms';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const STAGES: readonly CmsApplicationStage[] = [
   'New',
@@ -38,10 +39,10 @@ export const JobApplicationsPage: React.FC = () => {
   const { profile } = useAuth();
   const { showToast } = useToast();
 
-  const [applications, setApplications] = useState<CmsCareerApplication[]>([]);
-  const [teamMembers, setTeamMembers] = useState<Profile[]>([]);
-  const [careerTitle, setCareerTitle] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [applications, setApplications] = usePageState<CmsCareerApplication[]>(`applications:applications:${careerId ?? ''}`, []);
+  const [teamMembers, setTeamMembers] = usePageState<Profile[]>(`applications:teamMembers:${careerId ?? ''}`, []);
+  const [careerTitle, setCareerTitle] = usePageState<string | null>(`applications:careerTitle:${careerId ?? ''}`, null);
+  const [loading, setLoading] = usePageLoading(`applications:applications:${careerId ?? ''}`);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<CmsCareerApplication | null>(null);
@@ -83,7 +84,7 @@ export const JobApplicationsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [careerId, profile, showToast]);
+  }, [careerId, profile, showToast, setApplications, setCareerTitle, setTeamMembers, setLoading]);
 
   useEffect(() => {
     fetchData();

@@ -552,6 +552,9 @@ export interface SalesPersonPerformance {
   confirmedEarningNpr: number;
   /** Onboarded value of clients converted in the requested month. */
   monthConfirmedEarningNpr: number;
+  /** Full value of this person's open leads. */
+  openLeadsValueNpr: number;
+  /** The share of `openLeadsValueNpr` counted as likely (see leadValue.ts). */
   leadsSimulatedNpr: number;
   totalSimulatedEarningNpr: number;
 }

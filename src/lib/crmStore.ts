@@ -1,5 +1,6 @@
 import { supabase, isSupabaseConfigured, assertAllowedCompanyEmail, isDesignatedAdminEmail, loginDirectoryClient } from './supabase';
-import { fromSalesTargetRow, toSalesTargetRow } from './salesTargetRow';
+import { RemoteCrmStore, connectService, toCrmError } from './crmRemote';
+import { backUpBrowserRecords, withoutDatabaseRecords } from './browserRecords';
 import { createLoginDirectoryLookup, mergeDirectoryProfile } from './loginDirectory';
 import { createEmptyDatabaseState, type CrmDatabaseState } from './seedData';
 import { recordsUnawareOfHandover } from './handover/staleOwnerGuard';
@@ -93,6 +94,7 @@ import {
   type WorkspaceInternalRequest,
   type WorkspaceLeaveRequest,
 } from '@/types/crm';
+import { leadFullValueNpr, leadSimulatedValueNpr } from './leadValue';
 import { currentWeekStart, isWeekStart, shiftWeek, weekEndFor } from './weeklyReportWeek';
 
 const STORAGE_KEY = 'digo_sales_crm_db_v5';
@@ -465,7 +467,52 @@ function migrateLegacyHandoffTask(task: HandoffTask): HandoffTask {
   return { ...rest, value_npr: legacy.value_npr ?? deal_value_npr ?? 0 };
 }
 
+/**
+ * Supabase mode: CRM records live in the database and are only held in memory
+ * here. The browser's storage keeps the employee directory and data that has
+ * no database table; see withoutDatabaseRecords.
+ */
+const remoteStore: RemoteCrmStore | null =
+  isSupabaseConfigured && supabase
+    ? new RemoteCrmStore({
+        client: supabase,
+        empty: createEmptyDatabaseState,
+        profile: (row) => canonicalizeProfileRecord(row as unknown as Profile) as unknown as Record<string, unknown>,
+        onChange: cacheBrowserOnlyState,
+        onNewRecords: () => {
+          // Open screens reload on this event; the records are already here.
+          announcingNewRecords = true;
+          try {
+            window.dispatchEvent(new Event('crm-data-updated'));
+          } finally {
+            announcingNewRecords = false;
+          }
+        },
+      })
+    : null;
+let announcingNewRecords = false;
+/** False while records from before the move to the database could not be backed up. */
+let canReplaceBrowserCopy = true;
+
+function cacheBrowserOnlyState(state: CrmDatabaseState): void {
+  if (!canReplaceBrowserCopy) return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(withoutDatabaseRecords(state)));
+  } catch {
+    // Storage is only a cache here; the database holds the records.
+  }
+}
+
+if (remoteStore) {
+  canReplaceBrowserCopy = backUpBrowserRecords(STORAGE_KEY);
+  remoteStore.seed(withoutDatabaseRecords(readStoredDb()));
+}
+
 export function loadLocalDb(): CrmDatabaseState {
+  return remoteStore ? remoteStore.load() : readStoredDb();
+}
+
+function readStoredDb(): CrmDatabaseState {
   purgeLegacyDummyStorage();
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -545,6 +592,10 @@ export function saveLocalDb(
   state: CrmDatabaseState,
   options?: { skipDevSync?: boolean; resetDevSync?: boolean }
 ): void {
+  if (remoteStore) {
+    remoteStore.save(state, options?.skipDevSync || options?.resetDevSync);
+    return;
+  }
   memoryFallbackState = structuredClone(state);
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -875,6 +926,7 @@ let devPullInFlight: Promise<void> | null = null;
  * `fresh` is set: writes pass it so they are checked against the latest owner.
  */
 function pullFromDevServerDb(fresh = false): Promise<void> {
+  if (remoteStore) return fresh ? remoteStore.refresh(true) : remoteStore.refreshForRead();
   if (!isDevBrowserSyncEnabled) return Promise.resolve();
   if (devPullInFlight) return devPullInFlight;
   if (!fresh && Date.now() - lastDevPullAt < DEV_PULL_MIN_INTERVAL_MS) return Promise.resolve();
@@ -931,6 +983,14 @@ if (isDevBrowserSyncEnabled) {
   document.addEventListener('visibilitychange', onReturn);
 }
 
+if (remoteStore) {
+  // Handovers and other actions that write through their own database function
+  // announce themselves with this event: read again before the screens do.
+  window.addEventListener('crm-data-updated', () => {
+    if (!announcingNewRecords) remoteStore.markStale();
+  });
+}
+
 export function resetLocalDb(): CrmDatabaseState {
   clearPrivateEmployeeFileVault();
   authenticatedActorProfile = null;
@@ -948,6 +1008,7 @@ export function resetLocalDb(): CrmDatabaseState {
 
 export function setAuthenticatedActorProfile(profile: Profile | null): void {
   const canonical = profile ? canonicalizeProfileRecord(profile) : null;
+  remoteStore?.setActor(canonical?.id ?? null);
   authenticatedActorProfile = canonical ? structuredClone(canonical) : null;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -1308,6 +1369,24 @@ function countCallsAndMeetings(
   return { calls, meetings };
 }
 
+/**
+ * Open leads with a follow-up date but no open task for it. A lead's scheduled
+ * task already stands for its follow-up, so listing both would count it twice.
+ */
+function leadsWithUntrackedFollowUp(leads: Lead[], activities: Activity[]): Lead[] {
+  const tracked = new Set(
+    activities.filter((a) => a.lead_id && a.is_task && !a.completed_at && !a.is_deleted).map((a) => a.lead_id)
+  );
+  return leads.filter(
+    (l) =>
+      !l.is_deleted &&
+      Boolean(l.followup_date) &&
+      l.status !== 'converted' &&
+      l.status !== 'disqualified' &&
+      !tracked.has(l.id)
+  );
+}
+
 function syncLeadFollowupDate(db: CrmDatabaseState, leadId: string): void {
   const lead = (db.leads || []).find((l) => l.id === leadId && !l.is_deleted);
   if (!lead) return;
@@ -1576,12 +1655,59 @@ function syncSalesTargetFromEmployeeTarget(
   }
 }
 
-function generateFiscalQuoteNumber(db: CrmDatabaseState): string {
+async function generateFiscalQuoteNumber(db: CrmDatabaseState): Promise<string> {
   const bsYear = 2083;
   const prefix = `DS-QT-${bsYear}-`;
+  if (isSupabaseConfigured && supabase) {
+    // Counted by the database: this browser may not see every quotation.
+    const { data, error } = await supabase.rpc('crm_next_quote_number', { p_prefix: prefix });
+    if (error) throw toCrmError(error);
+    return String(data);
+  }
   const existingForYear = db.quotations.filter((q) => q.number && q.number.startsWith(prefix));
   const nextSeq = existingForYear.length + 1;
   return `${prefix}${String(nextSeq).padStart(3, '0')}`;
+}
+
+/** A customer's answer on the quotation link (Supabase mode). */
+async function respondToQuotation(
+  token: string,
+  answer: { accept: boolean; name?: string; title?: string; reason?: string }
+): Promise<{ success: boolean; quotation: Quotation }> {
+  const { data, error } = await supabase!.rpc('crm_quote_respond', {
+    p_token: token,
+    p_accept: answer.accept,
+    p_name: answer.name ?? null,
+    p_title: answer.title ?? null,
+    p_reason: answer.reason ?? null,
+  });
+  if (error) throw toCrmError(error);
+  return { success: true, quotation: data as Quotation };
+}
+
+/** Looks through every lead and client, including those this person may not open (Supabase mode). */
+async function findDuplicateLeadInDatabase(params: {
+  phone?: string;
+  email?: string;
+  pan?: string;
+  excludeLeadId?: string;
+}): Promise<DuplicateCheckResult> {
+  const { data, error } = await supabase!.rpc('crm_check_duplicate_lead', {
+    p_phone: params.phone ?? null,
+    p_email: params.email ?? null,
+    p_pan: params.pan ?? null,
+    p_exclude: params.excludeLeadId ?? null,
+  });
+  if (error) throw toCrmError(error);
+  const found = data as DuplicateCheckResult;
+  if (!found.is_duplicate) return { is_duplicate: false, isDuplicate: false };
+  return {
+    ...found,
+    isDuplicate: true,
+    matchField: found.match_field,
+    ownerName: found.owner_name,
+    clientId: found.client_id,
+  };
 }
 
 /**
@@ -2009,7 +2135,8 @@ export const crmService = {
         localDisplayChanged = true;
       }
       if (rolePromoted) {
-        saveLocalDb(db);
+        // In Supabase mode the database decides roles; this only updates the cached copy.
+        saveLocalDb(db, { skipDevSync: isSupabaseConfigured });
       } else if (localDisplayChanged) {
         saveLocalDb(db, { skipDevSync: true });
       }
@@ -2058,7 +2185,7 @@ export const crmService = {
       actor_id: createdProfile.id,
       new_data: createdProfile as unknown as Record<string, unknown>,
     });
-    saveLocalDb(db);
+    saveLocalDb(db, { skipDevSync: isSupabaseConfigured });
     setAuthenticatedActorProfile(createdProfile);
     return createdProfile;
   },
@@ -2110,11 +2237,7 @@ export const crmService = {
   },
 
   async listProfiles(actorId: string): Promise<Profile[]> {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.from('profiles').select('*').order('full_name');
-      if (error) throw error;
-      return (data || []) as Profile[];
-    }
+    // Supabase mode: the directory was loaded, filtered by row security, with the records.
     await syncFromDevServerDb();
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
@@ -2718,6 +2841,7 @@ export const crmService = {
     } else {
       await this.reactivateUser(actorId, userId);
     }
+    if (remoteStore) await pullFromDevServerDb(true);
     const updated = loadLocalDb().profiles.find((p) => p.id === userId);
     if (!updated) throw new Error('Employee not found.');
     return structuredClone(updated);
@@ -2854,14 +2978,6 @@ export const crmService = {
     actorId: string,
     options?: { includeDeleted?: boolean; ownOnly?: boolean }
   ): Promise<Client[]> {
-    if (isSupabaseConfigured && supabase) {
-      let query = supabase.from('clients').select('*').order('updated_at', { ascending: false });
-      if (!options?.includeDeleted) query = query.eq('is_deleted', false);
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data || []) as Client[];
-    }
-
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const orgRole = resolveOrgRole(actor);
@@ -2915,7 +3031,7 @@ export const crmService = {
   async getClientById(actorId: string, clientId: string): Promise<Client | null> {
     const list = await this.listClients(actorId, { includeDeleted: false });
     const client = list.find((c) => c.id === clientId) || null;
-    if (!client || isSupabaseConfigured) return client;
+    if (!client) return client;
     // A Sales employee may only open their own clients by id (RLS clients_select
     // is owner-only too); colleagues' records stay out of reach.
     const actor = requireActiveActor(loadLocalDb(), actorId);
@@ -2959,28 +3075,6 @@ export const crmService = {
       throw new Error(
         `DUPLICATE_CLIENT: Matching ${dup.match_field} is already registered and assigned to ${dup.owner_name}.`
       );
-    }
-
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('clients')
-        .insert({
-          contact_name: input.contact_name.trim(),
-          company_name: input.company_name?.trim() || '',
-          phone: input.phone?.trim() || '',
-          email: input.email?.trim() || '',
-          address: input.address?.trim() || '',
-          source: input.source,
-          tags: input.tags || [],
-          notes: input.notes?.trim() || '',
-          onboarded_value_npr: Math.max(0, Math.round(Number(input.onboarded_value_npr) || 0)),
-          owner_id: input.owner_id || actorId,
-          created_by: actorId,
-        })
-        .select('*')
-        .single();
-      if (error) throw error;
-      return data as Client;
     }
 
     const db = loadLocalDb();
@@ -3032,17 +3126,6 @@ export const crmService = {
       >
     >
   ): Promise<Client> {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('clients')
-        .update(patch)
-        .eq('id', clientId)
-        .select('*')
-        .single();
-      if (error) throw error;
-      return data as Client;
-    }
-
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const orgRole = resolveOrgRole(actor);
@@ -3108,15 +3191,6 @@ export const crmService = {
   },
 
   async softDeleteClient(actorId: string, clientId: string): Promise<void> {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('clients')
-        .update({ is_deleted: true, deleted_at: new Date().toISOString(), deleted_by: actorId })
-        .eq('id', clientId);
-      if (error) throw error;
-      return;
-    }
-
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const orgRole = resolveOrgRole(actor);
@@ -3156,16 +3230,6 @@ export const crmService = {
     actorId: string,
     options?: { clientId?: string; onlyOpenTasks?: boolean; includeDeleted?: boolean }
   ): Promise<Activity[]> {
-    if (isSupabaseConfigured && supabase) {
-      let query = supabase.from('activities').select('*').order('occurred_at', { ascending: false });
-      if (!options?.includeDeleted) query = query.eq('is_deleted', false);
-      if (options?.clientId) query = query.eq('client_id', options.clientId);
-      if (options?.onlyOpenTasks) query = query.eq('is_task', true).is('completed_at', null);
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data || []) as Activity[];
-    }
-
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const orgRole = resolveOrgRole(actor);
@@ -3213,26 +3277,6 @@ export const crmService = {
       throw new Error('Select a Lead or Client for this follow-up.');
     }
 
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('activities')
-        .insert({
-          client_id: input.client_id || null,
-          lead_id: input.lead_id || null,
-          user_id: actorId,
-          type: input.type,
-          outcome: input.outcome?.trim() || null,
-          notes: input.notes?.trim() || null,
-          summary: input.summary.trim(),
-          is_task: Boolean(input.is_task),
-          due_at: input.due_at || null,
-        })
-        .select('*')
-        .single();
-      if (error) throw error;
-      return data as Activity;
-    }
-
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const orgRole = resolveOrgRole(actor);
@@ -3245,7 +3289,10 @@ export const crmService = {
       ? (db.leads || []).find((l) => l.id === input.lead_id && !l.is_deleted)
       : null;
     if (input.client_id && !client) throw new Error('Client not found.');
-    if (input.lead_id && !lead) throw new Error('Lead not found.');
+    // The database hides a converted lead from the client's new owner. The
+    // client decides access then, and the link to the lead is kept.
+    const hiddenLeadId = remoteStore && client && !lead ? input.lead_id : null;
+    if (input.lead_id && !lead && !hiddenLeadId) throw new Error('Lead not found.');
 
     const targetOwnerId = client?.owner_id || lead?.owner_id || actor.id;
     const canLog =
@@ -3262,7 +3309,7 @@ export const crmService = {
     const act: Activity = {
       id: uid('act'),
       client_id: client?.id || null,
-      lead_id: lead?.id || null,
+      lead_id: lead?.id || hiddenLeadId || null,
       // Assign the follow-up to the record owner (not the creator) so it shows
       // up in the owner's /follow-ups even when a Team Lead schedules it.
       user_id: targetOwnerId,
@@ -3312,41 +3359,6 @@ export const crmService = {
     const actor = requireActiveActor(db, actorId);
     const orgRole = resolveOrgRole(actor);
     const scopedIds = getScopedUserIdsForActor(db, actor);
-
-    if (isSupabaseConfigured && supabase) {
-      const { data: existing, error: fetchError } = await supabase
-        .from('activities')
-        .select('*')
-        .eq('id', taskId)
-        .single();
-      if (fetchError || !existing) throw new Error('Task not found.');
-      const canCompleteRemote =
-        orgRole === 'admin' ||
-        (orgRole === 'team_lead' && Boolean(scopedIds?.has(existing.user_id))) ||
-        existing.user_id === actor.id;
-      if (!canCompleteRemote) {
-        throw new Error('FORBIDDEN: You can only complete tasks assigned to you.');
-      }
-      const nowIso = new Date().toISOString();
-      const { data: updated, error } = await supabase
-        .from('activities')
-        .update({ completed_at: nowIso, outcome: params.outcome.trim(), occurred_at: nowIso })
-        .eq('id', taskId)
-        .select('*')
-        .single();
-      if (error) throw error;
-      if (params.nextFollowupDate && updated) {
-        await this.createActivity(actorId, {
-          client_id: updated.client_id,
-          lead_id: updated.lead_id,
-          type: 'follow_up',
-          summary: params.nextSummary?.trim() || 'Scheduled follow up call',
-          is_task: true,
-          due_at: `${params.nextFollowupDate}T10:00:00.000Z`,
-        });
-      }
-      return;
-    }
 
     const task = db.activities.find((a) => a.id === taskId && !a.is_deleted);
     if (!task) throw new Error('Task not found.');
@@ -3943,24 +3955,6 @@ async listDailyProgressReports(
 
   // 8. Monthly Revenue & Activity Targets
   async listTargets(actorId: string, periodMonth?: string): Promise<SalesTarget[]> {
-    if (isSupabaseConfigured && supabase) {
-      let query = supabase.from('sales_targets').select('*');
-      if (periodMonth) {
-        const [yStr, mStr] = periodMonth.slice(0, 7).split('-');
-        const y = Number(yStr);
-        const m = Number(mStr);
-        if (Number.isFinite(y) && Number.isFinite(m) && m >= 1 && m <= 12) {
-          const startDate = `${y}-${String(m).padStart(2, '0')}-01`;
-          const nextY = m === 12 ? y + 1 : y;
-          const nextM = m === 12 ? 1 : m + 1;
-          const nextStartDate = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
-          query = query.gte('period_month', startDate).lt('period_month', nextStartDate);
-        }
-      }
-      const { data, error } = await query;
-      if (error) throw error;
-      return (data || []).map(fromSalesTargetRow);
-    }
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
     const scopedIds = getScopedUserIdsForActor(db, actor);
@@ -3985,20 +3979,6 @@ async listDailyProgressReports(
       daily_meetings_target: number;
     }
   ): Promise<SalesTarget> {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('sales_targets')
-        .upsert(
-          { ...toSalesTargetRow(input), set_by: actorId, updated_at: new Date().toISOString() },
-          { onConflict: 'user_id,period_month' }
-        )
-        .select('*')
-        .single();
-      // Supabase errors are plain objects: wrap them so the form shows the reason.
-      if (error) throw new Error(error.message);
-      return fromSalesTargetRow(data);
-    }
-
     const db = loadLocalDb();
     const actor = requireAdminOrTeamLeadActor(db, actorId);
     if (resolveOrgRole(actor) === 'team_lead') {
@@ -4727,6 +4707,14 @@ async listDailyProgressReports(
   async getQuotationByToken(
     token: string
   ): Promise<{ quotation: Quotation; items: QuotationItem[]; settings: PriceSettings; events: QuoteEvent[] } | null> {
+    if (isSupabaseConfigured && supabase) {
+      // The customer is not signed in: the link's token is their access.
+      const { data, error } = await supabase.rpc('crm_quote_by_token', { p_token: token });
+      if (error) throw toCrmError(error);
+      if (!data) return null;
+      const found = data as { quotation: Quotation; items: QuotationItem[]; settings: Partial<PriceSettings>; events: QuoteEvent[] };
+      return { ...found, settings: { ...createEmptyDatabaseState().priceSettings, ...found.settings } };
+    }
     const db = loadLocalDb();
     const quote = db.quotations.find((q) => q.public_link_token === token);
     if (!quote) return null;
@@ -4804,7 +4792,7 @@ async listDailyProgressReports(
     );
 
     const quoteId = uid('qt');
-    const quoteNumber = generateFiscalQuoteNumber(db);
+    const quoteNumber = await generateFiscalQuoteNumber(db);
     const token = `qt_${crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
     const nowIso = new Date().toISOString();
     const validUntil = addDaysDateString(validityDays);
@@ -5018,6 +5006,9 @@ async listDailyProgressReports(
     token: string,
     payload: { acceptedByName: string; signatoryTitle?: string; ipAddress?: string }
   ): Promise<{ success: boolean; quotation: Quotation }> {
+    if (isSupabaseConfigured) {
+      return respondToQuotation(token, { accept: true, name: payload.acceptedByName, title: payload.signatoryTitle });
+    }
     const db = loadLocalDb();
     const quote = db.quotations.find((q) => q.public_link_token === token);
     if (!quote) throw new Error('Invalid or non-existent quotation link.');
@@ -5106,6 +5097,7 @@ async listDailyProgressReports(
     token: string,
     reason: string
   ): Promise<{ success: boolean; quotation: Quotation }> {
+    if (isSupabaseConfigured) return respondToQuotation(token, { accept: false, reason });
     const db = loadLocalDb();
     const quote = db.quotations.find((q) => q.public_link_token === token);
     if (!quote) throw new Error('Invalid or non-existent quotation link.');
@@ -5216,6 +5208,7 @@ async listDailyProgressReports(
     if (!normPhone && !normEmail && !cleanPan) {
       return { is_duplicate: false, isDuplicate: false };
     }
+    if (isSupabaseConfigured) return findDuplicateLeadInDatabase(params);
 
     for (const lead of db.leads || []) {
       if (lead.is_deleted) continue;
@@ -5973,22 +5966,6 @@ async listDailyProgressReports(
 
     const promise = (async (): Promise<ConvertLeadResult> => {
       await syncFromDevServerDb();
-      if (isSupabaseConfigured && supabase) {
-        // NOTE: the database function (migration 022) still creates a deal
-        // row; it needs a migration to match the client-only flow.
-        const { data, error } = await supabase.rpc('convert_lead_to_client', {
-          p_lead_id: leadId,
-          p_deal_value_npr: options?.valueNpr ?? 0,
-        });
-        if (error) throw new Error(error.message);
-        const payload = data as { client: Client; lead: Lead; already_converted: boolean };
-        return {
-          client: payload.client,
-          lead: payload.lead,
-          alreadyConverted: Boolean(payload.already_converted),
-        };
-      }
-
       const db = loadLocalDb();
       const actor = requireActiveActor(db, actorId);
       const lead = (db.leads || []).find((l) => l.id === leadId && !l.is_deleted);
@@ -6076,7 +6053,7 @@ async listDailyProgressReports(
         notes: `Converted from Lead (${txLead.id}). ${txLead.notes}`.trim(),
         source_lead_id: txLead.id,
         converted_at: nowIso,
-        onboarded_value_npr: options?.valueNpr ?? txLead.expected_value_npr ?? 0,
+        onboarded_value_npr: options?.valueNpr ?? leadFullValueNpr(txLead),
         last_contacted_at: txLead.first_contacted_at || nowIso,
         is_deleted: false,
         created_by: actor.id,
@@ -6966,6 +6943,46 @@ export const crmStore = {
     }));
   },
 
+  /**
+   * Follow-ups for the Tasks page and the daily briefing: the same open items
+   * the Schedule Calendar shows. A follow-up date set on a lead without a task
+   * is listed with the id `lead:<id>`; completeActivity and rescheduleActivity
+   * accept that id.
+   */
+  async getFollowUpTasks() {
+    const [activities, leads] = await Promise.all([this.getActivities(), this.getLeads()]);
+    const open = activities.filter((a) => a.completed_at || a.calendar_status !== 'cancelled');
+    const fromLeads = leadsWithUntrackedFollowUp(leads, activities)
+      .filter((l) => l.calendar_status !== 'done' && l.calendar_status !== 'cancelled')
+      .map((l): (typeof activities)[number] => {
+        const dueAt = `${l.followup_date!.slice(0, 10)}T12:00:00+05:45`; // a date without a time
+        const title = `Follow up with ${l.name}`;
+        return {
+          id: `lead:${l.id}`,
+          client_id: null,
+          clientId: null,
+          lead_id: l.id,
+          leadId: l.id,
+          user_id: l.owner_id,
+          performedBy: l.owner_id,
+          type: 'follow_up',
+          summary: title,
+          title,
+          description: l.calendar_description || l.notes || '',
+          occurred_at: dueAt,
+          activityDate: dueAt,
+          is_task: true,
+          due_at: dueAt,
+          completed_at: null,
+          isCompleted: false,
+          is_deleted: false,
+          created_at: l.created_at,
+          updated_at: l.updated_at,
+        };
+      });
+    return [...open, ...fromLeads];
+  },
+
   async createActivity(payload: {
     clientId?: string;
     client_id?: string;
@@ -7013,11 +7030,30 @@ export const crmStore = {
 
   async completeActivity(activityId: string, outcomeNote?: string) {
     const actorId = getCurrentActorId();
-    await crmService.completeTask(actorId, activityId, { outcome: outcomeNote || 'Completed' });
+    if (activityId.startsWith('lead:')) {
+      await this.updateCalendarEvent({
+        eventId: activityId,
+        status: 'done',
+        description: outcomeNote?.trim() || 'Completed',
+      });
+    } else {
+      await crmService.completeTask(actorId, activityId, { outcome: outcomeNote || 'Completed' });
+    }
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('crm-data-updated'));
   },
 
   async rescheduleActivity(activityId: string, newDate: string) {
+    if (activityId.startsWith('lead:')) {
+      const date = toKathmanduDateKey(newDate);
+      await this.updateCalendarEvent({
+        eventId: activityId,
+        status: 'postponed',
+        description: `Rescheduled to ${date}`,
+        postponedDate: date,
+      });
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('crm-data-updated'));
+      return;
+    }
     const actorId = getCurrentActorId();
     const db = loadLocalDb();
     const actor = requireActiveActor(db, actorId);
@@ -7144,7 +7180,7 @@ export const crmStore = {
       calls_count: payload.callsCount,
       meetings_count: payload.meetingsCount,
       followups_completed: 0,
-      summary_note: payload.highlights || 'Daily summary check-in completed.',
+      summary_note: payload.highlights ?? '',
       blockers: payload.blockers,
       priorities: payload.tomorrowPriorities,
     });
@@ -7217,13 +7253,6 @@ export const crmStore = {
     ]);
 
     const targetMonthKey = `${year}-${String(month).padStart(2, '0')}`;
-    const leadStatusWeights: Record<LeadStatus, number> = {
-      new: 0.2,
-      contacted: 0.35,
-      qualified: 0.6,
-      converted: 0,
-      disqualified: 0,
-    };
 
     const scopedProfiles = isAdmin
       ? allProfiles
@@ -7251,13 +7280,8 @@ export const crmStore = {
         0
       );
 
-      let leadsSimulatedNpr = 0;
-      for (const l of userOpenLeads) {
-        // The lead editor saves expected_value_npr; older data uses estimated_value_npr.
-        const baseVal = l.estimated_value_npr ?? l.expected_value_npr ?? 0;
-        const weight = leadStatusWeights[l.status] ?? 0.2;
-        leadsSimulatedNpr += Math.round(baseVal * weight);
-      }
+      const openLeadsValueNpr = userOpenLeads.reduce((sum, l) => sum + leadFullValueNpr(l), 0);
+      const leadsSimulatedNpr = userOpenLeads.reduce((sum, l) => sum + leadSimulatedValueNpr(l), 0);
 
       const totalSimulatedEarningNpr = confirmedEarningNpr + leadsSimulatedNpr;
 
@@ -7277,6 +7301,7 @@ export const crmStore = {
           (sum, c) => sum + Math.round(Number(c.onboarded_value_npr) || 0),
           0
         ),
+        openLeadsValueNpr,
         leadsSimulatedNpr,
         totalSimulatedEarningNpr,
       };
@@ -7457,9 +7482,8 @@ export const crmStore = {
       });
     }
 
-    for (const lead of leadsList) {
-      if (lead.is_deleted || lead.status === 'converted' || lead.status === 'disqualified') continue;
-      const dateStr = toKathmanduDateKey(lead.followup_date || lead.created_at);
+    for (const lead of leadsWithUntrackedFollowUp(leadsList, activitiesList)) {
+      const dateStr = toKathmanduDateKey(lead.followup_date!);
       const owner = profileMap.get(lead.owner_id);
       const status: CalendarEventStatus = lead.calendar_status || 'scheduled';
       events.push({
@@ -7613,6 +7637,7 @@ export const crmStore = {
         act.occurred_at = `${payload.postponedDate}T10:00:00.000Z`;
       }
       act.updated_at = nowIso;
+      if (act.lead_id) syncLeadFollowupDate(db, act.lead_id);
     } else if (kind === 'lead') {
       const lead = (db.leads || []).find((l) => l.id === recordId && !l.is_deleted);
       if (!lead) throw new Error('Scheduled lead follow-up not found.');
@@ -8732,4 +8757,10 @@ for (const name of OWNER_CHECKED_WRITES) {
     await pullFromDevServerDb(true);
     return write.apply(crmStore, args);
   };
+}
+
+if (remoteStore) {
+  // Sign-in runs before there is a database session.
+  connectService(crmService, remoteStore, ['authenticateGoogleUser']);
+  connectService(crmStore, remoteStore);
 }

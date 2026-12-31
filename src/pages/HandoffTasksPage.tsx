@@ -33,15 +33,16 @@ import {
   Profile,
 } from '../types/crm';
 import { formatNpr } from '../lib/formatters';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 export const HandoffTasksPage: React.FC = () => {
   const { user, profile } = useAuth();
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [tasks, setTasks] = useState<HandoffTask[]>([]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [tasks, setTasks] = usePageState<HandoffTask[]>('handoffs:tasks', []);
+  const [profiles, setProfiles] = usePageState<Profile[]>('handoffs:profiles', []);
+  const [loading, setLoading] = usePageLoading('handoffs:tasks');
 
   const userRole = profile?.role || UserRole.SALES;
   const isOpsRole = userRole === UserRole.OPS || userRole === UserRole.SUPPORT;

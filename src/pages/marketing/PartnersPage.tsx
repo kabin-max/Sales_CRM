@@ -16,16 +16,17 @@ import { useToast } from '../../context/ToastContext';
 import { isEmployeeProfile } from '../../lib/rbac';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import type { CmsPartnerLogo, CmsPartnerReview } from '../../types/cms';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 export const PartnersPage: React.FC = () => {
   const { profile } = useAuth();
   const { showToast } = useToast();
   const isEmployee = isEmployeeProfile(profile);
 
-  const [partners, setPartners] = useState<CmsPartnerLogo[]>([]);
-  const [reviews, setReviews] = useState<CmsPartnerReview[]>([]);
-  const [loadingPartners, setLoadingPartners] = useState(true);
-  const [loadingReviews, setLoadingReviews] = useState(true);
+  const [partners, setPartners] = usePageState<CmsPartnerLogo[]>('partners:partners', []);
+  const [reviews, setReviews] = usePageState<CmsPartnerReview[]>('partners:reviews', []);
+  const [loadingPartners, setLoadingPartners] = usePageLoading('partners:partners');
+  const [loadingReviews, setLoadingReviews] = usePageLoading('partners:reviews');
 
   const [showPartnerModal, setShowPartnerModal] = useState(false);
   const [showReviewModal, setShowReviewModal] = useState(false);

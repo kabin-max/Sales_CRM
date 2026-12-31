@@ -11,7 +11,8 @@ import {
 import { crmService, crmStore, setAuthenticatedActorProfile } from '@/lib/crmStore';
 import { resolveDepartmentCode } from '@/lib/rbac';
 import { isDevQuickLoginAvailable, verifyDevTestCredentials } from '@dev-quick-login';
-import { endTestLogin, isTestLoginEnabled, verifyTestLogin } from '@/lib/testLogin';
+import { isTestLoginEnabled, verifyTestLogin } from '@/lib/testLogin';
+import { endDatabaseSession, ensureDatabaseSession } from '@/lib/databaseSession';
 import type { Profile } from '@/types/crm';
 
 interface AuthContextValue {
@@ -57,6 +58,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authError, setAuthError] = useState<string | null>(null);
 
   const activateVerifiedGoogleUser = useCallback(async (googleUser: VerifiedGoogleUser): Promise<Profile> => {
+    await ensureDatabaseSession(googleUser);
     const prof = await crmService.authenticateGoogleUser(
       googleUser.email,
       googleUser.name,
@@ -80,6 +82,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshCurrentUser = useCallback(async () => {
     const saved = loadSavedGoogleSession();
     if (!saved) {
+      void endDatabaseSession();
       setAuthenticatedActorProfile(null);
       setUser(null);
       return;
@@ -102,6 +105,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const restoreSession = async () => {
       const saved = loadSavedGoogleSession();
       if (!saved) {
+        void endDatabaseSession();
         if (!active) return;
         setAuthenticatedActorProfile(null);
         setUser(null);
@@ -135,6 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleExpired = () => {
+      void endDatabaseSession();
       clearGoogleSession();
       setAuthenticatedActorProfile(null);
       setUser(null);
@@ -249,7 +254,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       queryClient.clear();
       return prof;
     } catch (err) {
-      await endTestLogin().catch(() => undefined);
+      await endDatabaseSession();
       clearGoogleSession();
       setAuthenticatedActorProfile(null);
       setUser(null);
@@ -260,7 +265,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signOut = async () => {
-    if (isTestLoginEnabled) await endTestLogin().catch(() => undefined);
+    await endDatabaseSession();
     clearGoogleSession();
     setAuthenticatedActorProfile(null);
     setUser(null);

@@ -23,6 +23,7 @@ import {
 import { formatCurrency, getKathmanduDateString } from '../lib/formatters';
 import { toBikramSambat } from '../lib/nepalCalendar';
 import { SalesPerformanceStrip } from '../components/dashboard/SalesPerformanceStrip';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const PIE_COLORS = ['#2563eb', '#059669', '#64748b', '#d97706', '#0284c7', '#475569'];
 
@@ -195,10 +196,10 @@ export const DashboardPage: React.FC = () => {
     resolveOrgRole(profile) === 'team_lead' && resolveDepartmentCode(profile) === 'sales';
   const canViewTeam = isAdmin || isSalesTeamLead;
 
-  const [clients, setClients] = useState<Client[]>([]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [salesPerf, setSalesPerf] = useState<SalesPersonPerformance[]>([]);
-  const [monthlyHistory, setMonthlyHistory] = useState<
+  const [clients, setClients] = usePageState<Client[]>('sales-dashboard:clients', []);
+  const [profiles, setProfiles] = usePageState<Profile[]>('sales-dashboard:profiles', []);
+  const [salesPerf, setSalesPerf] = usePageState<SalesPersonPerformance[]>('sales-dashboard:salesPerf', []);
+  const [monthlyHistory, setMonthlyHistory] = usePageState<
     Array<{
       monthLabel: string;
       confirmedNpr: number;
@@ -206,9 +207,9 @@ export const DashboardPage: React.FC = () => {
       clientsOnboarded: number;
       growthPct: number | null;
     }>
-  >([]);
-  const [calendarEvents, setCalendarEvents] = useState<CalendarScheduleEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  >('sales-dashboard:monthlyHistory', []);
+  const [calendarEvents, setCalendarEvents] = usePageState<CalendarScheduleEvent[]>('sales-dashboard:calendarEvents', []);
+  const [loading, setLoading] = usePageLoading('sales-dashboard:clients');
 
   const [clientPieMode, setClientPieMode] = useState<'salesperson' | 'source'>(
     canViewTeam ? 'salesperson' : 'source',
@@ -340,6 +341,8 @@ export const DashboardPage: React.FC = () => {
     () => salesPerf.reduce((s, p) => s + p.totalSimulatedEarningNpr, 0),
     [salesPerf]
   );
+  const openLeadsValue = salesPerf.reduce((s, p) => s + p.openLeadsValueNpr, 0);
+  const likelyLeadsValue = salesPerf.reduce((s, p) => s + p.leadsSimulatedNpr, 0);
   const latestGrowthPct =
     monthlyHistory.length > 0 ? monthlyHistory[monthlyHistory.length - 1].growthPct : null;
 
@@ -493,7 +496,8 @@ export const DashboardPage: React.FC = () => {
     [selectedCalendarDate, eventsByDate, plannedCalendarEvents]
   );
 
-  const nextUpcomingEvent = upcomingEventsFromToday[0] || plannedCalendarEvents[0] || null;
+  const nextUpcomingEvent = upcomingEventsFromToday[0] || null;
+  const overdueEventsCount = plannedCalendarEvents.length - upcomingEventsFromToday.length;
 
   return (
     <div className="crm-page">
@@ -520,6 +524,15 @@ export const DashboardPage: React.FC = () => {
             <div className="crm-kpi-value">
               {formatCurrency(totalSimulatedEarnings, CurrencyCode.NPR)}
             </div>
+            {openLeadsValue > 0 && (
+              <div
+                className="mt-0.5 text-[11px] tabular-nums text-slate-500"
+                title="Each open lead counts by its status: New 20%, Spoken 35%, Interested 60%."
+              >
+                Counts {formatCurrency(likelyLeadsValue, CurrencyCode.NPR)} of{' '}
+                {formatCurrency(openLeadsValue, CurrencyCode.NPR)} in open leads
+              </div>
+            )}
             <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
               <span>
                 Clients &amp; leads
@@ -539,12 +552,14 @@ export const DashboardPage: React.FC = () => {
         <Link to="/tasks" className="crm-kpi-card group">
           <span className="crm-kpi-label">Upcoming Events</span>
           <div className="mt-2 w-full">
-            <div className="crm-kpi-value">{plannedCalendarEvents.length}</div>
+            <div className="crm-kpi-value">{upcomingEventsFromToday.length}</div>
             <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
               <span className="truncate">
-                {nextUpcomingEvent
-                  ? `Next: ${nextUpcomingEvent.clientOrCompany}`
-                  : 'No scheduled events'}
+                {overdueEventsCount > 0
+                  ? `${overdueEventsCount} overdue`
+                  : nextUpcomingEvent
+                    ? `Next: ${nextUpcomingEvent.clientOrCompany}`
+                    : 'No scheduled events'}
               </span>
               <span className="inline-flex items-center gap-0.5 shrink-0 font-medium text-blue-600">
                 Tasks <ArrowUpRight aria-hidden="true" weight="bold" size={12} />

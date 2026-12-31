@@ -35,6 +35,7 @@ import {
   PipelineToolbar,
   type PipelineView,
 } from '@/components/leads/pipeline/PipelineToolbar';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 const validView = (value: string | null): PipelineView =>
   value === 'calendar' ? 'calendar' : 'board';
@@ -70,7 +71,8 @@ export const LeadsPipelinePage: React.FC = () => {
   const [overdueOnly, setOverdueOnly] = useState(searchParams.get('overdue') === '1');
   const [ownerId, setOwnerId] = useState(searchParams.get('owner') || 'all');
 
-  const [columns, setColumns] = useState<
+  const boardKey = JSON.stringify([search, interest, source, ownerId, dateFrom, dateTo, overdueOnly]);
+  const [columns, setColumns] = usePageState<
     Array<{
       status: LeadStatus;
       label: string;
@@ -78,9 +80,9 @@ export const LeadsPipelinePage: React.FC = () => {
       leads: Lead[];
       nextCursor: number | null;
     }>
-  >([]);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [loading, setLoading] = useState(true);
+  >(`pipeline:columns:${boardKey}`, []);
+  const [profiles, setProfiles] = usePageState<Profile[]>(`pipeline:profiles:${boardKey}`, []);
+  const [loading, setLoading] = usePageLoading(`pipeline:columns:${boardKey}`);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [calendarEvents, setCalendarEvents] = useState<CalendarScheduleEvent[]>([]);
@@ -144,7 +146,7 @@ export const LeadsPipelinePage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [search, interest, source, ownerId, dateFrom, dateTo, overdueOnly]);
+  }, [search, interest, source, ownerId, dateFrom, dateTo, overdueOnly, setColumns, setProfiles, setLoading]);
 
   useEffect(() => {
     loadData();

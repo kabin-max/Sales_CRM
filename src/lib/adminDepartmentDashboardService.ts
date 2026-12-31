@@ -303,7 +303,7 @@ function computeSales(raw: DepartmentRawData, start: string, end: string): Depar
   const onboardedRevenue = periodClients.reduce((sum, c) => sum + clientValue(c), 0);
   const openLeads = leads.filter((l) => l.status !== 'converted' && l.status !== 'disqualified');
   const pipelineValue = openLeads.reduce(
-    (sum, l) => sum + (l.estimated_value_npr ?? l.expected_value_npr ?? 0),
+    (sum, l) => sum + (l.expected_value_npr ?? l.estimated_value_npr ?? 0),
     0,
   );
   const periodLeads = leads.filter((l) => inPeriod(l.created_at, start, end));

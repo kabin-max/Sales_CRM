@@ -10,6 +10,7 @@ import { crmStore } from '../../lib/crmStore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { AuditLog, Client, Activity } from '../../types/crm';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 function summarizeLogDetails(log: AuditLog): string {
   const raw = log.details ?? log.new_data;
@@ -31,13 +32,13 @@ export const AuditSecurityPage: React.FC = () => {
   const isAdmin = profile?.role === 'admin';
 
   const [activeTab, setActiveTab] = useState<'audit' | 'trash'>('audit');
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
-  const [deletedRecords, setDeletedRecords] = useState<{
+  const [auditLogs, setAuditLogs] = usePageState<AuditLog[]>('audit:auditLogs', []);
+  const [deletedRecords, setDeletedRecords] = usePageState<{
     clients: Client[];
     activities: Activity[];
-  }>({ clients: [], activities: [] });
+  }>('audit:deletedRecords', { clients: [], activities: [] });
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = usePageLoading('audit:auditLogs');
   const [searchQuery, setSearchQuery] = useState('');
   const [actionFilter, setActionFilter] = useState<string>('all');
   const [exporting, setExporting] = useState(false);

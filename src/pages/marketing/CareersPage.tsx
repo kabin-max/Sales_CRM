@@ -21,14 +21,15 @@ import {
 } from '../../lib/rbac';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import type { CmsCareer } from '../../types/cms';
+import { usePageLoading, usePageState } from '@/lib/pageMemory';
 
 export const CareersPage: React.FC = () => {
   const { profile } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
-  const [careers, setCareers] = useState<CmsCareer[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [careers, setCareers] = usePageState<CmsCareer[]>('careers:careers', []);
+  const [loading, setLoading] = usePageLoading('careers:careers');
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeType, setActiveType] = useState('All Types');

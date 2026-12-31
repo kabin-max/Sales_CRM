@@ -27,7 +27,7 @@ export const ConvertConfirmModal: React.FC<ConvertConfirmModalProps> = ({
 
   useEffect(() => {
     if (isOpen && lead) {
-      const estimate = lead.estimated_value_npr ?? lead.expected_value_npr;
+      const estimate = lead.expected_value_npr ?? lead.estimated_value_npr;
       setValueNpr(estimate != null ? String(estimate) : '');
       setError(null);
       setSaving(false);
